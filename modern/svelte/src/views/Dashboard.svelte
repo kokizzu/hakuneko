@@ -127,9 +127,9 @@
           <div><p class="eyebrow">LIBRARY</p><h2>Largest sources</h2></div>
           <a href="/bookmarks.html">View bookmarks <span>→</span></a>
         </div>
-        {#if status.bookmarks.byConnector.length}
+        {#if (status.bookmarks.byConnector || []).length}
           <div class="sourceList">
-            {#each status.bookmarks.byConnector.slice(0, 10) as source}
+            {#each (status.bookmarks.byConnector || []).slice(0, 10) as source}
               <div class="sourceRow">
                 <div class="sourceDetails">
                   <strong>{source.name || source.id}</strong>

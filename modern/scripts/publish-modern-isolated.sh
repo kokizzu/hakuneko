@@ -34,9 +34,17 @@ set -- \
 	scripts/publish-modern-isolated.sh
 
 set -- "$@" \
+	README.md \
+	conf/config.go \
+	conf/config_test.go \
+	cmd/hakuneko/main.go \
+	cmd/hakuneko/main_test.go \
+	svelte/src/views/Dashboard.svelte \
+	scripts/inspect-auto-download.sh \
 	scripts/inspect-user-upstream.sh \
 	scripts/review-original-upstream.sh \
-	scripts/publish-to-user-fork.sh
+	scripts/publish-to-user-fork.sh \
+	scripts/verify-browser.mjs
 
 case "$mode" in
 	stage)
@@ -48,7 +56,7 @@ case "$mode" in
 		git diff --cached -- "$@"
 		;;
 	commit)
-		git commit --only -m "Prepare Go app publication to the user fork" -- "$@"
+		git commit --only -m "Verify automatic HakuNeko chapter updates" -- "$@"
 		;;
 	*)
 		printf 'usage: %s {stage|review|commit}\n' "$0" >&2

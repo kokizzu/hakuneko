@@ -59,7 +59,7 @@ func main() {
 		} else if started {
 			slog.Info("automatic bookmark scan started")
 		}
-		go runScanSchedule(scanner, scanInterval())
+		go runScanSchedule(context.Background(), scanner, scanInterval())
 	}
 	if err := server.App().Listen(cfg.Address); err != nil {
 		slog.Error("serve local UI", "error", err)
@@ -80,15 +80,20 @@ func scanInterval() time.Duration {
 	return interval
 }
 
-func runScanSchedule(scanner *domain.Scanner, interval time.Duration) {
+func runScanSchedule(ctx context.Context, scanner *domain.Scanner, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for range ticker.C {
-		started, err := scanner.Start()
-		if err != nil {
-			slog.Warn("scheduled bookmark scan failed to start", "error", err)
-		} else if started {
-			slog.Info("scheduled bookmark scan started")
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			started, err := scanner.Start()
+			if err != nil {
+				slog.Warn("scheduled bookmark scan failed to start", "error", err)
+			} else if started {
+				slog.Info("scheduled bookmark scan started")
+			}
 		}
 	}
 }

@@ -43,10 +43,11 @@ func Load() (Config, error) {
 			ChapterFormat   string `json:"chapterFormat"`
 		}
 		if json.Unmarshal(raw, &settings) == nil {
-			config.DownloadDir = S.IfEmpty(os.Getenv("HAKUNEKO_DOWNLOAD_DIR"), S.IfEmpty(settings.BaseDirectory, config.DownloadDir))
+			config.DownloadDir = S.IfEmpty(settings.BaseDirectory, config.DownloadDir)
 			config.UseSubdirectory = settings.UseSubdirectory
 			config.ChapterFormat = S.IfEmpty(settings.ChapterFormat, config.ChapterFormat)
 		}
 	}
+	config.DownloadDir = S.IfEmpty(os.Getenv("HAKUNEKO_DOWNLOAD_DIR"), config.DownloadDir)
 	return config, nil
 }
