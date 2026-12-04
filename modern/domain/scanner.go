@@ -310,14 +310,22 @@ func writeCBZ(ctx context.Context, client *http.Client, destination string, page
 			_ = response.Body.Close()
 			return fmt.Errorf("download page %d returned HTTP %d", index+1, response.StatusCode)
 		}
-		entryName := fmt.Sprintf("%04d%s", index+1, pageExtension(page.URL, response.Header.Get("Content-Type")))
+		entryName := mangaFireImageName(index, page, response.Header.Get("Content-Type"))
 		header := &zip.FileHeader{Name: entryName, Method: zip.Store}
 		entry, createErr := archive.CreateHeader(header)
 		if createErr != nil {
 			_ = response.Body.Close()
 			return createErr
 		}
-		written, copyErr := io.Copy(entry, io.LimitReader(response.Body, 80<<20+1))
+		var written int
+		var copyErr error
+		if page.Scramble > 0 {
+			written, copyErr = writeMangaFireImage(entry, response.Body, page.Scramble)
+		} else {
+			var count int64
+			count, copyErr = io.Copy(entry, io.LimitReader(response.Body, 80<<20+1))
+			written = int(count)
+		}
 		_ = response.Body.Close()
 		if copyErr != nil {
 			return fmt.Errorf("write page %d: %w", index+1, copyErr)

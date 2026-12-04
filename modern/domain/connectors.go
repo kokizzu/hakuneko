@@ -25,8 +25,9 @@ type Chapter struct {
 }
 
 type Page struct {
-	URL     string
-	Referer string
+	URL      string
+	Referer  string
+	Scramble int
 }
 
 type Connector interface {
@@ -47,6 +48,12 @@ func (c siteConnector) ID() string { return c.id }
 func NewConnectors() map[string]Connector {
 	connectors := map[string]Connector{
 		"mangadex":             mangaDexConnector{},
+		"mangafire":            mangaFireConnector{base: "https://mangafire.to"},
+		"batoto":               batotoConnector{base: "https://bato.to"},
+		"hentai2read":          hentai2ReadConnector{base: "https://hentai2read.com"},
+		"mangakakalotfun":      mangaHubConnector{base: "https://mangakakalot.fun", apiURL: "https://api.mghcdn.com/graphql", cdnBase: "https://imgx.mghcdn.com", path: "mn01"},
+		"mangant":              siteConnector{id: "mangant", base: "https://mangant.com", kind: "wordpress", defaultLanguage: "en"},
+		"tsumino":              tsuminoConnector{base: "https://www.tsumino.com"},
 		"mangahere":            siteConnector{id: "mangahere", base: "https://www.mangahere.cc", kind: "mangahere", defaultLanguage: "en"},
 		"mangahasu":            siteConnector{id: "mangahasu", base: "https://mangahasu.me", kind: "mangahasu", defaultLanguage: "en"},
 		"manganel":             siteConnector{id: "manganel", base: "https://www.manganato.gg", kind: "manganel", defaultLanguage: "en"},
