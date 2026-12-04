@@ -16,7 +16,10 @@ set -- \
 	domain/mangafire_test.go \
 	cmd/check-connectors/main.go \
 	make/check.mk \
+	make/run.mk \
 	make/publish-isolated.mk \
+	scripts/run-web.sh \
+	scripts/smoke-built-http.mjs \
 	scripts/check-connectors.sh \
 	scripts/publish-modern-isolated.sh
 

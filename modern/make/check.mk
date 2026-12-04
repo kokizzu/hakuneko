@@ -1,9 +1,15 @@
-.PHONY: test verify-http verify-sources
+.PHONY: test verify-http verify-built-http verify-sources
 
 test:
 	sh ./scripts/test.sh
 
-verify-http:
+verify-http: verify-built-http
+
+verify-built-http: build
+	node ./scripts/smoke-built-http.mjs
+
+.PHONY: verify-running-http
+verify-running-http:
 	node ./scripts/smoke-http.mjs
 
 verify-sources:
