@@ -27,6 +27,7 @@ set -- \
 	scripts/run-web.sh \
 	scripts/inspect-running-status.mjs \
 	scripts/inspect-mangadex-source.sh \
+	scripts/inspect-user-bookmarks.mjs \
 	scripts/worktree-status.sh \
 	scripts/smoke-built-http.mjs \
 	scripts/check-connectors.sh \

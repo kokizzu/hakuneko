@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,10 +49,32 @@ func run() error {
 	connectors := domain.NewConnectors()
 	sourceFilter := strings.ToLower(strings.TrimSpace(os.Getenv("HAKUNEKO_SOURCE")))
 	ids := []string{"batoto", "hentai2read", "mangakakalotfun", "mangant", "tsumino"}
-	if sourceFilter != "" {
+	if sourceFilter == "all" {
+		ids = make([]string, 0, len(connectors))
+		for id := range connectors {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+	} else if sourceFilter != "" {
 		ids = []string{sourceFilter}
 	}
-	client := &http.Client{Timeout: 45 * time.Second}
+	bookmarkLimit := 0
+	if rawLimit := strings.TrimSpace(os.Getenv("HAKUNEKO_BOOKMARK_LIMIT")); rawLimit != "" {
+		parsedLimit, parseErr := strconv.Atoi(rawLimit)
+		if parseErr != nil || parsedLimit < 1 {
+			return errors.New("HAKUNEKO_BOOKMARK_LIMIT must be a positive integer")
+		}
+		bookmarkLimit = parsedLimit
+	}
+	pageSize := 500
+	if bookmarkLimit > 0 && bookmarkLimit < pageSize {
+		pageSize = bookmarkLimit
+	}
+	requestTimeout := 45 * time.Second
+	if bookmarkLimit > 0 {
+		requestTimeout = 12 * time.Second
+	}
+	client := &http.Client{Timeout: requestTimeout}
 	ctx := context.Background()
 	results := make([]result, 0, len(ids))
 	var failures int
@@ -60,14 +84,14 @@ func run() error {
 			return fmt.Errorf("connector %q is not registered", id)
 		}
 		current := result{Connector: id}
-		for offset := 0; ; offset += 500 {
-			bookmarks, total, err := store.ListBookmarks(ctx, "", id, 500, offset)
+		for offset := 0; ; offset += pageSize {
+			bookmarks, total, err := store.ListBookmarks(ctx, "", id, pageSize, offset)
 			if err != nil {
 				return err
 			}
 			for _, bookmark := range bookmarks {
 				current.Bookmarks++
-				requestCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+				requestCtx, cancel := context.WithTimeout(ctx, requestTimeout)
 				chapters, err := connector.ListChapters(requestCtx, client, bookmark)
 				if err != nil {
 					current.ChapterErrors++
@@ -104,6 +128,9 @@ func run() error {
 					}
 				}
 				cancel()
+			}
+			if bookmarkLimit > 0 && current.Bookmarks >= bookmarkLimit {
+				break
 			}
 			if offset+len(bookmarks) >= total || len(bookmarks) == 0 {
 				break

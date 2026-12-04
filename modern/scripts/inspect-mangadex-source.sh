@@ -1,6 +1,20 @@
 #!/bin/sh
 set -eu
 
+if [ "${1:-}" = legacy ]; then
+	rg -n -C 6 'applicationUserDataDirectory' ../src/app/Configuration.js ../src/app/ElectronBootstrap.js
+	rg -n -C 8 '_bookmarkOutputPath|saveBookmarks|loadBookmarks' ../src/web/mjs/engine/Storage.mjs
+	rg -n -C 8 'bookmarkDirectory' ../src/web/mjs/engine/Settings.mjs
+	rg -n -C 3 'BookmarkDownloadManager|bookmarkDownloadManager' ../src/web/mjs/HakuNeko.mjs
+	rg -n -C 4 'bookmarkAutoDownload|bookmarkAutoDownloadInterval' ../src/web/mjs/engine/Settings.mjs
+	exit 0
+fi
+
+if [ "${1:-}" = checker ]; then
+	rg -n '^' cmd/check-connectors/main.go
+	exit 0
+fi
+
 rg -n -C 20 \
 	'func \(mangaDexConnector\) ListChapters|func \(mangaDexConnector\) ListPages|func fetchJSON|func fetchBytes' \
 	domain/connectors.go
