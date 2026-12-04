@@ -15,5 +15,9 @@ verify-running-http:
 inspect-running-status:
 	node ./scripts/inspect-running-status.mjs
 
+.PHONY: worktree-status
+worktree-status:
+	sh ./scripts/worktree-status.sh
+
 verify-sources:
 	sh ./scripts/check-connectors.sh

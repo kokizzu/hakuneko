@@ -15,12 +15,16 @@ import (
 )
 
 type fixtureConnector struct {
-	pageURL string
+	pageURL  string
+	chapters *[]Chapter
 }
 
 func (fixtureConnector) ID() string { return "fixture" }
 
 func (c fixtureConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
+	if c.chapters != nil {
+		return append([]Chapter(nil), (*c.chapters)...), nil
+	}
 	return []Chapter{
 		{ID: "en-1", Title: "Chapter 1 (en)", Language: "english"},
 		{ID: "id-1", Title: "Chapter 1 (id)", Language: "id"},
@@ -50,8 +54,13 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	defer pageServer.Close()
 
 	directory := t.TempDir()
+	chapters := []Chapter{
+		{ID: "en-1", Title: "Chapter 1 (en)", Language: "english"},
+		{ID: "id-1", Title: "Chapter 1 (id)", Language: "id"},
+		{ID: "ja-1", Title: "Chapter 1 (ja)", Language: "ja"},
+	}
 	scanner := NewScanner(store, directory, false, ".cbz")
-	scanner.connectors = map[string]Connector{"fixture": fixtureConnector{pageURL: pageServer.URL + "/page.jpg"}}
+	scanner.connectors = map[string]Connector{"fixture": fixtureConnector{pageURL: pageServer.URL + "/page.jpg", chapters: &chapters}}
 	if err := scanner.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -59,17 +68,38 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.State != "complete" || status.Checked != 1 || status.Total != 1 || status.Queued != 2 || status.Errors != 0 {
+	if status.State != "complete" || status.Checked != 1 || status.Total != 1 || status.Queued != 0 || status.Errors != 0 {
 		t.Fatalf("first scan status = %+v", status)
 	}
 	summary, err := store.Summary(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if summary.DownloadedChapters != 0 {
+		t.Fatalf("first scan downloaded chapter count = %d, want 0", summary.DownloadedChapters)
+	}
+	chapters = append(chapters,
+		Chapter{ID: "en-2", Title: "Chapter 2 (en)", Language: "english"},
+		Chapter{ID: "id-2", Title: "Chapter 2 (id)", Language: "id"},
+	)
+	if err := scanner.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err = store.ScanStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != "complete" || status.Queued != 2 || status.Errors != 0 {
+		t.Fatalf("second scan status = %+v", status)
+	}
+	summary, err = store.Summary(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if summary.DownloadedChapters != 2 {
 		t.Fatalf("downloaded chapter count = %d, want 2", summary.DownloadedChapters)
 	}
-	for _, title := range []string{"Chapter 1 (en).cbz", "Chapter 1 (id).cbz"} {
+	for _, title := range []string{"Chapter 2 (en).cbz", "Chapter 2 (id).cbz"} {
 		path := filepath.Join(directory, "Alpha", title)
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("archive %s missing: %v", path, err)

@@ -10,6 +10,7 @@ set -- \
 	Makefile \
 	domain/connectors.go \
 	domain/scanner.go \
+	domain/scanner_test.go \
 	domain/legacy_sources.go \
 	domain/legacy_sources_test.go \
 	domain/mangafire.go \
@@ -23,6 +24,7 @@ set -- \
 	make/publish-isolated.mk \
 	scripts/run-web.sh \
 	scripts/inspect-running-status.mjs \
+	scripts/worktree-status.sh \
 	scripts/smoke-built-http.mjs \
 	scripts/check-connectors.sh \
 	scripts/publish-modern-isolated.sh
