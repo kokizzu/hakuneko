@@ -33,6 +33,11 @@ set -- \
 	scripts/check-connectors.sh \
 	scripts/publish-modern-isolated.sh
 
+set -- "$@" \
+	scripts/inspect-user-upstream.sh \
+	scripts/review-original-upstream.sh \
+	scripts/publish-to-user-fork.sh
+
 case "$mode" in
 	stage)
 		git add -- "$@"
@@ -43,7 +48,7 @@ case "$mode" in
 		git diff --cached -- "$@"
 		;;
 	commit)
-		git commit --only -m "Explain HTML verification responses from JSON sources" -- "$@"
+		git commit --only -m "Prepare Go app publication to the user fork" -- "$@"
 		;;
 	*)
 		printf 'usage: %s {stage|review|commit}\n' "$0" >&2
