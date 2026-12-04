@@ -1,0 +1,52 @@
+package conf
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+
+	"github.com/kokizzu/gotro/S"
+)
+
+type Config struct {
+	Address         string
+	DataDir         string
+	DatabasePath    string
+	LegacyBookmark  string
+	LegacySettings  string
+	DownloadDir     string
+	UseSubdirectory bool
+	ChapterFormat   string
+	WebDir          string
+}
+
+func Load() (Config, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return Config{}, err
+	}
+	dataDir := S.IfEmpty(os.Getenv("HAKUNEKO_DATA_DIR"), filepath.Join(home, ".local", "share", "hakuneko-go"))
+	config := Config{
+		Address:        S.IfEmpty(os.Getenv("HAKUNEKO_ADDR"), "127.0.0.1:4077"),
+		DataDir:        dataDir,
+		DatabasePath:   filepath.Join(dataDir, "library.sqlite"),
+		LegacyBookmark: S.IfEmpty(os.Getenv("HAKUNEKO_LEGACY_BOOKMARKS"), filepath.Join(home, ".config", "hakuneko-desktop", "hakuneko.bookmarks")),
+		LegacySettings: S.IfEmpty(os.Getenv("HAKUNEKO_LEGACY_SETTINGS"), filepath.Join(home, ".config", "hakuneko-desktop", "hakuneko.settings")),
+		DownloadDir:    filepath.Join(home, "Documents", "Mangas"),
+		ChapterFormat:  ".cbz",
+		WebDir:         S.IfEmpty(os.Getenv("HAKUNEKO_WEB_DIR"), filepath.Join("svelte", "dist")),
+	}
+	if raw, readErr := os.ReadFile(config.LegacySettings); readErr == nil {
+		var settings struct {
+			BaseDirectory   string `json:"baseDirectory"`
+			UseSubdirectory bool   `json:"useSubdirectory"`
+			ChapterFormat   string `json:"chapterFormat"`
+		}
+		if json.Unmarshal(raw, &settings) == nil {
+			config.DownloadDir = S.IfEmpty(os.Getenv("HAKUNEKO_DOWNLOAD_DIR"), S.IfEmpty(settings.BaseDirectory, config.DownloadDir))
+			config.UseSubdirectory = settings.UseSubdirectory
+			config.ChapterFormat = S.IfEmpty(settings.ChapterFormat, config.ChapterFormat)
+		}
+	}
+	return config, nil
+}

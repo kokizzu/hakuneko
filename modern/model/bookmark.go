@@ -1,0 +1,79 @@
+package model
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/kokizzu/gotro/S"
+)
+
+type Bookmark struct {
+	Connector     string    `json:"connector"`
+	ConnectorName string    `json:"connectorName"`
+	MangaID       string    `json:"mangaId"`
+	Title         string    `json:"title"`
+	ImportedAt    time.Time `json:"importedAt"`
+}
+
+type ExistingChapter struct {
+	Connector string
+	MangaID   string
+	TitleKey  string
+	Title     string
+	Path      string
+}
+
+type legacyBookmark struct {
+	Title struct {
+		Connector legacyScalar `json:"connector"`
+		Manga     legacyScalar `json:"manga"`
+	} `json:"title"`
+	Key struct {
+		Connector legacyScalar `json:"connector"`
+		Manga     legacyScalar `json:"manga"`
+	} `json:"key"`
+}
+
+type legacyScalar string
+
+func (s *legacyScalar) UnmarshalJSON(data []byte) error {
+	if string(data) == "null" {
+		*s = ""
+		return nil
+	}
+	var text string
+	if err := json.Unmarshal(data, &text); err == nil {
+		*s = legacyScalar(text)
+		return nil
+	}
+	if _, err := strconv.ParseFloat(string(data), 64); err == nil {
+		*s = legacyScalar(string(data))
+		return nil
+	}
+	return fmt.Errorf("expected a string or number, got %s", data)
+}
+
+func decodeLegacyBookmarks(data []byte) ([]Bookmark, error) {
+	var rows []legacyBookmark
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return nil, err
+	}
+	bookmarks := make([]Bookmark, 0, len(rows))
+	for _, row := range rows {
+		connector := strings.ToLower(strings.TrimSpace(string(row.Key.Connector)))
+		mangaID := strings.TrimSpace(string(row.Key.Manga))
+		if connector == "" || mangaID == "" {
+			continue
+		}
+		bookmarks = append(bookmarks, Bookmark{
+			Connector:     connector,
+			ConnectorName: strings.TrimSpace(string(row.Title.Connector)),
+			MangaID:       mangaID,
+			Title:         strings.TrimSpace(S.IfEmpty(string(row.Title.Manga), mangaID)),
+		})
+	}
+	return bookmarks, nil
+}

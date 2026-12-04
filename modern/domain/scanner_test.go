@@ -1,0 +1,437 @@
+package domain
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+type fixtureConnector struct {
+	pageURL string
+}
+
+func (fixtureConnector) ID() string { return "fixture" }
+
+func (c fixtureConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
+	return []Chapter{
+		{ID: "en-1", Title: "Chapter 1 (en)", Language: "english"},
+		{ID: "id-1", Title: "Chapter 1 (id)", Language: "id"},
+		{ID: "ja-1", Title: "Chapter 1 (ja)", Language: "ja"},
+	}, nil
+}
+
+func (c fixtureConnector) ListPages(context.Context, *http.Client, Chapter) ([]Page, error) {
+	return []Page{{URL: c.pageURL}}, nil
+}
+
+func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	legacy := []byte(`[{"title":{"connector":"Fixture","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	pageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("page-bytes"))
+	}))
+	defer pageServer.Close()
+
+	directory := t.TempDir()
+	scanner := NewScanner(store, directory, false, ".cbz")
+	scanner.connectors = map[string]Connector{"fixture": fixtureConnector{pageURL: pageServer.URL + "/page.jpg"}}
+	if err := scanner.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err := store.ScanStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.State != "complete" || status.Checked != 1 || status.Total != 1 || status.Queued != 2 || status.Errors != 0 {
+		t.Fatalf("first scan status = %+v", status)
+	}
+	summary, err := store.Summary(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.DownloadedChapters != 2 {
+		t.Fatalf("downloaded chapter count = %d, want 2", summary.DownloadedChapters)
+	}
+	for _, title := range []string{"Chapter 1 (en).cbz", "Chapter 1 (id).cbz"} {
+		path := filepath.Join(directory, "Alpha", title)
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("archive %s missing: %v", path, err)
+		}
+		archive, err := zip.OpenReader(path)
+		if err != nil {
+			t.Fatalf("open archive %s: %v", path, err)
+		}
+		if len(archive.File) != 1 || archive.File[0].Name != "0001.jpg" {
+			_ = archive.Close()
+			t.Fatalf("archive entries for %s = %+v", title, archive.File)
+		}
+		_ = archive.Close()
+	}
+	if err := scanner.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status, err = store.ScanStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Queued != 0 || status.Errors != 0 {
+		t.Fatalf("second scan should skip already downloaded chapters: %+v", status)
+	}
+}
+
+func TestMangaNelAdapterParsesChapterAndImageSource(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manga/alpha":
+			_, _ = fmt.Fprint(w, `<div class="chapter-list"><div class="row"><span><a href="/chapter/2">Manga Alpha Ch. 2</a></span></div></div>`)
+		case "/chapter/2":
+			_, _ = fmt.Fprint(w, `<div class="container-chapter-reader"><source data-src="/images/2.webp"></div>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	connector := siteConnector{id: "manganel", base: server.URL, kind: "manganel", defaultLanguage: "en"}
+	bookmark := model.Bookmark{Connector: "manganel", MangaID: "/manga/alpha", Title: "Manga Alpha"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].ID != server.URL+"/chapter/2" || chapters[0].Language != "en" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+	pages, err := connector.ListPages(context.Background(), server.Client(), chapters[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 || pages[0].URL != server.URL+"/images/2.webp" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestMangaHereAdapterResolvesPagedImages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manga/alpha":
+			_, _ = fmt.Fprint(w, `<div id="chapterlist"><ul><li><a href="/manga/alpha/ch1"><p class="title3">Alpha Chapter 1</p></a></li></ul></div>`)
+		case "/manga/alpha/ch1":
+			_, _ = fmt.Fprint(w, `<script>var chapterid = 12; var imagecount = 2; var guidkey = "abc";</script>`)
+		case "/manga/alpha/chapterfun.ashx":
+			_, _ = fmt.Fprintf(w, `d[0] = 'https://cdn.example/page%s.jpg';`, r.URL.Query().Get("page"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	connector := siteConnector{id: "mangahere", base: server.URL, kind: "mangahere", defaultLanguage: "en"}
+	bookmark := model.Bookmark{Connector: "mangahere", MangaID: "/manga/alpha", Title: "Alpha"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].Language != "en" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+	pages, err := connector.ListPages(context.Background(), server.Client(), chapters[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0].URL != "https://cdn.example/page1.jpg" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestWordPressMadaraAdapterReadsChaptersAndPages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manga/alpha/":
+			_, _ = fmt.Fprint(w, `<ul><li class="wp-manga-chapter"><a href="/chapter/3">Manga Alpha Chapter 3</a></li></ul>`)
+		case "/chapter/3":
+			_, _ = fmt.Fprint(w, `<div class="page-break"><source data-src="/pages/3.jpg"></div>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	connector := siteConnector{id: "isekaiscan", base: server.URL, kind: "wordpress", defaultLanguage: "en"}
+	bookmark := model.Bookmark{Connector: "isekaiscan", MangaID: "/manga/alpha/", Title: "Manga Alpha"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].Title != "Chapter 3" || chapters[0].Language != "en" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+	pages, err := connector.ListPages(context.Background(), server.Client(), chapters[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 || pages[0].URL != server.URL+"/pages/3.jpg" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestWordPressMadaraAdapterFallsBackToChapterAjax(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manga/alpha/":
+			_, _ = fmt.Fprint(w, `<div id="manga-chapters-holder-1" data-id="42"></div>`)
+		case "/manga/alpha/ajax/chapters/":
+			_, _ = fmt.Fprint(w, `<div>empty response</div>`)
+		case "/wp-admin/admin-ajax.php":
+			if err := r.ParseForm(); err != nil {
+				t.Error(err)
+			}
+			if r.Form.Get("action") != "manga_get_chapters" || r.Form.Get("manga") != "42" {
+				t.Errorf("ajax form = %v", r.Form)
+			}
+			_, _ = fmt.Fprint(w, `<li class="wp-manga-chapter"><a href="/chapter/4">Manga Alpha Chapter 4</a></li>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	connector := siteConnector{id: "isekaiscan", base: server.URL, kind: "wordpress", defaultLanguage: "en"}
+	bookmark := model.Bookmark{Connector: "isekaiscan", MangaID: "/manga/alpha/", Title: "Manga Alpha"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].ID != server.URL+"/chapter/4" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+}
+
+func TestHolyMangaAdapterReadsPaginatedChaptersAndSkipsCoverPage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manga/alpha/":
+			_, _ = fmt.Fprint(w, `<div class="pagination-container"><div class="pagination"><a class="next" href="/manga/alpha/page-2/">Next</a></div></div>`)
+		case "/manga/alpha/page-1/":
+			_, _ = fmt.Fprint(w, `<div id="chapterList"><div class="chapters-wrapper"><div class="r1"><h2 class="chap"><a href="/chapter/1">Alpha Chapter 1</a></h2></div></div></div>`)
+		case "/manga/alpha/page-2/":
+			_, _ = fmt.Fprint(w, `<div id="chapterList"><div class="chapters-wrapper"><div class="r1"><h2 class="chap"><a href="/chapter/2">Alpha Chapter 2</a></h2></div></div></div>`)
+		case "/chapter/1":
+			_, _ = fmt.Fprint(w, `<div class="chapter-content-inner"><source src="/pages/1.jpg"><source src="/pages/cover.png"></div>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	connector := siteConnector{id: "holymanga", base: server.URL, kind: "holymanga", defaultLanguage: "en"}
+	bookmark := model.Bookmark{Connector: "holymanga", MangaID: "/manga/alpha/", Title: "Alpha"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 2 || chapters[0].Title != "Chapter 1" || chapters[1].ID != server.URL+"/chapter/2" || chapters[0].Language != "en" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+	pages, err := connector.ListPages(context.Background(), server.Client(), chapters[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 || pages[0].URL != server.URL+"/pages/1.jpg" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestIndonesianKomikuAdapterMarksChaptersAsIndonesian(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manga/alpha":
+			_, _ = fmt.Fprint(w, `<table id="Daftar_Chapter"><tr><td class="judulseries"><a href="/chapter/1">Alpha Chapter 1</a></td></tr></table>`)
+		case "/chapter/1":
+			_, _ = fmt.Fprint(w, `<div id="Baca_Komik"><source data-src="/img/1.webp"></div>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	connector := siteConnector{id: "komiku", base: server.URL, kind: "komiku", defaultLanguage: "id"}
+	bookmark := model.Bookmark{Connector: "komiku", MangaID: "/manga/alpha", Title: "Alpha"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].Language != "id" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+	pages, err := connector.ListPages(context.Background(), server.Client(), chapters[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 || pages[0].URL != server.URL+"/img/1.webp" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestMangaStreamAdapterReadsEmbeddedPageList(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chapter/1" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<script>ts_reader = {"sources":[{"images":["https://img.example/1.jpg","https://img.example/2.jpg"]}]};</script>`)
+	}))
+	defer server.Close()
+	connector := siteConnector{id: "asurascans", base: server.URL, kind: "mangastream", defaultLanguage: "en"}
+	pages, err := connector.ListPages(context.Background(), server.Client(), Chapter{ID: server.URL + "/chapter/1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[1].URL != "https://img.example/2.jpg" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestMangaJarAdapterWalksPaginatedChapterList(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/manga/alpha/chaptersList" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("page") == "2" {
+			_, _ = fmt.Fprint(w, `<ul class="list-group"><li class="chapter-item"><a href="/chapter/2">Chapter 2</a></li></ul>`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<div class="pagination"><a href="?page=2">2</a></div><ul class="list-group"><li class="chapter-item"><a href="/chapter/1">Chapter 1</a></li></ul>`)
+	}))
+	defer server.Close()
+	bookmark := model.Bookmark{Connector: "mangajar", MangaID: "/manga/alpha", Title: "Alpha"}
+	chapters, err := mangaJarChapters(context.Background(), server.Client(), server.URL, bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 2 || chapters[0].ID != server.URL+"/chapter/1" || chapters[1].ID != server.URL+"/chapter/2" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+}
+
+func TestMangaBuddyAdapterParsesChapterAndImageList(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/manga/alpha/chapters":
+			_, _ = fmt.Fprint(w, `<a href="/chapter/1"><strong class="chapter-title">Chapter 1</strong></a>`)
+		case "/chapter/1":
+			_, _ = fmt.Fprint(w, `<script>window.mainServer="https://cdn.example"; window.chapImages="/p1.jpg,/p2.jpg";</script>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	bookmark := model.Bookmark{Connector: "mangabuddy", MangaID: "/manga/alpha", Title: "Alpha"}
+	chapters, err := mangaBuddyChapters(context.Background(), server.Client(), server.URL, bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].Title != "Chapter 1" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+	pages, err := mangaBuddyPages(context.Background(), server.Client(), server.URL, chapters[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0].URL != "https://cdn.example/p1.jpg" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestMangaRawAdapterDetectsChapterLanguage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/manga/alpha/all-chapters/" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<ul class="chapter-list"><li><a href="/chapter/en"><strong class="chapter-title">Chapter 1-en-li</strong></a></li><li><a href="/chapter/id"><strong class="chapter-title">Chapter 1-id-li</strong></a></li><li><a href="/chapter/ja"><strong class="chapter-title">Chapter 1-ja-li</strong></a></li></ul>`)
+	}))
+	defer server.Close()
+	bookmark := model.Bookmark{Connector: "mangaraw", MangaID: "/manga/alpha", Title: "Alpha"}
+	chapters, err := mangaRawChapters(context.Background(), server.Client(), server.URL, bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 3 || chapters[0].Language != "en" || chapters[1].Language != "id" || chapters[2].Language != "ja" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+}
+
+func TestMangaReaderCMSDecodesImageURLs(t *testing.T) {
+	imageURL := base64.StdEncoding.EncodeToString([]byte("https://cdn.example/page.jpg"))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, `<div id="all"><source class="img-responsive" data-src="%s"></div>`, imageURL)
+	}))
+	defer server.Close()
+	pages, err := mangaReaderPages(context.Background(), server.Client(), server.URL+"/chapter/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 || pages[0].URL != "https://cdn.example/page.jpg" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestAnyACGParsesCommaSeparatedReaderImages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `<p id="arraydata">https://cdn.example/1.jpg,https://cdn.example/2.jpg</p>`)
+	}))
+	defer server.Close()
+	pages, err := anyACGPages(context.Background(), server.Client(), server.URL+"/chapter/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[1].URL != "https://cdn.example/2.jpg" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestComicKFiltersLanguagesAndReturnsImagePages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/comic/alpha/chapters":
+			if r.URL.Query().Get("page") == "1" {
+				_, _ = fmt.Fprint(w, `{"chapters":[{"hid":"en-1","chap":"1","lang":"en","title":"First"},{"hid":"id-1","chap":"1","lang":"id"},{"hid":"ja-1","chap":"1","lang":"ja"}]}`)
+			} else {
+				_, _ = fmt.Fprint(w, `{"chapters":[]}`)
+			}
+		case "/api/chapter/en-1":
+			_, _ = fmt.Fprint(w, `{"chapter":{"md_images":[{"b2key":"page1.jpg"}]}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	connector := comicKConnector{apiURL: server.URL + "/api", imageBase: server.URL + "/images"}
+	bookmark := model.Bookmark{Connector: "comick", MangaID: "alpha", Title: "Alpha"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 2 || chapters[0].Language != "en" || chapters[1].Language != "id" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+	pages, err := connector.ListPages(context.Background(), server.Client(), chapters[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 || pages[0].URL != server.URL+"/images/page1.jpg" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}

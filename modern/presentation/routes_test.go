@@ -1,0 +1,89 @@
+package presentation
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	legacy := []byte(`[{"title":{"connector":"Unknown","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	library := domain.NewLibrary(store, "legacy.json")
+	scanner := domain.NewScanner(store, t.TempDir(), false, ".cbz")
+	app := New(store, library, scanner, t.TempDir(), filepath.Join(t.TempDir(), "library.sqlite"), t.TempDir()).App()
+
+	statusResponse, err := app.Test(httptest.NewRequest("GET", "/api/status", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statusResponse.StatusCode != 200 {
+		t.Fatalf("status response = %d", statusResponse.StatusCode)
+	}
+	var status map[string]any
+	if err := json.NewDecoder(statusResponse.Body).Decode(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status["scannerAvailable"] != false {
+		t.Fatalf("scannerAvailable = %v for a bookmark with no installed adapter", status["scannerAvailable"])
+	}
+	coverage, ok := status["scannerCoverage"].(map[string]any)
+	if !ok || coverage["unsupported"] != float64(1) {
+		t.Fatalf("scanner coverage = %v, want one unsupported bookmark", status["scannerCoverage"])
+	}
+	unsupportedSources, ok := coverage["unsupportedSources"].([]any)
+	if !ok || len(unsupportedSources) != 1 {
+		t.Fatalf("unsupported source list = %v, want the fixture connector", coverage["unsupportedSources"])
+	}
+
+	bookmarkResponse, err := app.Test(httptest.NewRequest("GET", "/api/bookmarks?q=Alpha", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bookmarkResponse.StatusCode != 200 {
+		t.Fatalf("bookmark response = %d", bookmarkResponse.StatusCode)
+	}
+	var result struct {
+		Total int `json:"total"`
+	}
+	if err := json.NewDecoder(bookmarkResponse.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 1 {
+		t.Fatalf("search total = %d, want one", result.Total)
+	}
+
+	scanResponse, err := app.Test(httptest.NewRequest("POST", "/api/scan", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scanResponse.StatusCode != 200 {
+		t.Fatalf("scan response = %d", scanResponse.StatusCode)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		scan, err := store.ScanStatus(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if scan.State == "complete" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("background scan did not reach complete state")
+}

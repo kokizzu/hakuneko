@@ -1,0 +1,13 @@
+{
+  "name": "hakuneko-go-mpa",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.7",
+    "esbuild-svelte": "0.9.5",
+    "svelte": "5.55.9"
+  }
+}

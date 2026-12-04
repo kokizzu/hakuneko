@@ -1,0 +1,1482 @@
+package domain
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/kokizzu/hakuneko-modern/model"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+type Chapter struct {
+	ID       string
+	Title    string
+	Language string
+}
+
+type Page struct {
+	URL     string
+	Referer string
+}
+
+type Connector interface {
+	ID() string
+	ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error)
+	ListPages(context.Context, *http.Client, Chapter) ([]Page, error)
+}
+
+type siteConnector struct {
+	id              string
+	base            string
+	kind            string
+	defaultLanguage string
+}
+
+func (c siteConnector) ID() string { return c.id }
+
+func NewConnectors() map[string]Connector {
+	connectors := map[string]Connector{
+		"mangadex":             mangaDexConnector{},
+		"mangahere":            siteConnector{id: "mangahere", base: "https://www.mangahere.cc", kind: "mangahere", defaultLanguage: "en"},
+		"mangahasu":            siteConnector{id: "mangahasu", base: "https://mangahasu.me", kind: "mangahasu", defaultLanguage: "en"},
+		"manganel":             siteConnector{id: "manganel", base: "https://www.manganato.gg", kind: "manganel", defaultLanguage: "en"},
+		"mangabat":             siteConnector{id: "mangabat", base: "https://www.mangabats.com", kind: "manganel", defaultLanguage: "en"},
+		"mangakakalot":         siteConnector{id: "mangakakalot", base: "https://www.mangakakalot.gg", kind: "manganel", defaultLanguage: "en"},
+		"isekaiscan":           siteConnector{id: "isekaiscan", base: "https://isekaiscan.to", kind: "wordpress", defaultLanguage: "en"},
+		"manhwasmut":           siteConnector{id: "manhwasmut", base: "https://manhwasmut.com", kind: "flatmanga", defaultLanguage: "en"},
+		"manhuaus":             siteConnector{id: "manhuaus", base: "https://manhuaus.com", kind: "wordpress", defaultLanguage: "en"},
+		"mangaread":            siteConnector{id: "mangaread", base: "https://www.mangaread.org", kind: "wordpress", defaultLanguage: "en"},
+		"kissmangain":          siteConnector{id: "kissmangain", base: "https://kissmanga.in", kind: "wordpress", defaultLanguage: "en"},
+		"hiperdex":             siteConnector{id: "hiperdex", base: "https://hiperdex.com", kind: "wordpress", defaultLanguage: "en"},
+		"komiku":               siteConnector{id: "komiku", base: "https://komiku.id", kind: "komiku", defaultLanguage: "id"},
+		"mangatown":            siteConnector{id: "mangatown", base: "https://www.mangatown.com", kind: "mangatown", defaultLanguage: "en"},
+		"asurascans":           siteConnector{id: "asurascans", base: "https://asuratoon.com", kind: "mangastream", defaultLanguage: "en"},
+		"1stkissmanhua":        siteConnector{id: "1stkissmanhua", base: "https://1stkissmanhua.com", kind: "wordpress", defaultLanguage: "en"},
+		"365manga":             siteConnector{id: "365manga", base: "https://365manga.com", kind: "wordpress", defaultLanguage: "en"},
+		"allporncomic":         siteConnector{id: "allporncomic", base: "https://allporncomic.com", kind: "wordpress", defaultLanguage: "en"},
+		"comicsvalley":         siteConnector{id: "comicsvalley", base: "https://comicsvalley.com", kind: "wordpress", defaultLanguage: "en"},
+		"getmanhwa":            siteConnector{id: "getmanhwa", base: "https://getmanhwa.co", kind: "wordpress", defaultLanguage: "en"},
+		"instamanhwa":          siteConnector{id: "instamanhwa", base: "https://www.instamanhwa.com", kind: "wordpress", defaultLanguage: "en"},
+		"manhwatop":            siteConnector{id: "manhwatop", base: "https://manhwatop.com", kind: "wordpress", defaultLanguage: "en"},
+		"platinumscans":        siteConnector{id: "platinumscans", base: "https://platinumscans.com", kind: "wordpress", defaultLanguage: "en"},
+		"mangazuki":            siteConnector{id: "mangazuki", base: "https://mangazuki.me", kind: "wordpress", defaultLanguage: "en"},
+		"manhuafast":           siteConnector{id: "manhuafast", base: "https://manhuafast.com", kind: "wordpress", defaultLanguage: "en"},
+		"komikcast":            siteConnector{id: "komikcast", base: "https://komikcast.cz", kind: "mangastream", defaultLanguage: "id"},
+		"komikucom":            siteConnector{id: "komikucom", base: "https://komiku.com", kind: "mangastream", defaultLanguage: "id"},
+		"readkomik":            siteConnector{id: "readkomik", base: "https://www.readkomik.com", kind: "mangastream", defaultLanguage: "en"},
+		"cosmicscansid":        siteConnector{id: "cosmicscansid", base: "https://cosmicscans.id", kind: "mangastream", defaultLanguage: "id"},
+		"komikindo":            siteConnector{id: "komikindo", base: "https://komiksin.id", kind: "mangastream", defaultLanguage: "id"},
+		"komikindoid":          siteConnector{id: "komikindoid", base: "https://komikindo.id", kind: "mangastream", defaultLanguage: "id"},
+		"aquamanga":            siteConnector{id: "aquamanga", base: "https://aquamanga.com", kind: "wordpress", defaultLanguage: "en"},
+		"mangabuddy":           siteConnector{id: "mangabuddy", base: "https://mangabuddy.com", kind: "mangabuddy", defaultLanguage: "en"},
+		"holymanga":            siteConnector{id: "holymanga", base: "https://w30.holymanga.net", kind: "holymanga", defaultLanguage: "en"},
+		"mangafreak":           siteConnector{id: "mangafreak", base: "https://mangafreak.me", kind: "mangafreak", defaultLanguage: "en"},
+		"mangajar":             siteConnector{id: "mangajar", base: "https://mangajar.com", kind: "mangajar", defaultLanguage: "en"},
+		"mangakatana":          siteConnector{id: "mangakatana", base: "https://mangakatana.com", kind: "mangakatana", defaultLanguage: "en"},
+		"kisscomic":            siteConnector{id: "kisscomic", base: "https://readcomiconline.li", kind: "kisscomic", defaultLanguage: "en"},
+		"comicextra":           siteConnector{id: "comicextra", base: "https://comixextra.com", kind: "comicextra", defaultLanguage: "en"},
+		"readcomicsonline":     siteConnector{id: "readcomicsonline", base: "https://readcomicsonline.ru", kind: "mangareader", defaultLanguage: "en"},
+		"readcomicbooksonline": siteConnector{id: "readcomicbooksonline", base: "https://comicpunch.net", kind: "readcomicbooksonline", defaultLanguage: "en"},
+		"manganelotoday":       siteConnector{id: "manganelotoday", base: "http://manganelo.today", kind: "anyacg", defaultLanguage: "en"},
+		"mangastreamtoday":     siteConnector{id: "mangastreamtoday", base: "http://readms.today", kind: "anyacg", defaultLanguage: "en"},
+		"mangaraw":             siteConnector{id: "mangaraw", base: "https://www.mgeko.cc", kind: "mangaraw"},
+		"comick":               comicKConnector{apiURL: "https://api.comick.io", imageBase: "https://meo.comick.pictures"},
+	}
+	return connectors
+}
+
+func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
+	switch c.kind {
+	case "holymanga":
+		return holyMangaChapters(ctx, client, c.base, bookmark)
+	case "mangajar":
+		return mangaJarChapters(ctx, client, c.base, bookmark)
+	case "mangabuddy":
+		return mangaBuddyChapters(ctx, client, c.base, bookmark)
+	case "mangaraw":
+		return mangaRawChapters(ctx, client, c.base, bookmark)
+	}
+	uri, err := siteURL(c.base, bookmark.MangaID)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := fetchHTML(ctx, client, uri, c.base)
+	if err != nil {
+		return nil, err
+	}
+	var result []Chapter
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.A {
+			return
+		}
+		var parentMatch bool
+		switch c.kind {
+		case "mangahere":
+			parentMatch = hasAncestorID(node, "chapterlist")
+		case "mangahasu":
+			parentMatch = hasAncestorClass(node, "list-chapter")
+		case "manganel":
+			parentMatch = hasAncestorClass(node, "chapter-list")
+		case "komiku":
+			parentMatch = hasAncestorID(node, "Daftar_Chapter")
+		case "mangatown":
+			parentMatch = hasAncestorClass(node, "chapter_list")
+		case "wordpress":
+			parentMatch = hasClass(node, "wp-manga-chapter") || hasAncestorClass(node, "wp-manga-chapter")
+		case "flatmanga":
+			parentMatch = hasClass(node, "chapter") && hasAncestorID(node, "tab-chapper")
+		case "mangastream":
+			parentMatch = hasAncestorID(node, "chapterlist") || hasAncestorID(node, "chapter_list") || hasAncestorClass(node, "komik_info-chapters")
+		case "mangakatana":
+			parentMatch = hasAncestorClass(node, "chapters")
+		case "mangafreak":
+			parentMatch = hasAncestorClass(node, "manga_series_list")
+		case "mangareader":
+			parentMatch = hasAncestorClass(node, "chapters")
+		case "comicextra":
+			parentMatch = hasAncestorID(node, "list")
+		case "kisscomic":
+			parentMatch = hasAncestorClass(node, "episodeList") || (hasAncestorClass(node, "section") && hasAncestorClass(node, "list"))
+		case "readcomicbooksonline":
+			parentMatch = hasAncestorClass(node, "field-item") && hasAncestorClass(node, "chapter")
+		case "anyacg":
+			parentMatch = hasAncestorClass(node, "cl")
+		}
+		if !parentMatch {
+			return
+		}
+		href := attribute(node, "href")
+		if href == "" {
+			return
+		}
+		chapterURI, err := siteURL(uri, href)
+		if err != nil {
+			return
+		}
+		title := cleanText(node)
+		if c.kind == "mangahere" {
+			if titleNode := descendant(node, func(n *html.Node) bool {
+				return n.Type == html.ElementNode && n.DataAtom == atom.P && hasClass(n, "title3")
+			}); titleNode != nil {
+				title = cleanText(titleNode)
+			}
+		}
+		if c.kind == "mangastream" {
+			if titleNode := descendant(node, func(n *html.Node) bool {
+				return n.Type == html.ElementNode && n.DataAtom == atom.Span && hasClass(n, "chapternum")
+			}); titleNode != nil {
+				title = cleanText(titleNode)
+			}
+		}
+		title = strings.TrimSpace(strings.ReplaceAll(title, bookmark.Title, ""))
+		if c.kind == "manganel" {
+			title = regexp.MustCompile(`(?i)\s+(manga|webtoon|others)\s*$`).ReplaceAllString(title, "")
+		}
+		if title == "" {
+			return
+		}
+		language := c.defaultLanguage
+		if c.kind == "komiku" {
+			language = "id"
+		}
+		if c.kind == "flatmanga" {
+			language = flagLanguage(doc, c.defaultLanguage)
+		}
+		result = append(result, Chapter{ID: chapterURI, Title: title, Language: language})
+	})
+	if c.kind == "wordpress" && len(result) == 0 {
+		result, err = wordpressChapterList(ctx, client, uri, doc, bookmark, c.defaultLanguage)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return uniqueChapters(result), nil
+}
+
+func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
+	switch c.kind {
+	case "holymanga":
+		return holyMangaPages(ctx, client, chapter.ID)
+	case "mangahere":
+		return mangaHerePages(ctx, client, c.base, chapter.ID)
+	case "mangahasu":
+		return mangaHasuPages(ctx, client, c.base, chapter.ID)
+	case "komiku":
+		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasAncestorID(node, "Baca_Komik")
+		})
+	case "wordpress":
+		return wordpressPages(ctx, client, chapter.ID)
+	case "flatmanga":
+		return flatMangaPages(ctx, client, chapter.ID)
+	case "mangastream":
+		return mangaStreamPages(ctx, client, chapter.ID)
+	case "mangatown":
+		return mangaTownPages(ctx, client, c.base, chapter.ID)
+	case "mangajar":
+		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasClass(node, "page-image")
+		})
+	case "mangakatana":
+		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasAncestorID(node, "imgs") && hasAncestorClass(node, "wrap_img")
+		})
+	case "mangafreak":
+		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasAncestorClass(node, "read_image") && hasClass(node, "mySlides")
+		})
+	case "mangareader":
+		return mangaReaderPages(ctx, client, chapter.ID)
+	case "mangaraw":
+		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasAncestorClass(node, "page-in") && hasAncestorName(node, "section")
+		})
+	case "mangabuddy":
+		return mangaBuddyPages(ctx, client, c.base, chapter.ID)
+	case "comicextra":
+		return comicExtraPages(ctx, client, c.base, chapter.ID)
+	case "kisscomic":
+		uri, err := url.Parse(chapter.ID)
+		if err != nil {
+			return nil, err
+		}
+		query := uri.Query()
+		query.Set("readType", "1")
+		query.Set("quality", "hq")
+		uri.RawQuery = query.Encode()
+		return pagesFromHTML(ctx, client, uri.String(), c.base, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasAncestorID(node, "divImage")
+		})
+	case "readcomicbooksonline":
+		return readComicBooksPages(ctx, client, chapter.ID)
+	case "anyacg":
+		return anyACGPages(ctx, client, chapter.ID)
+	default:
+		return mangaNelPages(ctx, client, chapter.ID)
+	}
+}
+
+func holyMangaChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
+	mangaURL, err := siteURL(base, bookmark.MangaID)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := fetchHTML(ctx, client, mangaURL, base)
+	if err != nil {
+		return nil, err
+	}
+	pageCount := 1
+	pagePattern := regexp.MustCompile(`(\d+)/?$`)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.A || !hasClass(node, "next") || !hasAncestorClass(node, "pagination") || !hasAncestorClass(node, "pagination-container") {
+			return
+		}
+		pageURL, parseErr := siteURL(mangaURL, attribute(node, "href"))
+		if parseErr != nil {
+			return
+		}
+		parsed, parseErr := url.Parse(pageURL)
+		if parseErr != nil {
+			return
+		}
+		match := pagePattern.FindStringSubmatch(parsed.Path)
+		if len(match) == 2 {
+			if count, parseErr := strconv.Atoi(match[1]); parseErr == nil && count > pageCount && count <= 200 {
+				pageCount = count
+			}
+		}
+	})
+
+	chapters := make([]Chapter, 0)
+	for page := 1; page <= pageCount; page++ {
+		parsed, parseErr := url.Parse(mangaURL)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		parsed.Path = strings.TrimRight(parsed.Path, "/") + fmt.Sprintf("/page-%d/", page)
+		pageURL := parsed.String()
+		pageDoc := doc
+		if page > 1 || pageCount > 1 {
+			pageDoc, err = fetchHTML(ctx, client, pageURL, mangaURL)
+			if err != nil {
+				return nil, fmt.Errorf("read Holy Manga chapter page %d: %w", page, err)
+			}
+		}
+		walk(pageDoc, func(node *html.Node) {
+			if node.Type != html.ElementNode || node.DataAtom != atom.A || !hasAncestorID(node, "chapterList") || !hasAncestorClass(node, "chap") {
+				return
+			}
+			href := attribute(node, "href")
+			title := strings.TrimSpace(strings.ReplaceAll(cleanText(node), bookmark.Title, ""))
+			if href == "" || title == "" {
+				return
+			}
+			if chapterURL, urlErr := siteURL(pageURL, href); urlErr == nil {
+				chapters = append(chapters, Chapter{ID: chapterURL, Title: title, Language: "en"})
+			}
+		})
+	}
+	chapters = uniqueChapters(chapters)
+	if len(chapters) == 0 {
+		return nil, errors.New("no Holy Manga chapter links found")
+	}
+	return chapters, nil
+}
+
+func holyMangaPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	pages := make([]Page, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Source || !hasAncestorClass(node, "chapter-content-inner") {
+			return
+		}
+		source := firstAttribute(node, "data-src", "src")
+		if source == "" {
+			return
+		}
+		pageURL, urlErr := siteURL(chapterURL, source)
+		if urlErr != nil {
+			return
+		}
+		if parsed, parseErr := url.Parse(pageURL); parseErr == nil && strings.HasSuffix(strings.ToLower(parsed.Path), "cover.png") {
+			return
+		}
+		pages = append(pages, Page{URL: pageURL, Referer: chapterURL})
+	})
+	return uniquePages(pages), nil
+}
+
+func mangaJarChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
+	mangaURL, err := siteURL(base, bookmark.MangaID)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := url.Parse(mangaURL)
+	if err != nil {
+		return nil, err
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/chaptersList"
+	firstPage := parsed.String()
+	firstDoc, err := fetchHTML(ctx, client, firstPage, base)
+	if err != nil {
+		return nil, err
+	}
+	pageCount := 1
+	walk(firstDoc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.A || !hasAncestorClass(node, "pagination") {
+			return
+		}
+		if pageURL, err := url.Parse(attribute(node, "href")); err == nil {
+			if page, err := strconv.Atoi(pageURL.Query().Get("page")); err == nil && page > pageCount {
+				pageCount = page
+			}
+		}
+	})
+	result := make([]Chapter, 0)
+	for page := 1; page <= pageCount; page++ {
+		pageURL := firstPage
+		if page > 1 {
+			parsedPage, _ := url.Parse(firstPage)
+			query := parsedPage.Query()
+			query.Set("page", strconv.Itoa(page))
+			parsedPage.RawQuery = query.Encode()
+			pageURL = parsedPage.String()
+		}
+		doc := firstDoc
+		if page > 1 {
+			doc, err = fetchHTML(ctx, client, pageURL, base)
+			if err != nil {
+				return nil, err
+			}
+		}
+		walk(doc, func(node *html.Node) {
+			if node.Type != html.ElementNode || node.DataAtom != atom.A || !(hasClass(node, "chapter-item") || hasAncestorClass(node, "chapter-item")) {
+				return
+			}
+			if href := attribute(node, "href"); href != "" {
+				if absolute, err := siteURL(base, href); err == nil {
+					result = append(result, Chapter{ID: absolute, Title: cleanText(node), Language: "en"})
+				}
+			}
+		})
+	}
+	return uniqueChapters(result), nil
+}
+
+func mangaBuddyChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
+	mangaURL, err := siteURL(base, bookmark.MangaID)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := url.Parse(mangaURL)
+	if err != nil {
+		return nil, err
+	}
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(segments) == 0 {
+		return nil, fmt.Errorf("invalid MangaBuddy manga URL %q", mangaURL)
+	}
+	apiURL := parsed.Scheme + "://" + parsed.Host + "/api/manga/" + url.PathEscape(segments[len(segments)-1]) + "/chapters?source=detail"
+	doc, err := fetchHTML(ctx, client, apiURL, mangaURL)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]Chapter, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.A {
+			return
+		}
+		href := attribute(node, "href")
+		if href == "" || !strings.Contains(strings.ToLower(href), "chapter") {
+			return
+		}
+		title := cleanText(node)
+		if titleNode := descendant(node, func(n *html.Node) bool {
+			return n.Type == html.ElementNode && n.DataAtom == atom.Strong && hasClass(n, "chapter-title")
+		}); titleNode != nil {
+			title = cleanText(titleNode)
+		}
+		if absolute, err := siteURL(base, href); err == nil && title != "" {
+			result = append(result, Chapter{ID: absolute, Title: title, Language: "en"})
+		}
+	})
+	if len(result) == 0 {
+		return nil, errors.New("no MangaBuddy chapter links found in chapter endpoint")
+	}
+	return uniqueChapters(result), nil
+}
+
+func mangaRawChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
+	mangaURL, err := siteURL(base, bookmark.MangaID)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := url.Parse(mangaURL)
+	if err != nil {
+		return nil, err
+	}
+	parsed.Path = strings.TrimRight(parsed.Path, "/") + "/all-chapters/"
+	doc, err := fetchHTML(ctx, client, parsed.String(), base)
+	if err != nil {
+		return nil, err
+	}
+	languagePattern := regexp.MustCompile(`-([a-z]+)-li`)
+	result := make([]Chapter, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.A || !hasAncestorClass(node, "chapter-list") {
+			return
+		}
+		href := attribute(node, "href")
+		title := cleanText(node)
+		if titleNode := descendant(node, func(n *html.Node) bool {
+			return n.Type == html.ElementNode && n.DataAtom == atom.Strong && hasClass(n, "chapter-title")
+		}); titleNode != nil {
+			title = cleanText(titleNode)
+		}
+		match := languagePattern.FindStringSubmatch(title)
+		language := "raw"
+		if len(match) == 2 {
+			language = strings.ToLower(match[1])
+			title = languagePattern.ReplaceAllString(title, " ("+language+")")
+		}
+		if href != "" && title != "" {
+			if absolute, err := siteURL(mangaURL, href); err == nil {
+				result = append(result, Chapter{ID: absolute, Title: strings.TrimSpace(title), Language: language})
+			}
+		}
+	})
+	return uniqueChapters(result), nil
+}
+
+func mangaReaderPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	pages := make([]Page, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Source || attribute(node, "class") != "img-responsive" || !hasAncestorID(node, "all") {
+			return
+		}
+		src := firstAttribute(node, "data-src", "src")
+		if decoded, err := base64.StdEncoding.DecodeString(src); err == nil && len(decoded) > 0 {
+			src = string(decoded)
+		}
+		if absolute, err := siteURL(chapterURL, src); err == nil {
+			pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+		}
+	})
+	return uniquePages(pages), nil
+}
+
+func mangaBuddyPages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, base)
+	if err != nil {
+		return nil, err
+	}
+	var scripts strings.Builder
+	walk(doc, func(node *html.Node) {
+		if node.Type == html.ElementNode && node.DataAtom == atom.Script && node.FirstChild != nil {
+			scripts.WriteString(node.FirstChild.Data)
+			scripts.WriteByte('\n')
+		}
+	})
+	source := scripts.String()
+	imagesMatch := regexp.MustCompile(`(?s)(?:window\.)?chapImages\s*=\s*['"]([^'"]+)['"]`).FindStringSubmatch(source)
+	if len(imagesMatch) != 2 {
+		return nil, errors.New("MangaBuddy did not expose its chapter image list")
+	}
+	mainServer := ""
+	if match := regexp.MustCompile(`(?s)(?:window\.)?mainServer\s*=\s*['"]([^'"]*)['"]`).FindStringSubmatch(source); len(match) == 2 {
+		mainServer = match[1]
+	}
+	pages := make([]Page, 0)
+	for _, image := range strings.Split(imagesMatch[1], ",") {
+		image = strings.TrimSpace(image)
+		if mainServer != "" && !strings.HasPrefix(image, "http") {
+			image = strings.TrimRight(mainServer, "/") + "/" + strings.TrimLeft(image, "/")
+		}
+		if absolute, err := siteURL(chapterURL, image); err == nil {
+			pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+		}
+	}
+	return uniquePages(pages), nil
+}
+
+func comicExtraPages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
+	uri, err := url.Parse(chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	uri.Path = strings.TrimRight(uri.Path, "/") + "/full"
+	return pagesFromHTML(ctx, client, uri.String(), base, func(node *html.Node) bool {
+		return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasAncestorClass(node, "chapter-container")
+	})
+}
+
+func readComicBooksPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	var scripts strings.Builder
+	walk(doc, func(node *html.Node) {
+		if node.Type == html.ElementNode && node.DataAtom == atom.Script && node.FirstChild != nil {
+			scripts.WriteString(node.FirstChild.Data)
+			scripts.WriteByte('\n')
+		}
+	})
+	pattern := regexp.MustCompile(`(?s)messages\s*=\s*(\[[^\]]+\])\s*;`)
+	match := pattern.FindStringSubmatch(scripts.String())
+	if len(match) != 2 {
+		return nil, errors.New("ComicPunch did not expose its image list")
+	}
+	var images []string
+	if err := json.Unmarshal([]byte(match[1]), &images); err != nil {
+		return nil, err
+	}
+	pages := make([]Page, 0, len(images))
+	for _, image := range images {
+		if absolute, err := siteURL(chapterURL, image); err == nil {
+			pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+		}
+	}
+	return uniquePages(pages), nil
+}
+
+func anyACGPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	var pageData string
+	walk(doc, func(node *html.Node) {
+		if pageData == "" && node.Type == html.ElementNode && node.DataAtom == atom.P && attribute(node, "id") == "arraydata" {
+			pageData = cleanText(node)
+		}
+	})
+	if pageData == "" {
+		return nil, errors.New("AnyACG reader did not expose its image list")
+	}
+	pages := make([]Page, 0)
+	for _, image := range strings.Split(pageData, ",") {
+		if absolute, err := siteURL(chapterURL, strings.TrimSpace(image)); err == nil {
+			pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+		}
+	}
+	return uniquePages(pages), nil
+}
+
+func pagesFromHTML(ctx context.Context, client *http.Client, pageURL, referer string, match func(*html.Node) bool) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, pageURL, referer)
+	if err != nil {
+		return nil, err
+	}
+	pages := make([]Page, 0)
+	walk(doc, func(node *html.Node) {
+		if !match(node) {
+			return
+		}
+		if src := firstAttribute(node, "data-src", "data-url", "srcset", "src"); src != "" {
+			if absolute, err := siteURL(pageURL, src); err == nil {
+				pages = append(pages, Page{URL: absolute, Referer: pageURL})
+			}
+		}
+	})
+	return uniquePages(pages), nil
+}
+
+func wordpressPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
+	uri, err := url.Parse(chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	query := uri.Query()
+	query.Set("style", "list")
+	uri.RawQuery = query.Encode()
+	pages, err := pagesFromHTML(ctx, client, uri.String(), chapterURL, func(node *html.Node) bool {
+		if node.Type != html.ElementNode {
+			return false
+		}
+		return (node.DataAtom == atom.Source || node.DataAtom == atom.Img) &&
+			(hasAncestorClass(node, "page-break") || hasAncestorClass(node, "blocks-gallery-item") || hasAncestorClass(node, "reading-content") || hasAncestorName(node, "figure"))
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(pages) == 0 {
+		uri.RawQuery = ""
+		return pagesFromHTML(ctx, client, uri.String(), chapterURL, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && (node.DataAtom == atom.Source || node.DataAtom == atom.Img) &&
+				(hasAncestorClass(node, "page-break") || hasAncestorClass(node, "blocks-gallery-item") || hasAncestorClass(node, "reading-content") || hasAncestorName(node, "figure"))
+		})
+	}
+	return pages, nil
+}
+
+func flatMangaPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	pages := make([]Page, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Source || !hasClass(node, "chapter-img") {
+			return
+		}
+		src := firstAttribute(node, "data-aload", "data-src", "data-srcset", "data-original", "data-pagespeed-lazy-src", "src")
+		if decoded, decodeErr := base64.StdEncoding.DecodeString(src); decodeErr == nil && len(decoded) > 0 {
+			src = string(decoded)
+		}
+		if absolute, err := siteURL(chapterURL, src); err == nil {
+			pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+		}
+	})
+	return uniquePages(pages), nil
+}
+
+func mangaStreamPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	var scripts strings.Builder
+	walk(doc, func(node *html.Node) {
+		if node.Type == html.ElementNode && node.DataAtom == atom.Script && node.FirstChild != nil {
+			scripts.WriteString(node.FirstChild.Data)
+			scripts.WriteByte('\n')
+		}
+	})
+	if raw, ok := extractJSONArray(scripts.String(), `"sources"`); ok {
+		var sources []struct {
+			Images []string `json:"images"`
+		}
+		if json.Unmarshal(raw, &sources) == nil && len(sources) > 0 && len(sources[0].Images) > 0 {
+			pages := make([]Page, 0, len(sources[0].Images))
+			for _, image := range sources[0].Images {
+				if absolute, err := siteURL(chapterURL, image); err == nil {
+					pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+				}
+			}
+			return uniquePages(pages), nil
+		}
+	}
+	return pagesFromHTML(ctx, client, chapterURL, chapterURL, func(node *html.Node) bool {
+		return node.Type == html.ElementNode && (node.DataAtom == atom.Img || node.DataAtom == atom.Source) &&
+			(hasAncestorID(node, "readerarea") || hasAncestorClass(node, "reader-area") || hasAncestorClass(node, "main-reading-area") || hasAncestorClass(node, "chapter-image"))
+	})
+}
+
+func mangaTownPages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, base)
+	if err != nil {
+		return nil, err
+	}
+	pageURLs := make([]string, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Option || !hasAncestorClass(node, "page_select") {
+			return
+		}
+		value := attribute(node, "value")
+		if value == "" || strings.HasSuffix(value, "featured.html") {
+			return
+		}
+		if absolute, err := siteURL(chapterURL, value); err == nil {
+			pageURLs = append(pageURLs, absolute)
+		}
+	})
+	result := make([]Page, 0, len(pageURLs))
+	for _, pageURL := range pageURLs {
+		pageDoc, err := fetchHTML(ctx, client, pageURL, base)
+		if err != nil {
+			return nil, err
+		}
+		walk(pageDoc, func(node *html.Node) {
+			if node.Type != html.ElementNode || (node.DataAtom != atom.Source && node.DataAtom != atom.Img) || attribute(node, "id") != "image" {
+				return
+			}
+			if src := firstAttribute(node, "src", "data-src"); src != "" {
+				if absolute, err := siteURL(pageURL, strings.Replace(src, "hakuneko://", "https://", 1)); err == nil {
+					result = append(result, Page{URL: absolute, Referer: base})
+				}
+			}
+		})
+	}
+	return uniquePages(result), nil
+}
+
+func extractJSONArray(input, marker string) ([]byte, bool) {
+	markerStart := strings.Index(input, marker)
+	if markerStart < 0 {
+		return nil, false
+	}
+	bracketOffset := strings.IndexByte(input[markerStart+len(marker):], '[')
+	if bracketOffset < 0 {
+		return nil, false
+	}
+	start := markerStart + len(marker) + bracketOffset
+	depth, inString, escaped := 0, byte(0), false
+	for index := start; index < len(input); index++ {
+		char := input[index]
+		if inString != 0 {
+			if escaped {
+				escaped = false
+			} else if char == '\\' {
+				escaped = true
+			} else if char == inString {
+				inString = 0
+			}
+			continue
+		}
+		if char == '"' || char == '\'' {
+			inString = char
+			continue
+		}
+		if char == '[' {
+			depth++
+		} else if char == ']' {
+			depth--
+			if depth == 0 {
+				return []byte(input[start : index+1]), true
+			}
+		}
+	}
+	return nil, false
+}
+
+func wordpressChapterList(ctx context.Context, client *http.Client, mangaURL string, doc *html.Node, bookmark model.Bookmark, language string) ([]Chapter, error) {
+	if chapters := parseWordPressChapters(doc, mangaURL, bookmark.Title, language); len(chapters) > 0 {
+		return chapters, nil
+	}
+	mangaURI, err := url.Parse(mangaURL)
+	if err != nil {
+		return nil, err
+	}
+	newEndpoint := mangaURI.ResolveReference(&url.URL{Path: strings.TrimRight(mangaURI.Path, "/") + "/ajax/chapters/"})
+	if ajaxDoc, requestErr := postHTML(ctx, client, newEndpoint.String(), mangaURL, "", ""); requestErr == nil {
+		if chapters := parseWordPressChapters(ajaxDoc, mangaURL, bookmark.Title, language); len(chapters) > 0 {
+			return chapters, nil
+		}
+	}
+	dataID := ""
+	walk(doc, func(node *html.Node) {
+		if dataID == "" && node.Type == html.ElementNode && strings.HasPrefix(attribute(node, "id"), "manga-chapters-holder") {
+			dataID = attribute(node, "data-id")
+		}
+	})
+	if dataID != "" {
+		legacyEndpoint := mangaURI.ResolveReference(&url.URL{Path: "/wp-admin/admin-ajax.php"})
+		body := "action=manga_get_chapters&manga=" + url.QueryEscape(dataID)
+		if ajaxDoc, requestErr := postHTML(ctx, client, legacyEndpoint.String(), mangaURL, body, "application/x-www-form-urlencoded"); requestErr == nil {
+			if chapters := parseWordPressChapters(ajaxDoc, mangaURL, bookmark.Title, language); len(chapters) > 0 {
+				return chapters, nil
+			}
+		}
+	}
+	return nil, errors.New("no WordPress chapter links found in page or chapter endpoints")
+}
+
+func parseWordPressChapters(doc *html.Node, mangaURL, mangaTitle, language string) []Chapter {
+	chapters := make([]Chapter, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.A || !(hasClass(node, "wp-manga-chapter") || hasAncestorClass(node, "wp-manga-chapter")) {
+			return
+		}
+		href := attribute(node, "href")
+		if href == "" {
+			return
+		}
+		chapterURL, err := siteURL(mangaURL, href)
+		if err != nil {
+			return
+		}
+		title := strings.TrimSpace(strings.ReplaceAll(cleanText(node), mangaTitle, ""))
+		if title != "" {
+			chapters = append(chapters, Chapter{ID: chapterURL, Title: title, Language: language})
+		}
+	})
+	return chapters
+}
+
+func postHTML(ctx context.Context, client *http.Client, address, referer, body, contentType string) (*html.Node, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36")
+	request.Header.Set("Accept", "text/html,application/json,*/*")
+	if referer != "" {
+		request.Header.Set("Referer", referer)
+	}
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+	if client == nil {
+		client = &http.Client{}
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, fmt.Errorf("chapter endpoint returned HTTP %d", response.StatusCode)
+	}
+	bodyBytes, err := io.ReadAll(io.LimitReader(response.Body, 16<<20))
+	if err != nil {
+		return nil, err
+	}
+	return html.Parse(strings.NewReader(string(bodyBytes)))
+}
+
+func flagLanguage(doc *html.Node, fallback string) string {
+	language := fallback
+	walk(doc, func(node *html.Node) {
+		if language != fallback || node.Type != html.ElementNode || node.DataAtom != atom.Span {
+			return
+		}
+		for _, class := range strings.Fields(attribute(node, "class")) {
+			if !strings.HasPrefix(class, "flag-icon-") {
+				continue
+			}
+			switch strings.TrimPrefix(class, "flag-icon-") {
+			case "id":
+				language = "id"
+			case "us", "gb", "uk":
+				language = "en"
+			case "jp", "ja":
+				language = "ja"
+			}
+		}
+	})
+	return language
+}
+
+func mangaHasuPages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, base)
+	if err != nil {
+		return nil, err
+	}
+	pages := make([]Page, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Source || !hasAncestorClass(node, "img-chapter") {
+			return
+		}
+		if src := firstAttribute(node, "src", "data-src"); src != "" {
+			if absolute, err := siteURL(chapterURL, src); err == nil {
+				pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+			}
+		}
+	})
+	return uniquePages(pages), nil
+}
+
+func mangaNelPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	pages := make([]Page, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || (node.DataAtom != atom.Source && node.DataAtom != atom.Img) || !hasAncestorClass(node, "container-chapter-reader") {
+			return
+		}
+		if src := firstAttribute(node, "data-src", "src"); src != "" {
+			if absolute, err := siteURL(chapterURL, src); err == nil {
+				pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+			}
+		}
+	})
+	return uniquePages(pages), nil
+}
+
+var (
+	imageCountPattern = regexp.MustCompile(`(?i)imagecount\s*=\s*["']?(\d+)`)
+	chapterIDPattern  = regexp.MustCompile(`(?i)chapterid\s*=\s*["']?([^;"'\s]+)`)
+	guidKeyPattern    = regexp.MustCompile(`(?i)guidkey\s*=\s*["']([^"']+)["']`)
+	barPagesPattern   = regexp.MustCompile(`(?is)newImgs\s*=\s*\[([^\]]+)\]`)
+	quotedURLPattern  = regexp.MustCompile(`(?i)(?:https?:)?//[^\s"'<>]+|(?:/|\.\.?/)[^\s"'<>]+\.(?:jpe?g|png|webp|gif)(?:\?[^\s"'<>]*)?`)
+	jsStringPattern   = regexp.MustCompile(`['"]([^'"]+)['"]`)
+	pageResultPattern = regexp.MustCompile(`(?is)d\s*\[\s*0\s*\]\s*=\s*['"]([^'"]+)['"]`)
+)
+
+func mangaHerePages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, base)
+	if err != nil {
+		return nil, err
+	}
+	var scripts strings.Builder
+	walk(doc, func(node *html.Node) {
+		if node.Type == html.ElementNode && node.DataAtom == atom.Script && node.FirstChild != nil {
+			scripts.WriteString(node.FirstChild.Data)
+			scripts.WriteByte('\n')
+		}
+	})
+	script := scripts.String()
+	if match := barPagesPattern.FindStringSubmatch(script); len(match) == 2 {
+		pages := make([]Page, 0)
+		for _, item := range jsStringPattern.FindAllStringSubmatch(match[1], -1) {
+			if absolute, err := siteURL(chapterURL, item[1]); err == nil {
+				pages = append(pages, Page{URL: absolute, Referer: base})
+			}
+		}
+		if len(pages) > 0 {
+			return uniquePages(pages), nil
+		}
+	}
+	countMatch := imageCountPattern.FindStringSubmatch(script)
+	chapterMatch := chapterIDPattern.FindStringSubmatch(script)
+	keyMatch := guidKeyPattern.FindStringSubmatch(script)
+	if len(countMatch) == 2 && len(chapterMatch) == 2 && len(keyMatch) == 2 {
+		count, err := strconv.Atoi(countMatch[1])
+		if err != nil || count < 1 || count > 500 {
+			return nil, fmt.Errorf("invalid MangaHere page count %q", countMatch[1])
+		}
+		chapterURI, err := url.Parse(chapterURL)
+		if err != nil {
+			return nil, err
+		}
+		endpoint := chapterURI.ResolveReference(&url.URL{Path: "chapterfun.ashx"})
+		pages := make([]Page, 0, count)
+		for page := 1; page <= count; page++ {
+			requestURL := *endpoint
+			query := requestURL.Query()
+			query.Set("cid", chapterMatch[1])
+			query.Set("page", strconv.Itoa(page))
+			query.Set("key", keyMatch[1])
+			requestURL.RawQuery = query.Encode()
+			payload, err := fetchText(ctx, client, requestURL.String(), chapterURL)
+			if err != nil {
+				return nil, fmt.Errorf("resolve MangaHere page %d: %w", page, err)
+			}
+			link := pageResultPattern.FindStringSubmatch(payload)
+			if len(link) != 2 {
+				links := quotedURLPattern.FindAllString(payload, -1)
+				if len(links) == 1 {
+					link = []string{"", links[0]}
+				}
+			}
+			if len(link) != 2 {
+				return nil, fmt.Errorf("MangaHere did not return image URL for page %d", page)
+			}
+			absolute, err := siteURL(chapterURL, link[1])
+			if err != nil {
+				return nil, err
+			}
+			pages = append(pages, Page{URL: absolute, Referer: base})
+		}
+		return pages, nil
+	}
+	// Some MangaHere chapters expose image tags directly. Use them as a fallback
+	// when the legacy page resolver variables are absent.
+	pages := make([]Page, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Img || !(hasAncestorID(node, "viewer") || hasAncestorID(node, "image")) {
+			return
+		}
+		if src := firstAttribute(node, "data-src", "src"); src != "" {
+			if absolute, err := siteURL(chapterURL, src); err == nil {
+				pages = append(pages, Page{URL: absolute, Referer: base})
+			}
+		}
+	})
+	return uniquePages(pages), nil
+}
+
+type comicKConnector struct {
+	apiURL    string
+	imageBase string
+}
+
+func (comicKConnector) ID() string { return "comick" }
+
+func (c comicKConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
+	result := make([]Chapter, 0)
+	for page := 1; page <= 200; page++ {
+		uri, err := url.Parse(strings.TrimRight(c.apiURL, "/") + "/comic/" + url.PathEscape(bookmark.MangaID) + "/chapters")
+		if err != nil {
+			return nil, err
+		}
+		query := uri.Query()
+		query.Set("page", strconv.Itoa(page))
+		uri.RawQuery = query.Encode()
+		var response struct {
+			Chapters []struct {
+				ID     string   `json:"hid"`
+				Volume string   `json:"vol"`
+				Number string   `json:"chap"`
+				Title  string   `json:"title"`
+				Lang   string   `json:"lang"`
+				Groups []string `json:"group_name"`
+			} `json:"chapters"`
+		}
+		if err := fetchJSONWithHeaders(ctx, client, uri.String(), "https://comick.io", c.apiURL, &response); err != nil {
+			return nil, err
+		}
+		if len(response.Chapters) == 0 {
+			break
+		}
+		for _, item := range response.Chapters {
+			language := strings.ToLower(strings.TrimSpace(item.Lang))
+			if language != "en" && language != "id" {
+				continue
+			}
+			parts := make([]string, 0, 3)
+			if item.Volume != "" {
+				parts = append(parts, "Vol. "+item.Volume)
+			}
+			if item.Number != "" {
+				parts = append(parts, "Ch. "+item.Number)
+			}
+			if item.Title != "" {
+				parts = append(parts, item.Title)
+			}
+			title := strings.Join(parts, " - ") + " (" + language + ")"
+			if len(item.Groups) > 0 {
+				title += " [" + strings.Join(item.Groups, ", ") + "]"
+			}
+			if item.ID != "" {
+				result = append(result, Chapter{ID: item.ID, Title: title, Language: language})
+			}
+		}
+	}
+	return uniqueChapters(result), nil
+}
+
+func (c comicKConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
+	var response struct {
+		Chapter struct {
+			Images []struct {
+				Key string `json:"b2key"`
+			} `json:"md_images"`
+		} `json:"chapter"`
+	}
+	address := strings.TrimRight(c.apiURL, "/") + "/chapter/" + url.PathEscape(chapter.ID)
+	if err := fetchJSONWithHeaders(ctx, client, address, "https://comick.io", c.apiURL, &response); err != nil {
+		return nil, err
+	}
+	if len(response.Chapter.Images) == 0 {
+		return nil, errors.New("ComicK returned no chapter page images")
+	}
+	pages := make([]Page, 0, len(response.Chapter.Images))
+	for _, image := range response.Chapter.Images {
+		pages = append(pages, Page{URL: strings.TrimRight(c.imageBase, "/") + "/" + strings.TrimLeft(image.Key, "/"), Referer: "https://comick.io"})
+	}
+	return pages, nil
+}
+
+type mangaDexConnector struct{}
+
+func (mangaDexConnector) ID() string { return "mangadex" }
+
+type mangaDexChapterResponse struct {
+	Data []struct {
+		ID         string `json:"id"`
+		Attributes struct {
+			Volume             string `json:"volume"`
+			Chapter            string `json:"chapter"`
+			Title              string `json:"title"`
+			TranslatedLanguage string `json:"translatedLanguage"`
+		} `json:"attributes"`
+		Relationships []struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+		} `json:"relationships"`
+	} `json:"data"`
+	Total int `json:"total"`
+}
+
+type mangaDexPagesResponse struct {
+	BaseURL string `json:"baseUrl"`
+	Chapter struct {
+		Hash string   `json:"hash"`
+		Data []string `json:"data"`
+	} `json:"chapter"`
+}
+
+var mangaDexIDPattern = regexp.MustCompile(`[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}`)
+
+func (mangaDexConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
+	mangaID := mangaDexIDPattern.FindString(bookmark.MangaID)
+	if mangaID == "" {
+		return nil, fmt.Errorf("bookmark ID %q does not contain a MangaDex UUID", bookmark.MangaID)
+	}
+	result := make([]Chapter, 0)
+	for offset := 0; ; offset += 100 {
+		uri, _ := url.Parse("https://api.mangadex.org/chapter")
+		query := uri.Query()
+		query.Set("limit", "100")
+		query.Set("offset", strconv.Itoa(offset))
+		query.Set("manga", mangaID)
+		query.Set("order[volume]", "asc")
+		query.Set("order[chapter]", "asc")
+		for _, rating := range []string{"safe", "suggestive", "erotica", "pornographic"} {
+			query.Add("contentRating[]", rating)
+		}
+		for _, language := range []string{"en", "id"} {
+			query.Add("translatedLanguage[]", language)
+		}
+		uri.RawQuery = query.Encode()
+		var response mangaDexChapterResponse
+		if err := fetchJSON(ctx, client, uri.String(), "https://mangadex.org", &response); err != nil {
+			return nil, err
+		}
+		for _, item := range response.Data {
+			lang := item.Attributes.TranslatedLanguage
+			if lang != "en" && lang != "id" {
+				continue
+			}
+			groups := make([]string, 0)
+			licensedOnly := true
+			for _, relation := range item.Relationships {
+				if relation.Type != "scanlation_group" {
+					continue
+				}
+				groups = append(groups, relation.ID)
+				if relation.ID != "4f1de6a2-f0c5-4ac5-bce5-02c7dbb67deb" && relation.ID != "8d8ecf83-8d42-4f8c-add8-60963f9f28d9" {
+					licensedOnly = false
+				}
+			}
+			if len(groups) > 0 && licensedOnly {
+				continue
+			}
+			parts := make([]string, 0, 3)
+			if item.Attributes.Volume != "" {
+				parts = append(parts, "Vol."+padChapterNumber(item.Attributes.Volume, 2))
+			}
+			if item.Attributes.Chapter != "" {
+				parts = append(parts, "Ch."+padChapterNumber(item.Attributes.Chapter, 4))
+			}
+			if item.Attributes.Title != "" {
+				parts = append(parts, item.Attributes.Title)
+			}
+			title := strings.Join(parts, " ")
+			if title == "" {
+				title = "Chapter " + item.ID
+			}
+			title += " (" + lang + ")"
+			if len(groups) > 0 {
+				title += " [" + strings.Join(groups, ", ") + "]"
+			}
+			result = append(result, Chapter{ID: item.ID, Title: title, Language: lang})
+		}
+		if offset+len(response.Data) >= response.Total || len(response.Data) == 0 {
+			break
+		}
+	}
+	return uniqueChapters(result), nil
+}
+
+func (mangaDexConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
+	var response mangaDexPagesResponse
+	apiURL := "https://api.mangadex.org/at-home/server/" + url.PathEscape(chapter.ID)
+	if err := fetchJSON(ctx, client, apiURL, "https://mangadex.org", &response); err != nil {
+		return nil, err
+	}
+	if response.BaseURL == "" || response.Chapter.Hash == "" || len(response.Chapter.Data) == 0 {
+		return nil, errors.New("MangaDex returned no chapter page data")
+	}
+	pages := make([]Page, 0, len(response.Chapter.Data))
+	for _, filename := range response.Chapter.Data {
+		pages = append(pages, Page{URL: strings.TrimRight(response.BaseURL, "/") + "/data/" + url.PathEscape(response.Chapter.Hash) + "/" + url.PathEscape(filename), Referer: "https://mangadex.org"})
+	}
+	return pages, nil
+}
+
+func fetchHTML(ctx context.Context, client *http.Client, address, referer string) (*html.Node, error) {
+	body, err := fetchBytes(ctx, client, address, referer, 16<<20)
+	if err != nil {
+		return nil, err
+	}
+	doc, err := html.Parse(strings.NewReader(string(body)))
+	if err != nil {
+		return nil, fmt.Errorf("parse HTML from %s: %w", address, err)
+	}
+	return doc, nil
+}
+
+func fetchText(ctx context.Context, client *http.Client, address, referer string) (string, error) {
+	body, err := fetchBytes(ctx, client, address, referer, 2<<20)
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
+
+func fetchJSON(ctx context.Context, client *http.Client, address, referer string, result any) error {
+	body, err := fetchBytes(ctx, client, address, referer, 24<<20)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, result); err != nil {
+		return fmt.Errorf("decode response from %s: %w", address, err)
+	}
+	return nil
+}
+
+func fetchJSONWithHeaders(ctx context.Context, client *http.Client, address, origin, referer string, result any) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36")
+	request.Header.Set("Accept", "application/json,*/*")
+	if origin != "" {
+		request.Header.Set("X-Origin", origin)
+	}
+	if referer != "" {
+		request.Header.Set("X-Referer", referer)
+		request.Header.Set("Referer", referer)
+	}
+	if client == nil {
+		client = &http.Client{}
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return fmt.Errorf("request %s: %w", request.URL.Host, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return fmt.Errorf("request %s returned HTTP %d", request.URL.Host, response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 24<<20))
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(body, result); err != nil {
+		return fmt.Errorf("decode response from %s: %w", request.URL.Host, err)
+	}
+	return nil
+}
+
+func fetchBytes(ctx context.Context, client *http.Client, address, referer string, maxSize int64) ([]byte, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36")
+	request.Header.Set("Accept", "text/html,application/json,image/avif,image/webp,*/*")
+	if referer != "" {
+		request.Header.Set("Referer", referer)
+	}
+	if client == nil {
+		client = &http.Client{}
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("request %s: %w", request.URL.Host, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		return nil, fmt.Errorf("request %s returned HTTP %d", request.URL.Host, response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > maxSize {
+		return nil, fmt.Errorf("response from %s exceeded %d bytes", request.URL.Host, maxSize)
+	}
+	return body, nil
+}
+
+func siteURL(base, path string) (string, error) {
+	root, err := url.Parse(base)
+	if err != nil {
+		return "", err
+	}
+	value, err := url.Parse(strings.TrimSpace(path))
+	if err != nil {
+		return "", err
+	}
+	return root.ResolveReference(value).String(), nil
+}
+
+func walk(node *html.Node, visit func(*html.Node)) {
+	if node == nil {
+		return
+	}
+	visit(node)
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		walk(child, visit)
+	}
+}
+
+func attribute(node *html.Node, key string) string {
+	for _, attr := range node.Attr {
+		if strings.EqualFold(attr.Key, key) {
+			return strings.TrimSpace(attr.Val)
+		}
+	}
+	return ""
+}
+
+func firstAttribute(node *html.Node, keys ...string) string {
+	for _, key := range keys {
+		if value := attribute(node, key); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func hasClass(node *html.Node, class string) bool {
+	for _, value := range strings.Fields(attribute(node, "class")) {
+		if value == class {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAncestorClass(node *html.Node, class string) bool {
+	for parent := node.Parent; parent != nil; parent = parent.Parent {
+		if hasClass(parent, class) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAncestorID(node *html.Node, id string) bool {
+	for parent := node.Parent; parent != nil; parent = parent.Parent {
+		if attribute(parent, "id") == id {
+			return true
+		}
+	}
+	return false
+}
+
+func hasAncestorName(node *html.Node, name string) bool {
+	for parent := node.Parent; parent != nil; parent = parent.Parent {
+		if strings.EqualFold(parent.Data, name) {
+			return true
+		}
+	}
+	return false
+}
+
+func descendant(node *html.Node, match func(*html.Node) bool) *html.Node {
+	var found *html.Node
+	walk(node, func(candidate *html.Node) {
+		if found == nil && candidate != node && match(candidate) {
+			found = candidate
+		}
+	})
+	return found
+}
+
+func cleanText(node *html.Node) string {
+	var result strings.Builder
+	var appendText func(*html.Node)
+	appendText = func(current *html.Node) {
+		if current.Type == html.TextNode {
+			result.WriteString(current.Data)
+			result.WriteByte(' ')
+		}
+		for child := current.FirstChild; child != nil; child = child.NextSibling {
+			appendText(child)
+		}
+	}
+	appendText(node)
+	return strings.Join(strings.Fields(result.String()), " ")
+}
+
+func uniqueChapters(items []Chapter) []Chapter {
+	seen := make(map[string]struct{}, len(items))
+	result := make([]Chapter, 0, len(items))
+	for _, item := range items {
+		key := item.ID + "\x00" + item.Language
+		if _, found := seen[key]; found {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, item)
+	}
+	return result
+}
+
+func uniquePages(items []Page) []Page {
+	seen := make(map[string]struct{}, len(items))
+	result := make([]Page, 0, len(items))
+	for _, item := range items {
+		if _, found := seen[item.URL]; found {
+			continue
+		}
+		seen[item.URL] = struct{}{}
+		result = append(result, item)
+	}
+	return result
+}
+
+func padChapterNumber(value string, places int) string {
+	parts := strings.Split(value, "-")
+	for index, part := range parts {
+		part = strings.TrimSpace(part)
+		dot := strings.IndexByte(part, '.')
+		digits := len(part)
+		if dot >= 0 {
+			digits = dot
+		}
+		if missing := places - digits; missing > 0 {
+			parts[index] = strings.Repeat("0", missing) + part
+		} else {
+			parts[index] = part
+		}
+	}
+	return strings.Join(parts, "-")
+}

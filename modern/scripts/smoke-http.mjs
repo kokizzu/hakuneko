@@ -1,0 +1,36 @@
+const base = process.env.HAKUNEKO_BASE_URL || 'http://127.0.0.1:41877';
+
+async function get(path) {
+  const response = await fetch(new URL(path, base));
+  if (!response.ok) throw new Error(`${path} returned HTTP ${response.status}`);
+  return response;
+}
+
+const statusResponse = await get('/api/status');
+const status = await statusResponse.json();
+if (status.databaseMode !== 'go-only') throw new Error('status did not report Go-only database writes');
+if (status.bookmarks?.bookmarks !== 1507) throw new Error(`expected 1,507 imported bookmarks, got ${status.bookmarks?.bookmarks}`);
+const coverage = status.scannerCoverage;
+if ((coverage?.supported || 0) + (coverage?.unsupported || 0) !== status.bookmarks.bookmarks) {
+  throw new Error('connector coverage does not account for every bookmark');
+}
+if (coverage.supported / status.bookmarks.bookmarks < 0.9) throw new Error('connector coverage fell below 90%');
+
+const bookmarkResponse = await get('/api/bookmarks?page=1&limit=2');
+const bookmarks = await bookmarkResponse.json();
+if (bookmarks.total !== 1507 || bookmarks.items?.length !== 2) throw new Error('bookmark list endpoint returned an unexpected result');
+
+const overview = await get('/');
+if (!(await overview.text()).includes('/assets/index.js')) throw new Error('overview MPA shell was not served');
+const bookmarkPage = await get('/bookmarks.html');
+if (!(await bookmarkPage.text()).includes('/assets/bookmarks.js')) throw new Error('bookmark MPA shell was not served');
+
+console.log(JSON.stringify({
+  base,
+  databaseMode: status.databaseMode,
+  bookmarks: status.bookmarks.bookmarks,
+  supportedBookmarks: coverage.supported,
+  unsupportedBookmarks: coverage.unsupported,
+  unsupportedSources: coverage.unsupportedSources.map(({ id, name, count }) => ({ id, name, count })),
+  pages: ['/', '/bookmarks.html'],
+}));
