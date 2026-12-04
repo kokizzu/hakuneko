@@ -7,8 +7,10 @@ if [ "$#" -gt 0 ]; then
 fi
 
 set -- \
+	GNUmakefile \
 	Makefile \
 	domain/connectors.go \
+	domain/connectors_http_test.go \
 	domain/scanner.go \
 	domain/scanner_test.go \
 	domain/legacy_sources.go \
@@ -24,6 +26,7 @@ set -- \
 	make/publish-isolated.mk \
 	scripts/run-web.sh \
 	scripts/inspect-running-status.mjs \
+	scripts/inspect-mangadex-source.sh \
 	scripts/worktree-status.sh \
 	scripts/smoke-built-http.mjs \
 	scripts/check-connectors.sh \
@@ -39,7 +42,7 @@ case "$mode" in
 		git diff --cached -- "$@"
 		;;
 	commit)
-		git commit --only -m "Fix automatic bookmark chapter scanning" -- "$@"
+		git commit --only -m "Explain HTML verification responses from JSON sources" -- "$@"
 		;;
 	*)
 		printf 'usage: %s {stage|review|commit}\n' "$0" >&2

@@ -1268,7 +1268,16 @@ func fetchJSON(ctx context.Context, client *http.Client, address, referer string
 	if err != nil {
 		return err
 	}
+	return decodeJSONResponse(address, body, result)
+}
+
+func decodeJSONResponse(address string, body []byte, result any) error {
 	if err := json.Unmarshal(body, result); err != nil {
+		trimmed := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") || strings.HasPrefix(lower, "<head") {
+			return fmt.Errorf("decode response from %s: received an HTML page instead of JSON; the source may require browser verification or block API access", address)
+		}
 		return fmt.Errorf("decode response from %s: %w", address, err)
 	}
 	return nil
@@ -1303,10 +1312,7 @@ func fetchJSONWithHeaders(ctx context.Context, client *http.Client, address, ori
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(body, result); err != nil {
-		return fmt.Errorf("decode response from %s: %w", request.URL.Host, err)
-	}
-	return nil
+	return decodeJSONResponse(request.URL.Host, body, result)
 }
 
 func fetchBytes(ctx context.Context, client *http.Client, address, referer string, maxSize int64) ([]byte, error) {
