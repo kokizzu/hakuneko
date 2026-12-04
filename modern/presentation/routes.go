@@ -53,7 +53,7 @@ func (s *Server) getStatus(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
-	message := fmt.Sprintf("Automatic scans check English and Indonesian chapters from %d bookmarked manga. %d bookmarks use connectors still being ported.", supported, unsupported)
+	message := fmt.Sprintf("Automatic scans check English and Indonesian chapters from %d bookmarked manga. The first scan records the current chapters as a baseline; later scans download chapters added after that baseline. %d bookmarks use connectors still being ported.", supported, unsupported)
 	return c.JSON(fiber.Map{
 		"app":               "HakuNeko Go",
 		"databaseMode":      "go-only",

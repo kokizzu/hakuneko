@@ -46,18 +46,20 @@ func TestHentai2ReadAdapterReadsInertiaChaptersAndReaderPages(t *testing.T) {
 
 func TestMangaHubAdapterRefreshesAccessKeyAndReadsChaptersAndPages(t *testing.T) {
 	var server *httptest.Server
+	homepageRequests := 0
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == "/manga/astro-king" {
+		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			homepageRequests++
 			http.SetCookie(w, &http.Cookie{Name: "mhub_access", Value: "fixture-key"})
-			_, _ = fmt.Fprint(w, `<html>manga page</html>`)
+			_, _ = fmt.Fprint(w, `<html>home</html>`)
 			return
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/graphql" {
 			http.NotFound(w, r)
 			return
 		}
-		if accessKey := r.Header.Get("X-Mhub-Access"); len(accessKey) != 36 || accessKey[8] != '-' || accessKey[13] != '-' || accessKey[18] != '-' || accessKey[23] != '-' {
-			t.Errorf("x-mhub-access is not a UUID: %q", accessKey)
+		if accessKey := r.Header.Get("X-Mhub-Access"); accessKey != "fixture-key" {
+			t.Errorf("x-mhub-access = %q, want cookie value fixture-key", accessKey)
 		}
 		if r.Header.Get("X-User-Agent") == "" || r.Header.Get("Origin") != server.URL {
 			t.Errorf("MangaHub browser headers missing: x-user-agent=%q origin=%q", r.Header.Get("X-User-Agent"), r.Header.Get("Origin"))
@@ -79,7 +81,7 @@ func TestMangaHubAdapterRefreshesAccessKeyAndReadsChaptersAndPages(t *testing.T)
 		_, _ = fmt.Fprint(w, `{"data":{"chapter":{"pages":"{\"i\":[\"1.jpg\",\"2.jpg\"],\"p\":\"/comic/\"}"}}}`)
 	}))
 	defer server.Close()
-	connector := mangaHubConnector{base: server.URL, apiURL: server.URL + "/graphql", cdnBase: "https://imgx.example", path: "mn01"}
+	connector := mangaHubConnector{base: server.URL, apiURL: server.URL + "/graphql", cdnBase: "https://imgx.example", path: "mn01", access: &mangaHubAccessState{}}
 	bookmark := model.Bookmark{Connector: "mangakakalotfun", MangaID: "astro-king", Title: "Astro King"}
 	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
 	if err != nil {
@@ -94,6 +96,9 @@ func TestMangaHubAdapterRefreshesAccessKeyAndReadsChaptersAndPages(t *testing.T)
 	}
 	if len(pages) != 2 || pages[0].URL != "https://imgx.example/comic/1.jpg" || pages[1].URL != "https://imgx.example/comic/2.jpg" {
 		t.Fatalf("pages = %+v", pages)
+	}
+	if homepageRequests != 1 {
+		t.Fatalf("MangaHub homepage requests = %d, want cached cookie fetched once", homepageRequests)
 	}
 }
 

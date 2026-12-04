@@ -51,7 +51,7 @@ func NewConnectors() map[string]Connector {
 		"mangafire":            mangaFireConnector{base: "https://mangafire.to"},
 		"batoto":               batotoConnector{base: "https://bato.to"},
 		"hentai2read":          hentai2ReadConnector{base: "https://hentai2read.com"},
-		"mangakakalotfun":      mangaHubConnector{base: "https://mangakakalot.fun", apiURL: "https://api.mghcdn.com/graphql", cdnBase: "https://imgx.mghcdn.com", path: "mn01"},
+		"mangakakalotfun":      mangaHubConnector{base: "https://mangahub.io", apiURL: "https://api.mghcdn.com/graphql", cdnBase: "https://imgx.mghcdn.com", path: "m01", access: &mangaHubAccessState{}},
 		"mangant":              siteConnector{id: "mangant", base: "https://mangant.com", kind: "wordpress", defaultLanguage: "en"},
 		"tsumino":              tsuminoConnector{base: "https://www.tsumino.com"},
 		"mangahere":            siteConnector{id: "mangahere", base: "https://www.mangahere.cc", kind: "mangahere", defaultLanguage: "en"},

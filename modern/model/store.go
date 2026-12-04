@@ -107,6 +107,13 @@ CREATE TABLE IF NOT EXISTS chapters (
   PRIMARY KEY (connector, manga_id, chapter_id, language),
   FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS bookmark_scan_baselines (
+  connector TEXT NOT NULL,
+  manga_id TEXT NOT NULL,
+  initialized_at INTEGER NOT NULL,
+  PRIMARY KEY (connector, manga_id),
+  FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS downloaded_chapters (
   connector TEXT NOT NULL,
   manga_id TEXT NOT NULL,
@@ -333,6 +340,20 @@ func (s *Store) ChapterState(ctx context.Context, connector, mangaID, chapterID,
 		return "", "", false, err
 	}
 	return state, path, true, nil
+}
+
+func (s *Store) HasBookmarkBaseline(ctx context.Context, connector, mangaID string) (bool, error) {
+	var exists int
+	err := s.db.QueryRowContext(ctx, `SELECT 1 FROM bookmark_scan_baselines WHERE connector=? AND manga_id=?`, connector, mangaID).Scan(&exists)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *Store) MarkBookmarkBaseline(ctx context.Context, connector, mangaID string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO bookmark_scan_baselines(connector,manga_id,initialized_at) VALUES(?,?,?)`, connector, mangaID, time.Now().UTC().Unix())
+	return err
 }
 
 func (s *Store) SaveChapter(ctx context.Context, connector, mangaID, chapterID, title, language, state, path, failure string) error {

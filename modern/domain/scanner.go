@@ -181,12 +181,49 @@ func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmar
 	if err != nil {
 		return fmt.Errorf("%s / %s: list chapters: %w", bookmark.Connector, bookmark.Title, err)
 	}
-	for _, chapter := range chapters {
-		rawLanguage := strings.ToLower(strings.TrimSpace(chapter.Language))
-		language := normalizeLanguage(chapter.Language)
-		if rawLanguage == "" && bookmark.Connector != "mangadex" {
-			language = "en"
+	if len(chapters) == 0 {
+		return fmt.Errorf("%s / %s: source returned no chapters", bookmark.Connector, bookmark.Title)
+	}
+	baselined, err := s.store.HasBookmarkBaseline(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		return fmt.Errorf("check chapter baseline: %w", err)
+	}
+	if !baselined {
+		for _, chapter := range chapters {
+			language := scannerChapterLanguage(bookmark, chapter)
+			if language != "en" && language != "id" || chapter.ID == "" || strings.TrimSpace(chapter.Title) == "" {
+				continue
+			}
+			chapter.Language = language
+			titleKey := ChapterTitleKey(chapter.Title, language)
+			if titleKey == "" {
+				continue
+			}
+			state, path, found, err := s.store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, language)
+			if err != nil {
+				return fmt.Errorf("read chapter baseline: %w", err)
+			}
+			if found && state == "downloaded" && pathExists(path) {
+				continue
+			}
+			exists, err := s.store.HasDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+			if err != nil {
+				return fmt.Errorf("check local chapter baseline: %w", err)
+			}
+			if exists {
+				continue
+			}
+			if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, language, "seen", "", ""); err != nil {
+				return fmt.Errorf("save chapter baseline: %w", err)
+			}
 		}
+		if err := s.store.MarkBookmarkBaseline(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
+			return fmt.Errorf("mark bookmark baseline: %w", err)
+		}
+		return nil
+	}
+	for _, chapter := range chapters {
+		language := scannerChapterLanguage(bookmark, chapter)
 		if language != "en" && language != "id" {
 			continue
 		}
@@ -202,7 +239,7 @@ func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmar
 		if err != nil {
 			return fmt.Errorf("read chapter state: %w", err)
 		}
-		if found && state == "downloaded" && pathExists(path) {
+		if found && state == "seen" || found && state == "downloaded" && pathExists(path) {
 			continue
 		}
 		exists, err := s.store.HasDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
@@ -224,6 +261,15 @@ func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmar
 		}
 	}
 	return nil
+}
+
+func scannerChapterLanguage(bookmark model.Bookmark, chapter Chapter) string {
+	rawLanguage := strings.ToLower(strings.TrimSpace(chapter.Language))
+	language := normalizeLanguage(chapter.Language)
+	if rawLanguage == "" && bookmark.Connector != "mangadex" {
+		language = "en"
+	}
+	return language
 }
 
 func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, bookmark model.Bookmark, chapter Chapter, titleKey string) error {

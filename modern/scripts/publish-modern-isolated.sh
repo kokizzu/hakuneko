@@ -14,11 +14,15 @@ set -- \
 	domain/legacy_sources_test.go \
 	domain/mangafire.go \
 	domain/mangafire_test.go \
+	model/store.go \
+	presentation/routes.go \
+	svelte/src/views/Settings.svelte \
 	cmd/check-connectors/main.go \
 	make/check.mk \
 	make/run.mk \
 	make/publish-isolated.mk \
 	scripts/run-web.sh \
+	scripts/inspect-running-status.mjs \
 	scripts/smoke-built-http.mjs \
 	scripts/check-connectors.sh \
 	scripts/publish-modern-isolated.sh
@@ -33,7 +37,7 @@ case "$mode" in
 		git diff --cached -- "$@"
 		;;
 	commit)
-		git commit --only -m "Add Go manga source connectors" -- "$@"
+		git commit --only -m "Fix automatic bookmark chapter scanning" -- "$@"
 		;;
 	*)
 		printf 'usage: %s {stage|review|commit}\n' "$0" >&2

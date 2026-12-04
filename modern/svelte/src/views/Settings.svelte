@@ -71,9 +71,9 @@
 
     <section class="card settingsCard migrationCard">
       <p class="eyebrow">SCANNER STATUS</p>
-      <h2>Website adapters are not active yet</h2>
+      <h2>{status.scannerAvailable ? 'Automatic scanner is ready' : 'No supported bookmark sources'}</h2>
       <p>{status.scannerMessage}</p>
-      <p class="smallMuted">The legacy launcher will stay in place until scan and chapter download coverage has been verified.</p>
+      <p class="smallMuted">The first scan records the current English and Indonesian chapters without downloading them. Later scans fetch chapters added after that baseline.</p>
     </section>
   {/if}
 </main>

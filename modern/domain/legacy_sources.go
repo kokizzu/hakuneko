@@ -2,7 +2,6 @@ package domain
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 	"golang.org/x/net/html"
@@ -144,6 +145,13 @@ type mangaHubConnector struct {
 	apiURL  string
 	cdnBase string
 	path    string
+	access  *mangaHubAccessState
+}
+
+type mangaHubAccessState struct {
+	mu        sync.Mutex
+	key       string
+	expiresAt time.Time
 }
 
 func (mangaHubConnector) ID() string { return "mangakakalotfun" }
@@ -256,7 +264,7 @@ func (c mangaHubConnector) ListPages(ctx context.Context, client *http.Client, c
 }
 
 func (c mangaHubConnector) graphQL(ctx context.Context, client *http.Client, query string) (json.RawMessage, error) {
-	access, err := newMangaHubAccessKey()
+	access, err := c.mhubAccessKey(ctx, client)
 	if err != nil {
 		return nil, err
 	}
@@ -281,9 +289,30 @@ func (c mangaHubConnector) graphQL(ctx context.Context, client *http.Client, que
 	request.Header.Set("Sec-Fetch-Dest", "empty")
 	request.Header.Set("Sec-Fetch-Mode", "cors")
 	request.Header.Set("Sec-Fetch-Site", "same-site")
-	responseBytes, _, err := fetchRequestBytes(ctx, client, request, 24<<20)
+	if client == nil {
+		client = &http.Client{}
+	}
+	httpResponse, err := client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("MangaHub GraphQL request: %w", err)
+	}
+	defer httpResponse.Body.Close()
+	responseBytes, err := io.ReadAll(io.LimitReader(httpResponse.Body, 24<<20+1))
+	if err != nil {
+		return nil, fmt.Errorf("read MangaHub GraphQL response: %w", err)
+	}
+	if len(responseBytes) > 24<<20 {
+		return nil, errors.New("MangaHub GraphQL response exceeded 25165824 bytes")
+	}
+	if httpResponse.StatusCode < 200 || httpResponse.StatusCode >= 300 {
+		message := strings.TrimSpace(string(responseBytes))
+		if len(message) > 512 {
+			message = message[:512]
+		}
+		if message != "" {
+			return nil, fmt.Errorf("MangaHub GraphQL request: HTTP %d: %s", httpResponse.StatusCode, message)
+		}
+		return nil, fmt.Errorf("MangaHub GraphQL request: HTTP %d", httpResponse.StatusCode)
 	}
 	var response struct {
 		Data   json.RawMessage `json:"data"`
@@ -303,6 +332,56 @@ func (c mangaHubConnector) graphQL(ctx context.Context, client *http.Client, que
 	return response.Data, nil
 }
 
+func (c mangaHubConnector) mhubAccessKey(ctx context.Context, client *http.Client) (string, error) {
+	if c.access == nil {
+		return "", errors.New("MangaHub access-cookie cache is not configured")
+	}
+	if client == nil {
+		client = &http.Client{}
+	}
+	state := c.access
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.key != "" && time.Now().Before(state.expiresAt) {
+		return state.key, nil
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.base, "/")+"/", nil)
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("User-Agent", browserUserAgent)
+	request.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	response, err := client.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("fetch MangaHub access cookie: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		return "", fmt.Errorf("fetch MangaHub access cookie: HTTP %d", response.StatusCode)
+	}
+	if _, err := io.Copy(io.Discard, io.LimitReader(response.Body, 2<<20)); err != nil {
+		return "", fmt.Errorf("read MangaHub homepage: %w", err)
+	}
+	for _, cookie := range response.Cookies() {
+		if cookie.Name != "mhub_access" || cookie.Value == "" {
+			continue
+		}
+		state.key = cookie.Value
+		state.expiresAt = time.Now().Add(10 * time.Minute)
+		if cookie.MaxAge > 0 {
+			cookieExpiry := time.Now().Add(time.Duration(cookie.MaxAge) * time.Second)
+			if cookieExpiry.Before(state.expiresAt) {
+				state.expiresAt = cookieExpiry
+			}
+		} else if !cookie.Expires.IsZero() && cookie.Expires.Before(state.expiresAt) {
+			state.expiresAt = cookie.Expires
+		}
+		return state.key, nil
+	}
+	return "", errors.New("MangaHub homepage did not issue an mhub_access cookie")
+}
+
 func mangaHubSourcePath(value string) string {
 	if value == "" {
 		return "mn01"
@@ -311,16 +390,6 @@ func mangaHubSourcePath(value string) string {
 		return value
 	}
 	return strconv.Quote(value)
-}
-
-func newMangaHubAccessKey() (string, error) {
-	var value [16]byte
-	if _, err := rand.Read(value[:]); err != nil {
-		return "", fmt.Errorf("generate MangaHub access key: %w", err)
-	}
-	value[6] = (value[6] & 0x0f) | 0x40
-	value[8] = (value[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", value[0:4], value[4:6], value[6:8], value[8:10], value[10:16]), nil
 }
 
 func jsonScalar(value json.RawMessage) string {
