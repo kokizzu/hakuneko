@@ -1,9 +1,11 @@
 <script>
   import { onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
+  import ConnectorHealth from './ConnectorHealth.svelte';
 
   let rows = [];
   let sources = [];
+  let connectorOutcomes = [];
   let query = '';
   let connector = '';
   let page = 1;
@@ -18,6 +20,7 @@
     if (response.ok) {
       const status = await response.json();
       sources = status.bookmarks.byConnector || [];
+      connectorOutcomes = status.connectorOutcomes || [];
     }
   }
 
@@ -47,6 +50,11 @@
   function movePage(next) {
     page = next;
     load();
+  }
+
+  function mangaURL(row) {
+    const params = new URLSearchParams({ connector: row.connector, mangaId: row.mangaId });
+    return `/manga.html?${params}`;
   }
 
   $: pageCount = Math.max(1, Math.ceil(total / limit));
@@ -88,8 +96,8 @@
         <tbody>
           {#each rows as row}
             <tr>
-              <td class="titleCell">{row.title}</td>
-              <td><span class="sourcePill">{row.connectorName || row.connector}</span></td>
+              <td class="titleCell"><a class="mangaLink" href={mangaURL(row)}>{row.title}</a></td>
+              <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>
               <td><code>{row.mangaId}</code></td>
               <td class="dateCell">{new Date(row.importedAt).toLocaleDateString()}</td>
             </tr>

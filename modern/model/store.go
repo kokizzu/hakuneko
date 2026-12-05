@@ -40,9 +40,26 @@ type ScanStatus struct {
 	Queued      int       `json:"queued"`
 	Errors      int       `json:"errors"`
 	Unsupported int       `json:"unsupported"`
+	Deferred    int       `json:"deferred"`
 	StartedAt   time.Time `json:"startedAt,omitempty"`
 	UpdatedAt   time.Time `json:"updatedAt,omitempty"`
 	LastError   string    `json:"lastError,omitempty"`
+}
+
+type ConnectorOutcome struct {
+	Connector string    `json:"connector"`
+	Outcome   string    `json:"outcome"`
+	Category  string    `json:"category"`
+	Count     int       `json:"count"`
+	LastAt    time.Time `json:"lastAt"`
+}
+
+type DownloadedChapter struct {
+	Connector string `json:"connector"`
+	MangaID   string `json:"mangaId"`
+	TitleKey  string `json:"titleKey"`
+	Title     string `json:"title"`
+	Path      string `json:"-"`
 }
 
 func Open(path string) (*Store, error) {
@@ -89,6 +106,7 @@ CREATE TABLE IF NOT EXISTS scan_status (
   queued INTEGER NOT NULL DEFAULT 0,
   errors INTEGER NOT NULL DEFAULT 0,
   unsupported INTEGER NOT NULL DEFAULT 0,
+  deferred INTEGER NOT NULL DEFAULT 0,
   started_at INTEGER,
   updated_at INTEGER,
   last_error TEXT NOT NULL DEFAULT ''
@@ -129,11 +147,25 @@ CREATE TABLE IF NOT EXISTS imports (
   content_hash BLOB NOT NULL,
   imported_at INTEGER NOT NULL,
   bookmark_count INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS connector_outcomes (
+  connector TEXT NOT NULL,
+  outcome TEXT NOT NULL,
+  category TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  last_at INTEGER NOT NULL,
+  PRIMARY KEY (connector, outcome, category)
+);
+CREATE TABLE IF NOT EXISTS connector_cooldowns (
+  connector TEXT PRIMARY KEY,
+  skip_until INTEGER NOT NULL,
+  last_error TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
 );`)
 	if err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
-	for _, column := range []string{"supported", "unsupported"} {
+	for _, column := range []string{"supported", "unsupported", "deferred"} {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE scan_status ADD COLUMN `+column+` INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return fmt.Errorf("add scan %s counter: %w", column, err)
 		}
@@ -303,11 +335,23 @@ func (s *Store) ListBookmarks(ctx context.Context, query, connector string, limi
 	return items, total, rows.Err()
 }
 
+func (s *Store) GetBookmark(ctx context.Context, connector, mangaID string) (Bookmark, error) {
+	var bookmark Bookmark
+	var importedAt int64
+	err := s.db.QueryRowContext(ctx, `SELECT connector,connector_name,manga_id,title,imported_at FROM bookmarks WHERE connector=? AND manga_id=?`, connector, mangaID).
+		Scan(&bookmark.Connector, &bookmark.ConnectorName, &bookmark.MangaID, &bookmark.Title, &importedAt)
+	if err != nil {
+		return bookmark, err
+	}
+	bookmark.ImportedAt = time.Unix(importedAt, 0).UTC()
+	return bookmark, nil
+}
+
 func (s *Store) ScanStatus(ctx context.Context) (ScanStatus, error) {
 	var status ScanStatus
 	var started, updated sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT state,checked,total,supported,queued,errors,unsupported,started_at,updated_at,last_error FROM scan_status WHERE singleton=1`).
-		Scan(&status.State, &status.Checked, &status.Total, &status.Supported, &status.Queued, &status.Errors, &status.Unsupported, &started, &updated, &status.LastError)
+	err := s.db.QueryRowContext(ctx, `SELECT state,checked,total,supported,queued,errors,unsupported,deferred,started_at,updated_at,last_error FROM scan_status WHERE singleton=1`).
+		Scan(&status.State, &status.Checked, &status.Total, &status.Supported, &status.Queued, &status.Errors, &status.Unsupported, &status.Deferred, &started, &updated, &status.LastError)
 	if err != nil {
 		return status, err
 	}
@@ -326,8 +370,73 @@ func (s *Store) SaveScanStatus(ctx context.Context, status ScanStatus) error {
 	if !status.StartedAt.IsZero() {
 		started = status.StartedAt.UTC().Unix()
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE scan_status SET state=?,checked=?,total=?,supported=?,queued=?,errors=?,unsupported=?,started_at=?,updated_at=?,last_error=? WHERE singleton=1`,
-		status.State, status.Checked, status.Total, status.Supported, status.Queued, status.Errors, status.Unsupported, started, now, status.LastError)
+	_, err := s.db.ExecContext(ctx, `UPDATE scan_status SET state=?,checked=?,total=?,supported=?,queued=?,errors=?,unsupported=?,deferred=?,started_at=?,updated_at=?,last_error=? WHERE singleton=1`,
+		status.State, status.Checked, status.Total, status.Supported, status.Queued, status.Errors, status.Unsupported, status.Deferred, started, now, status.LastError)
+	return err
+}
+
+func (s *Store) RecordConnectorOutcome(ctx context.Context, connector, outcome, category string) error {
+	if connector == "" {
+		return errors.New("connector ID is empty")
+	}
+	if outcome != "error" && outcome != "ok" {
+		return fmt.Errorf("unsupported connector outcome %q", outcome)
+	}
+	if category == "" {
+		category = outcome
+	}
+	now := time.Now().UTC().Unix()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO connector_outcomes(connector,outcome,category,count,last_at)
+VALUES(?,?,?,1,?) ON CONFLICT(connector,outcome,category) DO UPDATE SET count=count+1,last_at=excluded.last_at`, connector, outcome, category, now)
+	return err
+}
+
+func (s *Store) ConnectorOutcomes(ctx context.Context) ([]ConnectorOutcome, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT connector,outcome,category,count,last_at FROM connector_outcomes ORDER BY connector,outcome,last_at DESC,category`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	outcomes := make([]ConnectorOutcome, 0)
+	for rows.Next() {
+		var outcome ConnectorOutcome
+		var lastAt int64
+		if err := rows.Scan(&outcome.Connector, &outcome.Outcome, &outcome.Category, &outcome.Count, &lastAt); err != nil {
+			return nil, err
+		}
+		outcome.LastAt = time.Unix(lastAt, 0).UTC()
+		outcomes = append(outcomes, outcome)
+	}
+	return outcomes, rows.Err()
+}
+
+func (s *Store) ActiveConnectorCooldowns(ctx context.Context, now time.Time) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT connector,skip_until FROM connector_cooldowns WHERE skip_until>?`, now.UTC().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cooldowns := make(map[string]time.Time)
+	for rows.Next() {
+		var connector string
+		var until int64
+		if err := rows.Scan(&connector, &until); err != nil {
+			return nil, err
+		}
+		cooldowns[connector] = time.Unix(until, 0).UTC()
+	}
+	return cooldowns, rows.Err()
+}
+
+func (s *Store) SetConnectorCooldown(ctx context.Context, connector string, until time.Time, lastError string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO connector_cooldowns(connector,skip_until,last_error,updated_at) VALUES(?,?,?,?)
+ON CONFLICT(connector) DO UPDATE SET skip_until=excluded.skip_until,last_error=excluded.last_error,updated_at=excluded.updated_at`,
+		connector, until.UTC().Unix(), lastError, time.Now().UTC().Unix())
+	return err
+}
+
+func (s *Store) ClearConnectorCooldown(ctx context.Context, connector string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM connector_cooldowns WHERE connector=?`, connector)
 	return err
 }
 
@@ -368,6 +477,46 @@ func (s *Store) RecordDownloadedChapter(ctx context.Context, item ExistingChapte
 VALUES(?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path`,
 		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, time.Now().UTC().Unix())
 	return err
+}
+
+func (s *Store) ListDownloadedChapters(ctx context.Context, connector, mangaID string) ([]DownloadedChapter, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT connector,manga_id,title_key,title,download_path FROM downloaded_chapters WHERE connector=? AND manga_id=? ORDER BY title_key COLLATE NOCASE`, connector, mangaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	chapters := make([]DownloadedChapter, 0)
+	for rows.Next() {
+		var chapter DownloadedChapter
+		if err := rows.Scan(&chapter.Connector, &chapter.MangaID, &chapter.TitleKey, &chapter.Title, &chapter.Path); err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(chapter.Path); err == nil {
+			chapters = append(chapters, chapter)
+		} else if errors.Is(err, os.ErrNotExist) {
+			continue
+		} else {
+			return nil, err
+		}
+	}
+	return chapters, rows.Err()
+}
+
+func (s *Store) GetDownloadedChapter(ctx context.Context, connector, mangaID, titleKey string) (DownloadedChapter, error) {
+	var chapter DownloadedChapter
+	err := s.db.QueryRowContext(ctx, `SELECT connector,manga_id,title_key,title,download_path FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, connector, mangaID, titleKey).
+		Scan(&chapter.Connector, &chapter.MangaID, &chapter.TitleKey, &chapter.Title, &chapter.Path)
+	if err != nil {
+		return chapter, err
+	}
+	if _, err := os.Stat(chapter.Path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, connector, mangaID, titleKey)
+			return DownloadedChapter{}, os.ErrNotExist
+		}
+		return DownloadedChapter{}, err
+	}
+	return chapter, nil
 }
 
 func (s *Store) RekeyDownloadedChapters(ctx context.Context, keyFor func(connector, title string) string) error {

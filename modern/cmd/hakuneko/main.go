@@ -51,6 +51,7 @@ func main() {
 	}
 
 	scanner := domain.NewScanner(store, cfg.DownloadDir, cfg.UseSubdirectory, cfg.ChapterFormat)
+	scanner.SetConnectorRetryDelay(time.Duration(cfg.ConnectorRetryHours) * time.Hour)
 	server := presentation.New(store, library, scanner, cfg.WebDir, cfg.DatabasePath, cfg.DownloadDir)
 	slog.Info("local UI listening", "address", cfg.Address, "database", cfg.DatabasePath, "legacyBookmarksReadOnly", cfg.LegacyBookmark)
 	if !strings.EqualFold(os.Getenv("HAKUNEKO_AUTO_SCAN"), "false") {

@@ -21,3 +21,24 @@ func TestLoadHonorsDownloadDirectoryWithoutLegacySettings(t *testing.T) {
 		t.Fatalf("download directory = %q, want %q", config.DownloadDir, downloadDir)
 	}
 }
+
+func TestConnectorRetryHours(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  int
+	}{
+		{name: "default", input: "", want: 14 * 24},
+		{name: "configured", input: "36", want: 36},
+		{name: "disabled", input: "0", want: 0},
+		{name: "invalid", input: "many", want: 14 * 24},
+		{name: "negative", input: "-1", want: 14 * 24},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := connectorRetryHours(test.input); got != test.want {
+				t.Fatalf("connectorRetryHours(%q) = %d, want %d", test.input, got, test.want)
+			}
+		})
+	}
+}

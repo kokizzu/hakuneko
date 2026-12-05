@@ -7,6 +7,15 @@
   let loading = true;
   let scanStarting = false;
 
+  $: coverageTooltip = status
+    ? [
+        status.scannerMessage,
+        status.scannerCoverage.unsupportedSources.length
+          ? `Not scanned yet:\n${status.scannerCoverage.unsupportedSources.map((source) => `${source.name || source.id} (${source.count})`).join('\n')}`
+          : '',
+      ].filter(Boolean).join('\n\n')
+    : '';
+
   async function refresh() {
     error = '';
     try {
@@ -93,32 +102,17 @@
 
     <section class="card scanCard">
       <div class="sectionTitle">
-        <div><p class="eyebrow">AUTOMATIC DOWNLOAD</p><h2>English and Indonesian chapters</h2></div>
+        <div><p class="eyebrow">AUTOMATIC DOWNLOAD</p><h2>English and Indonesian chapters <button type="button" class="coverageInfo" title={coverageTooltip} aria-label="Connector coverage details">i</button></h2></div>
         <span class="statusPill">{status.scan.state.replaceAll('_', ' ')}</span>
       </div>
       <div class="scanProgressText">
         <span>{status.scan.checked.toLocaleString()} / {status.scan.total.toLocaleString()} bookmarks checked</span>
-        <span>{status.scan.errors.toLocaleString()} errors · {status.scannerCoverage.unsupported.toLocaleString()} unsupported</span>
+        <span>{status.scan.errors.toLocaleString()} errors · {status.scannerCoverage.unsupported.toLocaleString()} unsupported · {status.scan.deferred.toLocaleString()} retry deferred</span>
       </div>
       <div class="progressTrack" role="progressbar" aria-valuenow={status.scan.checked} aria-valuemin="0" aria-valuemax={Math.max(status.scan.total, 1)}>
         <span style={`width: ${status.scan.total ? Math.min(100, (status.scan.checked / status.scan.total) * 100) : 0}%`}></span>
       </div>
       {#if status.scan.lastError}<p class="scanLastError">Latest error: {status.scan.lastError}</p>{/if}
-    </section>
-
-    <section class="noticePanel">
-      <div class="noticeIcon">i</div>
-      <div>
-        <h2>Connector coverage</h2>
-        <p>{status.scannerMessage}</p>
-        {#if status.scannerCoverage.unsupportedSources.length}
-          <p class="unsupportedSources"><strong>Not scanned yet:</strong>
-            {#each status.scannerCoverage.unsupportedSources as source, index}
-              {source.name || source.id} ({source.count}){index < status.scannerCoverage.unsupportedSources.length - 1 ? ', ' : ''}
-            {/each}
-          </p>
-        {/if}
-      </div>
     </section>
 
     <section class="contentGrid">

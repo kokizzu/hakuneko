@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -20,15 +21,25 @@ import (
 )
 
 type Scanner struct {
-	store           *model.Store
-	connectors      map[string]Connector
-	client          *http.Client
-	downloadDir     string
-	useSubdirectory bool
-	chapterFormat   string
-	mu              sync.Mutex
-	running         bool
+	store               *model.Store
+	connectors          map[string]Connector
+	client              *http.Client
+	downloadDir         string
+	useSubdirectory     bool
+	chapterFormat       string
+	connectorRetryDelay time.Duration
+	mu                  sync.Mutex
+	downloadMu          sync.Mutex
+	running             bool
 }
+
+type connectorScanSummary struct {
+	attempted int
+	failed    int
+	lastError string
+}
+
+var connectorHTTPStatus = regexp.MustCompile(`\b([1-5][0-9]{2})\b`)
 
 func NewScanner(store *model.Store, downloadDir string, useSubdirectory bool, chapterFormat string) *Scanner {
 	if chapterFormat == "" {
@@ -38,13 +49,21 @@ func NewScanner(store *model.Store, downloadDir string, useSubdirectory bool, ch
 		chapterFormat = "." + chapterFormat
 	}
 	return &Scanner{
-		store:           store,
-		connectors:      NewConnectors(),
-		client:          &http.Client{Timeout: 90 * time.Second},
-		downloadDir:     downloadDir,
-		useSubdirectory: useSubdirectory,
-		chapterFormat:   chapterFormat,
+		store:               store,
+		connectors:          NewConnectors(),
+		client:              &http.Client{Timeout: 90 * time.Second},
+		downloadDir:         downloadDir,
+		useSubdirectory:     useSubdirectory,
+		chapterFormat:       chapterFormat,
+		connectorRetryDelay: 14 * 24 * time.Hour,
 	}
+}
+
+func (s *Scanner) SetConnectorRetryDelay(delay time.Duration) {
+	if delay < 0 {
+		delay = 14 * 24 * time.Hour
+	}
+	s.connectorRetryDelay = delay
 }
 
 func (s *Scanner) SupportedBookmarks(ctx context.Context) (supported, unsupported int, err error) {
@@ -80,6 +99,47 @@ func (s *Scanner) UnsupportedSources(ctx context.Context) ([]model.ConnectorCoun
 		}
 	}
 	return result, nil
+}
+
+func (s *Scanner) ListMangaChapters(ctx context.Context, bookmark model.Bookmark) ([]Chapter, error) {
+	connector := s.connectors[bookmark.Connector]
+	if connector == nil {
+		return nil, fmt.Errorf("connector %q is not supported by the Go app", bookmark.Connector)
+	}
+	chapters, err := connector.ListChapters(ctx, s.client, bookmark)
+	if err != nil {
+		return nil, err
+	}
+	for index := range chapters {
+		chapters[index].Language = scannerChapterLanguage(bookmark, chapters[index])
+	}
+	return chapters, nil
+}
+
+func (s *Scanner) DownloadMangaChapter(ctx context.Context, bookmark model.Bookmark, chapterID string) (model.DownloadedChapter, error) {
+	chapters, err := s.ListMangaChapters(ctx, bookmark)
+	if err != nil {
+		return model.DownloadedChapter{}, err
+	}
+	for _, chapter := range chapters {
+		if chapter.ID != chapterID {
+			continue
+		}
+		if chapter.Language != "en" && chapter.Language != "id" {
+			return model.DownloadedChapter{}, fmt.Errorf("manual chapter downloads support English and Indonesian only")
+		}
+		titleKey := ChapterTitleKey(chapter.Title, chapter.Language)
+		if titleKey == "" {
+			return model.DownloadedChapter{}, errors.New("chapter title cannot be normalized")
+		}
+		if err := s.downloadChapter(ctx, s.connectors[bookmark.Connector], bookmark, chapter, titleKey); err != nil {
+			_ = s.store.SaveChapter(context.Background(), bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "error", "", shortError(err))
+			_ = s.store.RecordConnectorOutcome(context.Background(), bookmark.Connector, "error", connectorErrorCategory(err))
+			return model.DownloadedChapter{}, err
+		}
+		return s.store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+	}
+	return model.DownloadedChapter{}, errors.New("chapter is no longer available from the connector")
 }
 
 // Start begins one persisted scan in the background. A second click while it is
@@ -140,6 +200,14 @@ func (s *Scanner) Run(ctx context.Context) error {
 	if err := s.persist(ctx, status); err != nil {
 		return err
 	}
+	cooldowns := map[string]time.Time{}
+	if s.connectorRetryDelay > 0 {
+		cooldowns, err = s.store.ActiveConnectorCooldowns(ctx, time.Now().UTC())
+		if err != nil {
+			return fmt.Errorf("read connector retry cooldowns: %w", err)
+		}
+	}
+	connectorResults := make(map[string]*connectorScanSummary)
 
 	const pageSize = 100
 	for offset := 0; offset < status.Total; offset += pageSize {
@@ -158,14 +226,46 @@ func (s *Scanner) Run(ctx context.Context) error {
 			}
 			connector := s.connectors[bookmark.Connector]
 			if connector != nil {
-				if err := s.scanBookmark(ctx, connector, bookmark, &status); err != nil {
-					status.Errors++
-					status.LastError = shortError(err)
+				if until, coolingDown := cooldowns[bookmark.Connector]; coolingDown && time.Now().Before(until) {
+					status.Deferred++
+				} else {
+					result := connectorResults[bookmark.Connector]
+					if result == nil {
+						result = &connectorScanSummary{}
+						connectorResults[bookmark.Connector] = result
+					}
+					result.attempted++
+					connectorOK, scanErr := s.scanBookmark(ctx, connector, bookmark, &status)
+					if !connectorOK {
+						result.failed++
+						result.lastError = connectorErrorCategory(scanErr)
+					}
+					if scanErr != nil {
+						status.Errors++
+						status.LastError = shortError(scanErr)
+					}
 				}
 			}
 			status.Checked++
 			if err := s.persist(ctx, status); err != nil {
 				return err
+			}
+		}
+	}
+	if s.connectorRetryDelay > 0 {
+		for connector, result := range connectorResults {
+			if result.attempted == 0 {
+				continue
+			}
+			if result.failed == result.attempted {
+				until := time.Now().UTC().Add(s.connectorRetryDelay)
+				if err := s.store.SetConnectorCooldown(ctx, connector, until, result.lastError); err != nil {
+					status.Errors++
+					status.LastError = shortError(fmt.Errorf("set retry cooldown for %s: %w", connector, err))
+				}
+			} else if err := s.store.ClearConnectorCooldown(ctx, connector); err != nil {
+				status.Errors++
+				status.LastError = shortError(fmt.Errorf("clear retry cooldown for %s: %w", connector, err))
 			}
 		}
 	}
@@ -176,17 +276,32 @@ func (s *Scanner) Run(ctx context.Context) error {
 	return s.persist(ctx, status)
 }
 
-func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmark model.Bookmark, status *model.ScanStatus) error {
+func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmark model.Bookmark, status *model.ScanStatus) (bool, error) {
 	chapters, err := connector.ListChapters(ctx, s.client, bookmark)
 	if err != nil {
-		return fmt.Errorf("%s / %s: list chapters: %w", bookmark.Connector, bookmark.Title, err)
+		category := connectorErrorCategory(err)
+		recordErr := s.store.RecordConnectorOutcome(ctx, bookmark.Connector, "error", category)
+		wrapped := fmt.Errorf("%s / %s: list chapters: %w", bookmark.Connector, bookmark.Title, err)
+		if recordErr != nil {
+			wrapped = errors.Join(wrapped, fmt.Errorf("record connector error: %w", recordErr))
+		}
+		return false, wrapped
 	}
 	if len(chapters) == 0 {
-		return fmt.Errorf("%s / %s: source returned no chapters", bookmark.Connector, bookmark.Title)
+		err := errors.New("source returned no chapters")
+		recordErr := s.store.RecordConnectorOutcome(ctx, bookmark.Connector, "error", "returned no chapters")
+		wrapped := fmt.Errorf("%s / %s: %w", bookmark.Connector, bookmark.Title, err)
+		if recordErr != nil {
+			wrapped = errors.Join(wrapped, fmt.Errorf("record connector error: %w", recordErr))
+		}
+		return false, wrapped
+	}
+	if err := s.store.RecordConnectorOutcome(ctx, bookmark.Connector, "ok", "OK"); err != nil {
+		return true, fmt.Errorf("record connector success for %s: %w", bookmark.Connector, err)
 	}
 	baselined, err := s.store.HasBookmarkBaseline(ctx, bookmark.Connector, bookmark.MangaID)
 	if err != nil {
-		return fmt.Errorf("check chapter baseline: %w", err)
+		return true, fmt.Errorf("check chapter baseline: %w", err)
 	}
 	if !baselined {
 		for _, chapter := range chapters {
@@ -201,26 +316,26 @@ func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmar
 			}
 			state, path, found, err := s.store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, language)
 			if err != nil {
-				return fmt.Errorf("read chapter baseline: %w", err)
+				return true, fmt.Errorf("read chapter baseline: %w", err)
 			}
 			if found && state == "downloaded" && pathExists(path) {
 				continue
 			}
 			exists, err := s.store.HasDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
 			if err != nil {
-				return fmt.Errorf("check local chapter baseline: %w", err)
+				return true, fmt.Errorf("check local chapter baseline: %w", err)
 			}
 			if exists {
 				continue
 			}
 			if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, language, "seen", "", ""); err != nil {
-				return fmt.Errorf("save chapter baseline: %w", err)
+				return true, fmt.Errorf("save chapter baseline: %w", err)
 			}
 		}
 		if err := s.store.MarkBookmarkBaseline(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
-			return fmt.Errorf("mark bookmark baseline: %w", err)
+			return true, fmt.Errorf("mark bookmark baseline: %w", err)
 		}
-		return nil
+		return true, nil
 	}
 	for _, chapter := range chapters {
 		language := scannerChapterLanguage(bookmark, chapter)
@@ -237,30 +352,61 @@ func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmar
 		}
 		state, path, found, err := s.store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, language)
 		if err != nil {
-			return fmt.Errorf("read chapter state: %w", err)
+			return true, fmt.Errorf("read chapter state: %w", err)
 		}
 		if found && state == "seen" || found && state == "downloaded" && pathExists(path) {
 			continue
 		}
 		exists, err := s.store.HasDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
 		if err != nil {
-			return fmt.Errorf("check local chapter: %w", err)
+			return true, fmt.Errorf("check local chapter: %w", err)
 		}
 		if exists {
 			continue
 		}
 		status.Queued++
 		if err := s.persist(ctx, *status); err != nil {
-			return err
+			return true, err
 		}
 		if err := s.downloadChapter(ctx, connector, bookmark, chapter, titleKey); err != nil {
 			_ = s.store.SaveChapter(context.Background(), bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, language, "error", "", shortError(err))
+			_ = s.store.RecordConnectorOutcome(context.Background(), bookmark.Connector, "error", connectorErrorCategory(err))
 			status.Errors++
 			status.LastError = shortError(err)
 			continue
 		}
 	}
-	return nil
+	return true, nil
+}
+
+func connectorErrorCategory(err error) string {
+	if err == nil {
+		return "unknown error"
+	}
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "unknown authority"):
+		return "tls: certificate signed by unknown authority"
+	case strings.Contains(message, "decode"):
+		return "decode response error"
+	case strings.Contains(message, "no such host"):
+		return "no such host"
+	case strings.Contains(message, "no chapters"):
+		return "returned no chapters"
+	case strings.Contains(message, "timeout"), strings.Contains(message, "timed out"):
+		return "timeout"
+	}
+	if code := connectorHTTPStatus.FindString(message); code != "" {
+		return code
+	}
+	category := strings.Join(strings.Fields(strings.TrimSpace(err.Error())), " ")
+	if len(category) > 120 {
+		category = category[:120]
+	}
+	if category == "" {
+		return "unknown error"
+	}
+	return category
 }
 
 func scannerChapterLanguage(bookmark model.Bookmark, chapter Chapter) string {
@@ -273,6 +419,15 @@ func scannerChapterLanguage(bookmark model.Bookmark, chapter Chapter) string {
 }
 
 func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, bookmark model.Bookmark, chapter Chapter, titleKey string) error {
+	s.downloadMu.Lock()
+	defer s.downloadMu.Unlock()
+	exists, err := s.store.HasDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
 	if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloading", "", ""); err != nil {
 		return err
 	}

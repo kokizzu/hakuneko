@@ -94,8 +94,35 @@ td { padding: 12px 15px; border-top: 1px solid #252a33; color: #b3bdcb; font-siz
 td.titleCell { color: #e0e5ed; font-size: 12px; min-width: 250px; max-width: 580px; }
 td code { color: #8391a2; font-size: 10px; }
 .sourcePill { padding: 4px 7px; border-radius: 5px; color: #bbd7c8; background: #24332c; font-size: 10px; white-space: nowrap; }
+.mangaLink { color: #dce7f4; text-decoration: none; }
+.mangaLink:hover { color: #bde2cb; text-decoration: underline; }
+.coverageInfo { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 5px; padding: 0; vertical-align: 2px; border: 1px solid #687585; border-radius: 50%; color: #b9c7d6; background: transparent; font: 12px Georgia,serif; cursor: help; }
+.connectorHealth { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.connectorHealthMarker { display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; font-family: inherit; font-size: 11px; font-weight: 700; line-height: 1; cursor: help; }
+.connectorHealthError { color: #ffb4aa; background: #522b2d; }
+.connectorHealthOK { color: #bde2cb; background: #243b30; }
 .dateCell { color: #8994a2; white-space: nowrap; }
 .emptyCell { padding: 42px 16px; text-align: center; color: #838e9d; }
+.mangaChapterCard { overflow: hidden; }
+.chapterActionCell { text-align: right; white-space: nowrap; }
+.languagePill { display: inline-block; padding: 3px 6px; border-radius: 5px; color: #b9c7d6; background: #29313d; font-size: 10px; }
+.mutedLabel { color: #778393; font-size: 11px; }
+.actionLink { display: inline-flex; align-items: center; color: inherit; text-decoration: none; }
+.readerShell { min-height: 100vh; background: #101318; }
+.readerToolbar { position: sticky; z-index: 4; top: 0; display: grid; grid-template-columns: 1fr minmax(180px,2fr) 1fr; align-items: center; gap: 14px; padding: 11px 16px; border-bottom: 1px solid #2b323d; background: #181d25ee; backdrop-filter: blur(10px); }
+.readerTitle { display: flex; min-width: 0; flex-direction: column; align-items: center; gap: 3px; color: #e1e7ef; font-size: 12px; text-align: center; }
+.readerTitle strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.readerTitle span { color: #8793a2; font-size: 10px; }
+.readerControls { display: flex; justify-content: end; gap: 7px; }
+.readerStage { display: flex; justify-content: center; padding: 12px 16px 32px; }
+.readerImage { display: block; width: auto; max-width: min(100%, 1100px); height: auto; object-fit: contain; }
+.readerEmpty { padding: 70px 20px; color: #9da8b6; text-align: center; }
+.readerAlert { margin: 20px; }
+@media (max-width: 700px) {
+  .readerToolbar { grid-template-columns: auto 1fr; gap: 8px; }
+  .readerTitle { grid-column: 2; grid-row: 1; align-items: end; text-align: right; }
+  .readerControls { grid-column: 1 / -1; justify-content: space-between; }
+}
 .tableFooter { display: flex; justify-content: space-between; align-items: center; gap: 15px; padding: 13px 15px; border-top: 1px solid var(--line); color: #8490a0; font-size: 11px; }
 .pager { display: flex; gap: 8px; }
 .pager .quietButton { padding: 7px 11px; }
@@ -110,6 +137,7 @@ td code { color: #8391a2; font-size: 10px; }
 .migrationCard .smallMuted { color: #7f8998; font-size: 11px; }
 .alert { padding: 12px 14px; border-radius: 9px; margin: 0 0 14px; font-size: 12px; }
 .alert.error { color: #f1b6b6; border: 1px solid #6c3f43; background: #2b1d21; }
+.alert.info { color: #bfd7ef; border: 1px solid #36516c; background: #1d2936; }
 .alert.success { color: #b8e2c6; border: 1px solid #355d45; background: #1b2921; }
 .inlineAlert { margin: 10px 15px 0; }
 .loadingCard { padding: 20px; color: var(--muted); font-size: 12px; }

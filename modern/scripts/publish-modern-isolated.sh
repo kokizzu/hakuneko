@@ -13,13 +13,26 @@ set -- \
 	domain/connectors_http_test.go \
 	domain/scanner.go \
 	domain/scanner_test.go \
+	domain/connector_health_test.go \
 	domain/legacy_sources.go \
 	domain/legacy_sources_test.go \
 	domain/mangafire.go \
 	domain/mangafire_test.go \
 	model/store.go \
+	model/connector_health_test.go \
 	presentation/routes.go \
+	presentation/reader_test.go \
 	svelte/src/views/Settings.svelte \
+	svelte/src/views/Bookmarks.svelte \
+	svelte/src/views/ConnectorHealth.svelte \
+	svelte/src/views/Manga.svelte \
+	svelte/src/views/Reader.svelte \
+	svelte/src/pages/manga.html \
+	svelte/src/pages/manga.js \
+	svelte/src/pages/reader.html \
+	svelte/src/pages/reader.js \
+	svelte/src/app.css \
+	svelte/build.mjs \
 	cmd/check-connectors/main.go \
 	make/check.mk \
 	make/run.mk \
@@ -30,6 +43,7 @@ set -- \
 	scripts/inspect-user-bookmarks.mjs \
 	scripts/worktree-status.sh \
 	scripts/smoke-built-http.mjs \
+	scripts/format-go.sh \
 	scripts/check-connectors.sh \
 	scripts/publish-modern-isolated.sh
 
@@ -40,11 +54,11 @@ set -- "$@" \
 	cmd/hakuneko/main.go \
 	cmd/hakuneko/main_test.go \
 	svelte/src/views/Dashboard.svelte \
+	scripts/verify-browser.mjs \
 	scripts/inspect-auto-download.sh \
 	scripts/inspect-user-upstream.sh \
 	scripts/review-original-upstream.sh \
-	scripts/publish-to-user-fork.sh \
-	scripts/verify-browser.mjs
+	scripts/publish-to-user-fork.sh
 
 case "$mode" in
 	stage)
@@ -56,7 +70,7 @@ case "$mode" in
 		git diff --cached -- "$@"
 		;;
 	commit)
-		git commit --only -m "Verify automatic HakuNeko chapter updates" -- "$@"
+		git commit --only -m "Add HakuNeko library and connector health UI" -- "$@"
 		;;
 	*)
 		printf 'usage: %s {stage|review|commit}\n' "$0" >&2

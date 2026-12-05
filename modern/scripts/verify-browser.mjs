@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { mkdtemp, mkdir, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -42,6 +42,46 @@ async function freePort() {
   const { port } = listener.address();
   await new Promise((resolve, reject) => listener.close((error) => error ? reject(error) : resolve()));
   return port;
+}
+
+function crc32(data) {
+  let crc = 0xffffffff;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function singleFileZip(name, data) {
+  const filename = Buffer.from(name);
+  const checksum = crc32(data);
+  const local = Buffer.alloc(30 + filename.length);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(checksum, 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(filename.length, 26);
+  filename.copy(local, 30);
+
+  const central = Buffer.alloc(46 + filename.length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(checksum, 16);
+  central.writeUInt32LE(data.length, 20);
+  central.writeUInt32LE(data.length, 24);
+  central.writeUInt16LE(filename.length, 28);
+  filename.copy(central, 46);
+
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length, 12);
+  end.writeUInt32LE(local.length + data.length, 16);
+  return Buffer.concat([local, data, central, end]);
 }
 
 async function waitForApp(url) {
@@ -164,14 +204,22 @@ try {
   const dataDir = path.join(temporary, 'data');
   const downloadDir = path.join(temporary, 'downloads');
   await mkdir(dataDir);
-  await mkdir(downloadDir);
+  const mangaDirectory = path.join(downloadDir, 'Manga Alpha');
+  await mkdir(mangaDirectory, { recursive: true });
+  const legacyBookmarks = path.join(temporary, 'bookmarks.json');
+  await writeFile(legacyBookmarks, JSON.stringify([{
+    title: { connector: 'Fixture', manga: 'Manga Alpha' },
+    key: { connector: 'fixture', manga: 'alpha' },
+  }]));
+  const onePixelPNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p4sAAAAASUVORK5CYII=', 'base64');
+  await writeFile(path.join(mangaDirectory, 'Chapter 1.cbz'), singleFileZip('0001.png', onePixelPNG));
 
   const env = {
     ...process.env,
     HAKUNEKO_ADDR: `127.0.0.1:${port}`,
     HAKUNEKO_DATA_DIR: dataDir,
     HAKUNEKO_DOWNLOAD_DIR: downloadDir,
-    HAKUNEKO_LEGACY_BOOKMARKS: path.join(temporary, 'no-legacy-bookmarks.json'),
+    HAKUNEKO_LEGACY_BOOKMARKS: legacyBookmarks,
     HAKUNEKO_LEGACY_SETTINGS: path.join(temporary, 'no-legacy-settings.json'),
     HAKUNEKO_WEB_DIR: webDir,
   };
@@ -184,20 +232,32 @@ try {
   assert.equal(initial.databaseMode, 'go-only');
   const completed = await waitForInitialScan(url);
   assert.equal(completed.scan.state, 'complete');
-  assert.equal(completed.scan.total, 0);
+  assert.equal(completed.scan.total, 1);
+  assert.equal(completed.scannerCoverage.unsupported, 1);
+  assert.equal(completed.bookmarks.downloadedChapters, 1);
 
   if (browser.firefox) {
     const dashboardScreenshot = path.join(temporary, 'dashboard.png');
     const settingsScreenshot = path.join(temporary, 'settings.png');
+    const mangaScreenshot = path.join(temporary, 'manga.png');
+    const readerScreenshot = path.join(temporary, 'reader.png');
     const dashboardProfile = path.join(temporary, 'firefox-dashboard-profile');
     const settingsProfile = path.join(temporary, 'firefox-settings-profile');
+    const mangaProfile = path.join(temporary, 'firefox-manga-profile');
+    const readerProfile = path.join(temporary, 'firefox-reader-profile');
     await mkdir(dashboardProfile);
     await mkdir(settingsProfile);
+    await mkdir(mangaProfile);
+    await mkdir(readerProfile);
     firefoxScreenshot(browser, `${url}/`, dashboardScreenshot, dashboardProfile);
     firefoxScreenshot(browser, `${url}/settings.html`, settingsScreenshot, settingsProfile);
+    firefoxScreenshot(browser, `${url}/manga.html?connector=fixture&mangaId=alpha`, mangaScreenshot, mangaProfile);
+    firefoxScreenshot(browser, `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en`, readerScreenshot, readerProfile);
     assert.ok((await stat(dashboardScreenshot)).size > 1000, 'Firefox rendered a non-empty dashboard screenshot');
     assert.ok((await stat(settingsScreenshot)).size > 1000, 'Firefox rendered a non-empty settings screenshot');
-    process.stdout.write('Firefox headless dashboard and settings renders passed.\n');
+    assert.ok((await stat(mangaScreenshot)).size > 1000, 'Firefox rendered the manga chapter list');
+    assert.ok((await stat(readerScreenshot)).size > 1000, 'Firefox rendered the manga reader');
+    process.stdout.write('Firefox headless dashboard, settings, manga, and reader renders passed.\n');
   } else {
     const browserSession = await startChromium(browser, path.join(temporary, 'chrome-profile'));
     try {
@@ -206,11 +266,50 @@ try {
       assert.match(dashboard, /Overview/, 'dashboard heading is rendered');
       assert.match(dashboard, /Scan bookmarks now/, 'manual scan control is rendered');
       assert.match(dashboard, /complete/, 'startup scan status is rendered');
+      const coverageTooltip = await browserSession.evaluate('document.querySelector(".coverageInfo")?.title || ""');
+      assert.match(coverageTooltip, /Not scanned yet:.*Fixture \(1\)/s, 'compact connector tooltip includes unsupported sources');
 
       await browserSession.command('Page.navigate', { url: `${url}/settings.html` });
       const settings = await waitForBody(browserSession, (body) => body.includes('SCANNER STATUS'), 'Settings');
       assert.match(settings, /English and Indonesian chapters/, 'settings explains the supported languages');
-      process.stdout.write(`${browser.name} headless dashboard and settings checks passed; startup scan completed.\n`);
+
+      await browserSession.command('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = async (...args) => {
+          const response = await originalFetch(...args);
+          if (!String(args[0]).includes('/api/status')) return response;
+          const status = await response.clone().json();
+          status.connectorOutcomes = [
+            { connector: 'fixture', outcome: 'error', category: '404', count: 2, lastAt: '2026-12-05T01:00:00Z' },
+            { connector: 'fixture', outcome: 'ok', category: 'OK', count: 3, lastAt: '2026-12-05T01:05:00Z' },
+          ];
+          return new Response(JSON.stringify(status), { status: response.status, headers: { 'Content-Type': 'application/json' } });
+        };
+      })();` });
+      await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html` });
+      const bookmarks = await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Bookmarks');
+      assert.match(bookmarks, /Manga Alpha/, 'bookmark title is rendered as a manga link');
+      const markers = await browserSession.evaluate(`Array.from(document.querySelectorAll('.connectorHealthMarker')).map((item) => ({text: item.textContent.trim(), title: item.title}))`);
+      assert.equal(markers.length, 2, 'connector error and OK indicators are rendered in the library');
+      assert.match(markers.find((item) => item.text === '!')?.title || '', /x2 404/);
+      assert.match(markers.find((item) => item.text === '✓')?.title || '', /x3 OK/);
+
+      await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
+      const manga = await waitForBody(browserSession, (body) => body.includes('Chapter 1'), 'Manga chapter list');
+      assert.match(manga, /Downloaded/, 'downloaded chapters appear in the manga list');
+      assert.match(manga, /Read/, 'downloaded chapters have a reader link');
+
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
+      const reader = await waitForBody(browserSession, (body) => body.includes('Page 1 of 1'), 'Manga reader');
+      assert.match(reader, /Chapter 1/, 'reader shows the selected chapter title');
+      let imageWidth = 0;
+      const imageDeadline = Date.now() + 5000;
+      while (!imageWidth && Date.now() < imageDeadline) {
+        imageWidth = await browserSession.evaluate('document.querySelector(".readerImage")?.naturalWidth || 0');
+        if (!imageWidth) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(imageWidth, 1, 'reader loads the page image from the local CBZ archive');
+      process.stdout.write(`${browser.name} headless dashboard, library health, chapter list, and CBZ reader checks passed.\n`);
     } finally {
       browserSession.socket.close();
       if (browserSession.process.exitCode === null) {

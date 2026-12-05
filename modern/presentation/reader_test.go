@@ -1,0 +1,168 @@
+package presentation
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	downloadDir := filepath.Join(root, "downloads")
+	archivePath := filepath.Join(downloadDir, "Manga Alpha", "Chapter 1.cbz")
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p4sAAAAASUVORK5CYII=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(archive)
+	page, err := writer.Create("0001.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := page.Write(png); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	legacy := []byte(`[{"title":{"connector":"Fixture","manga":"Manga Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	titleKey := domain.ChapterTitleKey("Chapter 1", "en")
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: titleKey, Title: "Chapter 1", Path: archivePath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := domain.NewScanner(store, downloadDir, false, ".cbz")
+	app := New(store, domain.NewLibrary(store, "legacy.json"), scanner, t.TempDir(), filepath.Join(root, "library.sqlite"), downloadDir).App()
+
+	chaptersRequest := httptest.NewRequest("GET", "/api/manga/chapters?connector=fixture&mangaId=alpha", nil)
+	chaptersResponse, err := app.Test(chaptersRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chaptersResponse.StatusCode != 200 {
+		t.Fatalf("chapters status = %d", chaptersResponse.StatusCode)
+	}
+	var listing struct {
+		SourceError string `json:"sourceError"`
+		Chapters    []struct {
+			Title      string `json:"title"`
+			TitleKey   string `json:"titleKey"`
+			Downloaded bool   `json:"downloaded"`
+		} `json:"chapters"`
+	}
+	if err := json.NewDecoder(chaptersResponse.Body).Decode(&listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Chapters) != 1 || listing.Chapters[0].Title != "Chapter 1" || listing.Chapters[0].TitleKey != titleKey || !listing.Chapters[0].Downloaded {
+		t.Fatalf("chapter list = %+v", listing)
+	}
+	if listing.SourceError == "" {
+		t.Fatal("unsupported connector should explain that only local chapters are shown")
+	}
+
+	queryValues := url.Values{"connector": {"fixture"}, "mangaId": {"alpha"}, "titleKey": {titleKey}}
+	query := queryValues.Encode()
+	pagesResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/pages?"+query, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pagesResponse.StatusCode != 200 {
+		t.Fatalf("reader page list status = %d", pagesResponse.StatusCode)
+	}
+	var pages struct {
+		Title string `json:"title"`
+		Pages []struct {
+			Index int    `json:"index"`
+			Name  string `json:"name"`
+		} `json:"pages"`
+	}
+	if err := json.NewDecoder(pagesResponse.Body).Decode(&pages); err != nil {
+		t.Fatal(err)
+	}
+	if pages.Title != "Chapter 1" || len(pages.Pages) != 1 || pages.Pages[0].Index != 0 || pages.Pages[0].Name != "0001.png" {
+		t.Fatalf("reader pages = %+v", pages)
+	}
+
+	pageResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/page?"+query+"&index=0", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pageResponse.StatusCode != 200 || pageResponse.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("reader page response = status %d content-type %q", pageResponse.StatusCode, pageResponse.Header.Get("Content-Type"))
+	}
+	body, err := io.ReadAll(pageResponse.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(body, png) {
+		t.Fatal("reader page response did not match the CBZ image bytes")
+	}
+}
+
+func TestReaderRejectsDownloadedArchiveOutsideConfiguredDirectory(t *testing.T) {
+	root := t.TempDir()
+	downloadDir := filepath.Join(root, "downloads")
+	if err := os.MkdirAll(downloadDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(root, "outside.cbz")
+	if err := os.WriteFile(outside, []byte("not an archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+	legacy := []byte(`[{"title":{"connector":"Fixture","manga":"Manga Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	titleKey := domain.ChapterTitleKey("Chapter 1", "en")
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: "fixture", MangaID: "alpha", TitleKey: titleKey, Title: "Chapter 1", Path: outside}); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, downloadDir, false, ".cbz"), t.TempDir(), "library.sqlite", downloadDir).App()
+	query := url.Values{"connector": {"fixture"}, "mangaId": {"alpha"}, "titleKey": {titleKey}}
+	request := httptest.NewRequest("GET", "/api/reader/pages?"+query.Encode(), nil)
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != 403 {
+		t.Fatalf("outside archive status = %d, want 403", response.StatusCode)
+	}
+}

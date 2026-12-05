@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = dirname(fileURLToPath(import.meta.url));
 const source = join(root, 'src');
 const output = join(root, 'dist');
-const pages = ['index', 'bookmarks', 'settings'];
+const pages = ['index', 'bookmarks', 'settings', 'manga', 'reader'];
 
 await rm(output, { recursive: true, force: true });
 await mkdir(join(output, 'assets'), { recursive: true });
