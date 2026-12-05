@@ -1,4 +1,4 @@
-const base = process.env.HAKUNEKO_BASE_URL || 'http://127.0.0.1:41877';
+const base = process.env.HAKUNEKO_BASE_URL || 'http://127.0.0.1:4077';
 
 async function get(path) {
   const response = await fetch(new URL(path, base));
@@ -9,7 +9,8 @@ async function get(path) {
 const statusResponse = await get('/api/status');
 const status = await statusResponse.json();
 if (status.databaseMode !== 'go-only') throw new Error('status did not report Go-only database writes');
-if (status.bookmarks?.bookmarks !== 1507) throw new Error(`expected 1,507 imported bookmarks, got ${status.bookmarks?.bookmarks}`);
+const bookmarkTotal = status.bookmarks?.bookmarks;
+if (!Number.isInteger(bookmarkTotal) || bookmarkTotal < 1) throw new Error(`invalid bookmark total: ${bookmarkTotal}`);
 const coverage = status.scannerCoverage;
 if ((coverage?.supported || 0) + (coverage?.unsupported || 0) !== status.bookmarks.bookmarks) {
   throw new Error('connector coverage does not account for every bookmark');
@@ -18,7 +19,7 @@ if (coverage.supported / status.bookmarks.bookmarks < 0.9) throw new Error('conn
 
 const bookmarkResponse = await get('/api/bookmarks?page=1&limit=2');
 const bookmarks = await bookmarkResponse.json();
-if (bookmarks.total !== 1507 || bookmarks.items?.length !== 2) throw new Error('bookmark list endpoint returned an unexpected result');
+if (bookmarks.total !== bookmarkTotal || bookmarks.items?.length !== 2) throw new Error('bookmark list endpoint returned an unexpected result');
 
 const overview = await get('/');
 if (!(await overview.text()).includes('/assets/index.js')) throw new Error('overview MPA shell was not served');

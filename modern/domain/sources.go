@@ -99,6 +99,8 @@ func sourceDisplayName(id string) string {
 		return "MangaKakalot Fun"
 	case "comick":
 		return "Comick"
+	case "nhentai":
+		return "nHentai"
 	default:
 		if id == "" {
 			return "Unknown source"
@@ -118,13 +120,20 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 	host := normalizeSourceHost(parsed.Hostname())
 	for _, source := range AvailableSources() {
 		base, err := url.Parse(source.URL)
-		if err != nil || base.Hostname() == "" || normalizeSourceHost(base.Hostname()) != host {
+		if err != nil || base.Hostname() == "" || !sourceHostMatches(source.ID, base.Hostname(), host) {
 			continue
 		}
 		if strings.Trim(parsed.Path, "/") == "" {
 			return model.Bookmark{}, errors.New("manga URL must point to a title page, not a source homepage")
 		}
 		title := titleFromMangaURL(parsed)
+		if source.ID == "asurascans" {
+			title = trimAsuraSlugSuffix(title)
+		} else if source.ID == "nhentai" {
+			if galleryID, idErr := nhentaiGalleryID(parsed.String()); idErr == nil {
+				title = "nHentai gallery " + galleryID
+			}
+		}
 		if title == "" {
 			return model.Bookmark{}, errors.New("manga URL does not contain a title")
 		}
@@ -141,6 +150,38 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 
 func normalizeSourceHost(host string) string {
 	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(host)), "www.")
+}
+
+func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
+	canonicalHost = normalizeSourceHost(canonicalHost)
+	requestedHost = normalizeSourceHost(requestedHost)
+	if canonicalHost == requestedHost {
+		return true
+	}
+	if sourceID == "asurascans" {
+		switch requestedHost {
+		case "asuracomic.net", "asuratoon.com":
+			return true
+		}
+	}
+	return false
+}
+
+func trimAsuraSlugSuffix(title string) string {
+	words := strings.Fields(title)
+	if len(words) < 2 {
+		return title
+	}
+	suffix := strings.ToLower(words[len(words)-1])
+	if len(suffix) != 8 {
+		return title
+	}
+	for _, char := range suffix {
+		if !((char >= '0' && char <= '9') || (char >= 'a' && char <= 'f')) {
+			return title
+		}
+	}
+	return strings.Join(words[:len(words)-1], " ")
 }
 
 func titleFromMangaURL(parsed *url.URL) string {

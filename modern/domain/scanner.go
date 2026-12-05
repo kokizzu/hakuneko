@@ -212,6 +212,27 @@ func (s *Scanner) QueueMangaChapters(ctx context.Context, bookmark model.Bookmar
 	if err != nil {
 		return 0, err
 	}
+	return s.queueSelectedMangaChapters(ctx, bookmark, chapters, selected)
+}
+
+// QueueAllMangaChapters adds every supported live chapter to the persistent
+// queue and returns both the queued count and the source's chapter count.
+func (s *Scanner) QueueAllMangaChapters(ctx context.Context, bookmark model.Bookmark) (queued, total int, err error) {
+	chapters, err := s.ListMangaChapters(ctx, bookmark)
+	if err != nil {
+		return 0, 0, err
+	}
+	selected := make(map[string]struct{}, len(chapters))
+	for _, chapter := range chapters {
+		if chapter.ID != "" {
+			selected[chapter.ID] = struct{}{}
+		}
+	}
+	queued, err = s.queueSelectedMangaChapters(ctx, bookmark, chapters, selected)
+	return queued, len(chapters), err
+}
+
+func (s *Scanner) queueSelectedMangaChapters(ctx context.Context, bookmark model.Bookmark, chapters []Chapter, selected map[string]struct{}) (int, error) {
 	queued := 0
 	for _, chapter := range chapters {
 		if _, ok := selected[chapter.ID]; !ok {
@@ -280,6 +301,48 @@ func (s *Scanner) PreviewMangaChapter(ctx context.Context, bookmark model.Bookma
 		return chapter, pages, nil
 	}
 	return Chapter{}, nil, errors.New("chapter is no longer available from the connector")
+}
+
+func (s *Scanner) FetchPreviewPage(ctx context.Context, page Page) ([]byte, string, error) {
+	if strings.TrimSpace(page.URL) == "" {
+		return nil, "", errors.New("preview page URL is empty")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, page.URL, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	request.Header.Set("User-Agent", browserUserAgent)
+	request.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+	if page.Referer != "" {
+		request.Header.Set("Referer", page.Referer)
+	}
+	client := s.client
+	if client == nil {
+		client = &http.Client{Timeout: 90 * time.Second}
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, "", fmt.Errorf("request preview page from %s: %w", request.URL.Host, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, "", fmt.Errorf("preview page from %s returned HTTP %d", request.URL.Host, response.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, 80<<20+1))
+	if err != nil {
+		return nil, "", fmt.Errorf("read preview page from %s: %w", request.URL.Host, err)
+	}
+	if len(data) > 80<<20 {
+		return nil, "", errors.New("preview page exceeds the 80 MiB reader limit")
+	}
+	contentType, _, typeErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if typeErr != nil || !strings.HasPrefix(contentType, "image/") {
+		contentType = http.DetectContentType(data)
+	}
+	if !strings.HasPrefix(contentType, "image/") {
+		return nil, "", fmt.Errorf("preview source returned %s instead of an image", contentType)
+	}
+	return data, contentType, nil
 }
 
 func (s *Scanner) DownloadMangaChapter(ctx context.Context, bookmark model.Bookmark, chapterID string) (model.DownloadedChapter, error) {

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 	"golang.org/x/net/html"
@@ -67,7 +68,8 @@ func NewConnectors() map[string]Connector {
 		"hiperdex":             siteConnector{id: "hiperdex", base: "https://hiperdex.com", kind: "wordpress", defaultLanguage: "en"},
 		"komiku":               siteConnector{id: "komiku", base: "https://komiku.id", kind: "komiku", defaultLanguage: "id"},
 		"mangatown":            siteConnector{id: "mangatown", base: "https://www.mangatown.com", kind: "mangatown", defaultLanguage: "en"},
-		"asurascans":           siteConnector{id: "asurascans", base: "https://asuracomic.net", kind: "asura", defaultLanguage: "en"},
+		"asurascans":           siteConnector{id: "asurascans", base: "https://asurascans.com", kind: "asura", defaultLanguage: "en"},
+		"nhentai":              &nhentaiConnector{base: "https://nhentai.net", minInterval: 3200 * time.Millisecond},
 		"1stkissmanhua":        siteConnector{id: "1stkissmanhua", base: "https://1stkissmanhua.com", kind: "wordpress", defaultLanguage: "en"},
 		"365manga":             siteConnector{id: "365manga", base: "https://365manga.com", kind: "wordpress", defaultLanguage: "en"},
 		"allporncomic":         siteConnector{id: "allporncomic", base: "https://allporncomic.com", kind: "wordpress", defaultLanguage: "en"},

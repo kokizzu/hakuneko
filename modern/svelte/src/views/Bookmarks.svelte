@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
   import ConnectorHealth from './ConnectorHealth.svelte';
 
@@ -25,10 +25,15 @@
   let page = 1;
   let limit = 50;
   let total = 0;
+  let sortKey = 'title';
+  let sortDirection = 'asc';
+  let downloadedFilter = 'all';
+  let downloadedReady = false;
   let loading = false;
   let error = '';
   let sourceError = '';
   let debounce;
+  let readinessTimer;
 
   async function fetchWithTimeout(url, timeoutMs = 10000) {
     const controller = new AbortController();
@@ -166,12 +171,17 @@
     loading = true;
     error = '';
     try {
-      const params = new URLSearchParams({ page: String(page), limit: String(limit), q: query, connector });
+      const params = new URLSearchParams({ page: String(page), limit: String(limit), q: query, connector, sort: sortKey, direction: sortDirection, downloaded: downloadedFilter });
       const response = await fetchWithTimeout(`/api/bookmarks?${params}`);
       if (!response.ok) throw new Error(`Bookmark request failed (${response.status})`);
       const result = await response.json();
       rows = result.items;
       total = result.total;
+      page = result.page;
+      downloadedReady = result.downloadedReady;
+      clearTimeout(readinessTimer);
+      readinessTimer = undefined;
+      if (!downloadedReady) readinessTimer = setTimeout(load, 1800);
     } catch (cause) {
       error = requestError(cause, 'Bookmark');
     } finally {
@@ -183,6 +193,24 @@
     page = 1;
     clearTimeout(debounce);
     debounce = setTimeout(load, 180);
+  }
+
+  function setSort(key) {
+    if (sortKey === key) sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+    else {
+      sortKey = key;
+      sortDirection = 'asc';
+    }
+    page = 1;
+    load();
+  }
+
+  function sortIndicator(key, currentKey, currentDirection) {
+    return currentKey === key ? (currentDirection === 'asc' ? '▲' : '▼') : '';
+  }
+
+  function ariaSort(key, currentKey, currentDirection) {
+    return currentKey !== key ? 'none' : currentDirection === 'asc' ? 'ascending' : 'descending';
   }
 
   function movePage(next) {
@@ -223,6 +251,7 @@
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason?.message || String(result.reason));
     if (failures.length) sourceError = failures.join(' · ');
   });
+  onDestroy(() => clearTimeout(readinessTimer));
 </script>
 
 <svelte:head>
@@ -315,24 +344,40 @@
         <option value="">All sources</option>
         {#each sources as source}<option value={source.id}>{source.name || source.id} ({source.count})</option>{/each}
       </select>
+      <select bind:value={downloadedFilter} on:change={filterChanged} aria-label="Filter by download status">
+        <option value="all">All bookmarks</option>
+        <option value="some">Only downloaded</option>
+        <option value="full">Fully downloaded</option>
+      </select>
       <div class="pager topPager" aria-label="Bookmark pagination">
         <button class="quietButton" on:click={() => movePage(page - 1)} disabled={page <= 1 || loading}>Previous</button>
         <span class="filterMeta">Page {page} of {pageCount}</span>
         <button class="quietButton" on:click={() => movePage(page + 1)} disabled={page >= pageCount || loading}>Next</button>
       </div>
     </div>
+    {#if !downloadedReady}<p class="smallMuted bookmarkUsageStatus" role="status">Checking downloaded files for accurate filters and sizes…</p>{/if}
 
     {#if error}<div class="alert error inlineAlert">{error}</div>{/if}
     <div class="tableWrap">
       <table>
-        <thead><tr><th>Manga</th><th>Source</th><th>Source ID</th><th>Downloaded</th><th>Disk usage</th><th>Imported</th></tr></thead>
+        <thead><tr>
+          <th aria-sort={ariaSort('title', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('title')}>Manga <span>{sortIndicator('title', sortKey, sortDirection)}</span></button></th>
+          <th aria-sort={ariaSort('source', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('source')}>Source <span>{sortIndicator('source', sortKey, sortDirection)}</span></button></th>
+          <th aria-sort={ariaSort('id', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('id')}>Source ID <span>{sortIndicator('id', sortKey, sortDirection)}</span></button></th>
+          <th aria-sort={ariaSort('downloaded', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('downloaded')}>Downloaded <span>{sortIndicator('downloaded', sortKey, sortDirection)}</span></button></th>
+          <th aria-sort={ariaSort('size', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('size')}>Disk usage <span>{sortIndicator('size', sortKey, sortDirection)}</span></button></th>
+          <th aria-sort={ariaSort('imported', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('imported')}>Imported <span>{sortIndicator('imported', sortKey, sortDirection)}</span></button></th>
+        </tr></thead>
         <tbody>
           {#each rows as row}
             <tr>
-              <td class="titleCell"><a class="mangaLink" href={mangaURL(row)}>{row.title}</a></td>
+              <td class="titleCell">
+                <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
+                {#if row.lastReadChapter}<small class="smallMuted">Last read: {row.lastReadChapter} · {formatDate(row.lastReadAt)}</small>{/if}
+              </td>
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>
               <td><code>{row.mangaId}</code></td>
-              <td class="usageCell">{(row.downloadedChapters || 0).toLocaleString()} chapters</td>
+              <td class="usageCell">{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters</td>
               <td class="usageCell">{formatBytes(row.downloadedBytes)}</td>
               <td class="dateCell">{formatDate(row.importedAt)}</td>
             </tr>

@@ -103,6 +103,44 @@ func TestScannerQueuesSelectedChaptersAndPreviewsLivePages(t *testing.T) {
 	}
 }
 
+func TestScannerQueuesAllSupportedChaptersForABookmark(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	chapters := []Chapter{
+		{ID: "en-1", Title: "Chapter 1", Language: "en"},
+		{ID: "id-1", Title: "Bab 1", Language: "id"},
+		{ID: "ja-1", Title: "第1話", Language: "ja"},
+	}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.connectors = map[string]Connector{"fixture": fixtureConnector{chapters: &chapters}}
+
+	queued, total, err := scanner.QueueAllMangaChapters(ctx, bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued != 2 || total != 3 {
+		t.Fatalf("QueueAllMangaChapters() = queued %d, total %d; want 2, 3", queued, total)
+	}
+	states, err := store.ListChapterQueueStates(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if states["en-1"].State != "queued" || states["id-1"].State != "queued" {
+		t.Fatalf("supported chapter states = %+v", states)
+	}
+	if _, exists := states["ja-1"]; exists {
+		t.Fatalf("unsupported language was queued: %+v", states)
+	}
+}
+
 func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))

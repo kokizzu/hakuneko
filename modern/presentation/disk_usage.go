@@ -21,6 +21,7 @@ type diskUsageCache struct {
 	retryAt    time.Time
 	report     diskUsageReport
 	byTitle    map[string]model.DownloadedUsage
+	byChapter  map[string]map[string]struct{}
 	loaded     bool
 	refreshing bool
 }
@@ -117,6 +118,7 @@ func (s *Server) refreshDownloadUsage() {
 		return
 	}
 	byTitle := make(map[string]model.DownloadedUsage)
+	byChapter := make(map[string]map[string]struct{})
 	seenPaths := make(map[string]struct{}, len(files))
 	for index, file := range files {
 		if index%128 == 0 {
@@ -143,6 +145,12 @@ func (s *Server) refreshDownloadUsage() {
 		usage.Bytes += bytes
 		usage.Chapters++
 		byTitle[key] = usage
+		if file.TitleKey != "" {
+			if byChapter[key] == nil {
+				byChapter[key] = make(map[string]struct{})
+			}
+			byChapter[key][file.TitleKey] = struct{}{}
+		}
 	}
 	report.ByConnector = summarizeConnectorStorage(byTitle)
 	report.DownloadedReady = true
@@ -153,6 +161,7 @@ func (s *Server) refreshDownloadUsage() {
 	report.RefreshError = ""
 	s.diskUsage.report = report
 	s.diskUsage.byTitle = byTitle
+	s.diskUsage.byChapter = byChapter
 	s.diskUsage.loaded = true
 	s.diskUsage.refreshing = false
 	s.diskUsage.retryAt = time.Time{}

@@ -24,6 +24,7 @@ func (s *Server) importMangaURLs(c *fiber.Ctx) error {
 	}
 	var request struct {
 		Text string `json:"text"`
+		Scan *bool  `json:"scan"`
 	}
 	if err := c.BodyParser(&request); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid manga URL import request")
@@ -32,8 +33,8 @@ func (s *Server) importMangaURLs(c *fiber.Ctx) error {
 	if len(fields) == 0 {
 		return fiber.NewError(fiber.StatusBadRequest, "paste at least one manga URL")
 	}
-	if len(fields) > 100 {
-		return fiber.NewError(fiber.StatusBadRequest, "at most 100 manga URLs can be imported at once")
+	if len(fields) > 500 {
+		return fiber.NewError(fiber.StatusBadRequest, "at most 500 manga URLs can be imported at once")
 	}
 	bookmarks := make([]model.Bookmark, 0, len(fields))
 	failures := make([]mangaURLImportFailure, 0)
@@ -53,7 +54,8 @@ func (s *Server) importMangaURLs(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 	scanStarted := false
-	if added > 0 {
+	shouldScan := request.Scan == nil || *request.Scan
+	if added > 0 && shouldScan {
 		started, startErr := s.scanner.Start()
 		scanStarted = started && startErr == nil
 		if startErr != nil {

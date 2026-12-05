@@ -1,11 +1,11 @@
 <script>
   import { onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
+  import { sortChapters } from '../lib/reader-state.js';
 
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
   const mangaId = params.get('mangaId') || '';
-  const readMarkerStorageKey = `hakuneko:last-read:${encodeURIComponent(connector)}:${encodeURIComponent(mangaId)}`;
   let bookmark = null;
   let chapters = [];
   let chapterCounts = { total: 0, downloaded: 0, available: 0 };
@@ -17,10 +17,12 @@
   let chapterSearch = '';
   let regexSearch = false;
   let languageFilter = 'all';
-  let sortOrder = 'source';
+  let sortOrder = 'descending';
   let queueing = false;
   let queueMessage = '';
   let lastReadMarker = null;
+  let progressError = '';
+  let progressSaving = false;
 
   async function load() {
     loading = true;
@@ -32,6 +34,7 @@
       const result = await response.json();
       bookmark = result.bookmark;
       chapters = result.chapters || [];
+      lastReadMarker = result.lastRead || null;
       chapterCounts = {
         total: result.total ?? chapters.length,
         downloaded: result.downloadedCount ?? chapters.filter((chapter) => chapter.downloaded).length,
@@ -149,33 +152,57 @@
     return Boolean(lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey)));
   }
 
-  function toggleLastRead(chapter) {
-    if (isLastRead(chapter)) {
-      lastReadMarker = null;
-      localStorage.removeItem(readMarkerStorageKey);
-      return;
+  async function toggleLastRead(chapter) {
+    if (progressSaving) return;
+    progressSaving = true;
+    progressError = '';
+    const clearing = isLastRead(chapter);
+    try {
+      const response = await fetch('/api/reader/progress', {
+        method: clearing ? 'DELETE' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(clearing ? { connector, mangaId } : {
+          connector,
+          mangaId,
+          chapterId: chapter.id || '',
+          titleKey: chapter.titleKey || '',
+          title: chapter.title,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Reading progress request failed (${response.status})`);
+      lastReadMarker = clearing ? null : result.progress;
+    } catch (cause) {
+      progressError = cause.message || String(cause);
+    } finally {
+      progressSaving = false;
     }
-    lastReadMarker = { chapterId: chapter.id || '', titleKey: chapter.titleKey || '', title: chapter.title };
-    localStorage.setItem(readMarkerStorageKey, JSON.stringify(lastReadMarker));
+  }
+
+  function chapterReaderURL(chapter) {
+    return chapter.downloaded || !chapter.id ? readerURL(chapter) : previewURL(chapter);
+  }
+
+  function continueReaderURL() {
+    const marked = chapters.find(isLastRead);
+    if (marked) return chapterReaderURL(marked);
+    if (lastReadMarker?.chapterId || lastReadMarker?.titleKey) {
+      const query = new URLSearchParams({ connector, mangaId });
+      if (lastReadMarker.chapterId) query.set('chapterId', lastReadMarker.chapterId);
+      else query.set('titleKey', lastReadMarker.titleKey);
+      return `/reader.html?${query}`;
+    }
+    return firstChapter ? chapterReaderURL(firstChapter) : '';
   }
 
   $: languages = [...new Set(chapters.map((chapter) => chapter.language).filter(Boolean))].sort();
   $: filteredChapters = chapters.filter((chapter) => chapterMatches(chapter, chapterSearch, regexSearch, languageFilter));
-  $: displayChapters = sortOrder === 'source'
-    ? filteredChapters
-    : [...filteredChapters].sort((a, b) => {
-      const result = a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' });
-      return sortOrder === 'descending' ? -result : result;
-    });
+  $: displayChapters = sortChapters(filteredChapters, sortOrder);
+  $: firstChapter = sortChapters(chapters, 'ascending')[0] || null;
   $: queueableCount = displayChapters.filter((chapter) => chapter.downloadable && chapter.id && !['queued', 'downloading'].includes(chapter.queueState)).length;
   $: invalidRegex = regexSearch && !validRegex(chapterSearch.trim());
 
   onMount(() => {
-    try {
-      lastReadMarker = JSON.parse(localStorage.getItem(readMarkerStorageKey) || 'null');
-    } catch {
-      lastReadMarker = null;
-    }
     load();
     const timer = setInterval(refreshQueueStates, 1800);
     return () => clearInterval(timer);
@@ -198,10 +225,18 @@
       <span><strong>{chapterCounts.downloaded.toLocaleString()}</strong> downloaded</span>
       <span><strong>{chapterCounts.total.toLocaleString()}</strong> total</span>
       <span><strong>{chapterCounts.available.toLocaleString()}</strong> not downloaded</span>
+      {#if firstChapter}
+        <a class="primaryButton actionLink" href={chapterReaderURL(firstChapter)}>Read first chapter · {firstChapter.title}</a>
+        <a class="quietButton actionLink" href={continueReaderURL()}>Continue reading · {lastReadMarker?.chapterTitle || firstChapter.title}</a>
+      {:else}
+        <button class="primaryButton" disabled>Read first chapter</button>
+        <button class="quietButton" disabled>Continue reading</button>
+      {/if}
     </div>
   </section>
 
   {#if error}<div class="alert error">{error}</div>{/if}
+  {#if progressError}<div class="alert error">Reading progress could not be saved: {progressError}</div>{/if}
   {#if sourceError}<div class="alert info">Live chapter list unavailable: {sourceError}. {cacheUsed ? 'Showing the last chapter list saved in SQLite; downloads are disabled until the source responds.' : 'Showing downloaded chapters from SQLite.'}</div>{/if}
 
   <section class="card mangaChapterCard">
@@ -219,7 +254,6 @@
         </select>
         <label class="chapterSearchLabel" for="chapterSort">Order</label>
         <select id="chapterSort" aria-label="Sort chapters" bind:value={sortOrder}>
-          <option value="source">Source order</option>
           <option value="ascending">Ascending</option>
           <option value="descending">Descending</option>
         </select>
@@ -247,7 +281,7 @@
                     <span class="chapterAvailability {chapter.downloaded ? 'downloaded' : chapter.queueState || (chapter.downloadable ? 'available' : 'cached')}" title={chapter.queueError || ''}>
                       {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.downloadable ? 'Available' : 'Cached'}
                     </span>
-                    {#if lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey))}<span class="chapterAvailability lastRead">Last read</span>{/if}
+                    {#if isLastRead(chapter)}<span class="chapterAvailability lastRead">Last read</span>{/if}
                     {#if chapter.queueError}<small class="queueInlineError" title={chapter.queueError}>{chapter.queueError}</small>{/if}
                   </div>
                 </td>
@@ -267,8 +301,8 @@
                   {:else}
                     <span class="mutedLabel">Unavailable</span>
                   {/if}
-                  <button class="quietButton markerButton" aria-pressed={Boolean(lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey)))} on:click={() => toggleLastRead(chapter)}>
-                    {#if lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey))}Clear marker{:else}Mark read{/if}
+                  <button class="quietButton markerButton" aria-pressed={isLastRead(chapter)} on:click={() => toggleLastRead(chapter)} disabled={progressSaving}>
+                    {#if isLastRead(chapter)}Clear marker{:else}Mark read{/if}
                   </button>
                 </td>
               </tr>

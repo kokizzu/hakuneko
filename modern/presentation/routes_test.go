@@ -3,6 +3,8 @@ package presentation
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -127,6 +129,107 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 	t.Fatal("background scan did not reach complete state")
 }
 
+func TestSortBookmarksAndDownloadedFilters(t *testing.T) {
+	items := []model.Bookmark{
+		{Title: "Alpha", Connector: "fixture", MangaID: "a", DownloadedChapters: 1, DownloadedBytes: 10, ImportedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), KnownChapters: 2},
+		{Title: "Beta", Connector: "fixture", MangaID: "b", DownloadedChapters: 3, DownloadedBytes: 30, ImportedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), KnownChapters: 3, FullyDownloaded: true},
+		{Title: "Gamma", Connector: "other", MangaID: "c", DownloadedChapters: 0, DownloadedBytes: 0, ImportedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)},
+	}
+	sortBookmarks(items, "downloaded", "desc")
+	if items[0].Title != "Beta" || items[1].Title != "Alpha" || items[2].Title != "Gamma" {
+		t.Fatalf("downloaded-desc order = %q, %q, %q", items[0].Title, items[1].Title, items[2].Title)
+	}
+	sortBookmarks(items, "source", "asc")
+	if items[0].Title != "Alpha" || items[1].Title != "Beta" || items[2].Title != "Gamma" {
+		t.Fatalf("source-asc order = %q, %q, %q", items[0].Title, items[1].Title, items[2].Title)
+	}
+	for _, item := range items {
+		if item.KnownChapters > 0 && item.DownloadedChapters >= item.KnownChapters {
+			item.FullyDownloaded = true
+		}
+	}
+	if !items[1].FullyDownloaded {
+		t.Fatalf("Beta should be classified as fully downloaded: %+v", items[1])
+	}
+}
+
+func TestBookmarkDownloadFiltersRequireMatchingCachedChapterFiles(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	data := []byte(`[
+  {"title":{"connector":"Fixture","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}},
+  {"title":{"connector":"Fixture","manga":"Beta"},"key":{"connector":"fixture","manga":"beta"}},
+  {"title":{"connector":"Fixture","manga":"Gamma"},"key":{"connector":"fixture","manga":"gamma"}}
+]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", data); err != nil {
+		t.Fatal(err)
+	}
+	alpha := []model.CachedChapter{{ID: "a1", Title: "Chapter 1", Language: "en"}, {ID: "a2", Title: "Chapter 2", Language: "en"}}
+	beta := []model.CachedChapter{{ID: "b1", Title: "Chapter 1", Language: "en"}, {ID: "b2", Title: "Chapter 2", Language: "en"}}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", alpha); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "beta", beta); err != nil {
+		t.Fatal(err)
+	}
+	scanner := domain.NewScanner(store, t.TempDir(), false, ".cbz")
+	server := New(store, domain.NewLibrary(store, "legacy.json"), scanner, t.TempDir(), "", t.TempDir())
+	server.diskUsage = diskUsageCache{
+		loaded:   true,
+		loadedAt: time.Now(),
+		report:   diskUsageReport{DownloadedReady: true},
+		byTitle: map[string]model.DownloadedUsage{
+			downloadUsageKey("fixture", "alpha"): {Bytes: 200, Chapters: 2},
+			downloadUsageKey("fixture", "beta"):  {Bytes: 100, Chapters: 2},
+		},
+		byChapter: map[string]map[string]struct{}{
+			downloadUsageKey("fixture", "alpha"): {
+				domain.ChapterTitleKey("Chapter 1", "en"): {},
+				domain.ChapterTitleKey("Chapter 2", "en"): {},
+			},
+			downloadUsageKey("fixture", "beta"): {
+				domain.ChapterTitleKey("Chapter 1", "en"):           {},
+				domain.ChapterTitleKey("A different chapter", "en"): {},
+			},
+		},
+	}
+	app := server.App()
+	request := func(path string) struct {
+		Items []model.Bookmark `json:"items"`
+		Total int              `json:"total"`
+	} {
+		t.Helper()
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s returned %d", path, response.StatusCode)
+		}
+		var result struct {
+			Items []model.Bookmark `json:"items"`
+			Total int              `json:"total"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	full := request("/api/bookmarks?downloaded=full&sort=size&direction=desc")
+	if full.Total != 1 || len(full.Items) != 1 || full.Items[0].MangaID != "alpha" || !full.Items[0].FullyDownloaded {
+		t.Fatalf("fully downloaded results = %+v, want only Alpha with exact chapter-key coverage", full)
+	}
+	partial := request("/api/bookmarks?downloaded=some&sort=size&direction=desc")
+	if partial.Total != 2 || len(partial.Items) != 2 || partial.Items[0].MangaID != "alpha" || partial.Items[1].MangaID != "beta" {
+		t.Fatalf("downloaded results = %+v, want Alpha then Beta by measured bytes", partial)
+	}
+}
+
 func TestSettingsExposeIndependentRateLimitSkipWindow(t *testing.T) {
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
 	if err != nil {
@@ -194,5 +297,107 @@ func TestSettingsExposeIndependentRateLimitSkipWindow(t *testing.T) {
 	_ = response.Body.Close()
 	if got := getSettings().RateLimitSkipHours; got != 6 {
 		t.Fatalf("invalid setting changed stored rate-limit window to %d hours", got)
+	}
+}
+
+func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	legacy := []byte(`[{"title":{"connector":"Fixture","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, t.TempDir(), false, ".cbz"), t.TempDir(), filepath.Join(t.TempDir(), "library.sqlite"), t.TempDir()).App()
+
+	request := httptest.NewRequest("POST", "/api/reader/progress", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterId":"chapter-7","titleKey":"chapter 7 lang en","title":"Chapter 7"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != 200 {
+		t.Fatalf("record reading progress response = %d", response.StatusCode)
+	}
+	_ = response.Body.Close()
+
+	bookmarkResponse, err := app.Test(httptest.NewRequest("GET", "/api/bookmarks?q=Alpha", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bookmarkResponse.StatusCode != 200 {
+		t.Fatalf("bookmark response = %d", bookmarkResponse.StatusCode)
+	}
+	var bookmarkList struct {
+		Items []model.Bookmark `json:"items"`
+	}
+	if err := json.NewDecoder(bookmarkResponse.Body).Decode(&bookmarkList); err != nil {
+		t.Fatal(err)
+	}
+	_ = bookmarkResponse.Body.Close()
+	if len(bookmarkList.Items) != 1 || bookmarkList.Items[0].LastReadChapter != "Chapter 7" || bookmarkList.Items[0].LastReadChapterID != "chapter-7" {
+		t.Fatalf("bookmark list reading progress = %+v", bookmarkList.Items)
+	}
+
+	chapterResponse, err := app.Test(httptest.NewRequest("GET", "/api/manga/chapters?connector=fixture&mangaId=alpha", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chapterResponse.StatusCode != 200 {
+		t.Fatalf("manga chapters response = %d", chapterResponse.StatusCode)
+	}
+	var chapterList struct {
+		LastRead *model.ReadingProgress `json:"lastRead"`
+	}
+	if err := json.NewDecoder(chapterResponse.Body).Decode(&chapterList); err != nil {
+		t.Fatal(err)
+	}
+	_ = chapterResponse.Body.Close()
+	if chapterList.LastRead == nil || chapterList.LastRead.ChapterTitle != "Chapter 7" {
+		t.Fatalf("chapter list lastRead = %+v, want Chapter 7", chapterList.LastRead)
+	}
+}
+
+func TestLiveReaderPreviewPageUsesSourceReferer(t *testing.T) {
+	wantReferer := "https://asurascans.com/comics/example-ce13e3a9/chapter/1"
+	var gotReferer string
+	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotReferer = r.Header.Get("Referer")
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = io.WriteString(w, "image bytes")
+	}))
+	defer imageServer.Close()
+
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	legacy := []byte(`[{"title":{"connector":"Fixture","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(context.Background(), "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	scanner := domain.NewScanner(store, t.TempDir(), false, ".cbz")
+	server := New(store, domain.NewLibrary(store, "legacy.json"), scanner, t.TempDir(), "library.sqlite", t.TempDir())
+	server.cacheReaderPreviewPages("fixture", "alpha", "chapter-1", []domain.Page{{URL: imageServer.URL, Referer: wantReferer}})
+	app := server.App()
+
+	response, err := app.Test(httptest.NewRequest("GET", "/api/reader/preview-page?connector=fixture&mangaId=alpha&chapterId=chapter-1&index=0", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 || response.Header.Get("Content-Type") != "image/webp" {
+		t.Fatalf("preview response = status %d, content-type %q", response.StatusCode, response.Header.Get("Content-Type"))
+	}
+	data, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "image bytes" || gotReferer != wantReferer {
+		t.Fatalf("preview data = %q, source Referer = %q", data, gotReferer)
 	}
 }

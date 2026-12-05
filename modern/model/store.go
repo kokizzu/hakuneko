@@ -112,8 +112,15 @@ type ChapterQueueState struct {
 type DownloadedChapterFile struct {
 	Connector string
 	MangaID   string
+	TitleKey  string
 	Title     string
 	Path      string
+}
+
+type CachedBookmarkChapter struct {
+	Connector string
+	MangaID   string
+	Chapter   CachedChapter
 }
 
 type DownloadedUsage struct {
@@ -284,6 +291,16 @@ CREATE TABLE IF NOT EXISTS downloaded_chapters (
   download_path TEXT NOT NULL,
   discovered_at INTEGER NOT NULL,
   PRIMARY KEY (connector, manga_id, title_key),
+  FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS reading_progress (
+  connector TEXT NOT NULL,
+  manga_id TEXT NOT NULL,
+  chapter_id TEXT NOT NULL DEFAULT '',
+  title_key TEXT NOT NULL DEFAULT '',
+  chapter_title TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (connector, manga_id),
   FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS imports (
@@ -483,13 +500,15 @@ func (s *Store) ListBookmarks(ctx context.Context, query, connector string, limi
 		limit = 100
 	}
 	query = strings.TrimSpace(query)
-	where := `WHERE (? = '' OR connector = ?) AND (? = '' OR title LIKE ? COLLATE NOCASE OR manga_id LIKE ? COLLATE NOCASE)`
+	where := `WHERE (? = '' OR b.connector = ?) AND (? = '' OR b.title LIKE ? COLLATE NOCASE OR b.manga_id LIKE ? COLLATE NOCASE)`
 	like := "%" + query + "%"
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM bookmarks `+where, connector, connector, query, like, like).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM bookmarks b `+where, connector, connector, query, like, like).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT connector,connector_name,manga_id,title,imported_at FROM bookmarks `+where+` ORDER BY title COLLATE NOCASE,connector LIMIT ? OFFSET ?`, connector, connector, query, like, like, limit, offset)
+	rows, err := s.db.QueryContext(ctx, `SELECT b.connector,b.connector_name,b.manga_id,b.title,b.imported_at,
+COALESCE(p.chapter_title,''),COALESCE(p.chapter_id,''),COALESCE(p.title_key,''),p.updated_at
+FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id `+where+` ORDER BY b.title COLLATE NOCASE,b.connector LIMIT ? OFFSET ?`, connector, connector, query, like, like, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -498,10 +517,14 @@ func (s *Store) ListBookmarks(ctx context.Context, query, connector string, limi
 	for rows.Next() {
 		var item Bookmark
 		var importedAt int64
-		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &importedAt); err != nil {
+		var lastReadAt sql.NullInt64
+		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &importedAt, &item.LastReadChapter, &item.LastReadChapterID, &item.LastReadTitleKey, &lastReadAt); err != nil {
 			return nil, 0, err
 		}
 		item.ImportedAt = time.Unix(importedAt, 0).UTC()
+		if lastReadAt.Valid {
+			item.LastReadAt = time.Unix(lastReadAt.Int64, 0).UTC()
+		}
 		items = append(items, item)
 	}
 	return items, total, rows.Err()
@@ -517,6 +540,45 @@ func (s *Store) GetBookmark(ctx context.Context, connector, mangaID string) (Boo
 	}
 	bookmark.ImportedAt = time.Unix(importedAt, 0).UTC()
 	return bookmark, nil
+}
+
+func (s *Store) RecordReadingProgress(ctx context.Context, connector, mangaID, chapterID, titleKey, chapterTitle string) error {
+	connector = strings.TrimSpace(connector)
+	mangaID = strings.TrimSpace(mangaID)
+	chapterID = strings.TrimSpace(chapterID)
+	titleKey = strings.TrimSpace(titleKey)
+	chapterTitle = strings.TrimSpace(chapterTitle)
+	if connector == "" || mangaID == "" || (chapterID == "" && titleKey == "") || chapterTitle == "" {
+		return errors.New("connector, manga ID, chapter ID or title key, and chapter title are required")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO reading_progress(connector,manga_id,chapter_id,title_key,chapter_title,updated_at)
+VALUES(?,?,?,?,?,?) ON CONFLICT(connector,manga_id) DO UPDATE SET chapter_id=excluded.chapter_id,title_key=excluded.title_key,chapter_title=excluded.chapter_title,updated_at=excluded.updated_at`,
+		connector, mangaID, chapterID, titleKey, chapterTitle, time.Now().UTC().Unix())
+	return err
+}
+
+func (s *Store) GetReadingProgress(ctx context.Context, connector, mangaID string) (ReadingProgress, bool, error) {
+	var progress ReadingProgress
+	var updatedAt int64
+	err := s.db.QueryRowContext(ctx, `SELECT connector,manga_id,chapter_id,title_key,chapter_title,updated_at FROM reading_progress WHERE connector=? AND manga_id=?`, connector, mangaID).
+		Scan(&progress.Connector, &progress.MangaID, &progress.ChapterID, &progress.TitleKey, &progress.ChapterTitle, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return progress, false, nil
+	}
+	if err != nil {
+		return progress, false, err
+	}
+	progress.UpdatedAt = time.Unix(updatedAt, 0).UTC()
+	return progress, true, nil
+}
+
+func (s *Store) ClearReadingProgress(ctx context.Context, connector, mangaID string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM reading_progress WHERE connector=? AND manga_id=?`, connector, mangaID)
+	if err != nil {
+		return false, err
+	}
+	changed, err := result.RowsAffected()
+	return changed > 0, err
 }
 
 func (s *Store) ScanStatus(ctx context.Context) (ScanStatus, error) {
@@ -614,6 +676,33 @@ ON CONFLICT(connector) DO UPDATE SET skip_until=excluded.skip_until,last_error=e
 func (s *Store) ClearConnectorCooldown(ctx context.Context, connector string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM connector_cooldowns WHERE connector=?`, connector)
 	return err
+}
+
+func (s *Store) ResetConnectorScanState(ctx context.Context, connector string) (int64, error) {
+	connector = strings.TrimSpace(connector)
+	if connector == "" {
+		return 0, errors.New("connector is required to reset scan state")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `DELETE FROM bookmark_scan_attempts WHERE connector=?`, connector)
+	if err != nil {
+		return 0, err
+	}
+	cleared, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM connector_cooldowns WHERE connector=?`, connector); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return cleared, nil
 }
 
 func (s *Store) ConnectorRetryHours(ctx context.Context) (int, bool, error) {
@@ -840,7 +929,7 @@ func (s *Store) ListChapterQueueStates(ctx context.Context, connector, mangaID s
 }
 
 func (s *Store) ListDownloadedChapterFiles(ctx context.Context) ([]DownloadedChapterFile, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT d.connector,d.manga_id,b.title,d.download_path
+	rows, err := s.db.QueryContext(ctx, `SELECT d.connector,d.manga_id,d.title_key,b.title,d.download_path
 FROM downloaded_chapters d JOIN bookmarks b ON b.connector=d.connector AND b.manga_id=d.manga_id`)
 	if err != nil {
 		return nil, err
@@ -849,12 +938,34 @@ FROM downloaded_chapters d JOIN bookmarks b ON b.connector=d.connector AND b.man
 	files := make([]DownloadedChapterFile, 0)
 	for rows.Next() {
 		var file DownloadedChapterFile
-		if err := rows.Scan(&file.Connector, &file.MangaID, &file.Title, &file.Path); err != nil {
+		if err := rows.Scan(&file.Connector, &file.MangaID, &file.TitleKey, &file.Title, &file.Path); err != nil {
 			return nil, err
 		}
 		files = append(files, file)
 	}
 	return files, rows.Err()
+}
+
+func (s *Store) ListCachedBookmarkChapters(ctx context.Context, query, connector string) ([]CachedBookmarkChapter, error) {
+	query = strings.TrimSpace(query)
+	like := "%" + query + "%"
+	rows, err := s.db.QueryContext(ctx, `SELECT c.connector,c.manga_id,c.chapter_id,c.title,c.language
+FROM chapter_cache c JOIN bookmarks b ON b.connector=c.connector AND b.manga_id=c.manga_id
+WHERE (? = '' OR b.connector = ?) AND (? = '' OR b.title LIKE ? COLLATE NOCASE OR b.manga_id LIKE ? COLLATE NOCASE)
+ORDER BY c.connector,c.manga_id,c.title COLLATE NOCASE,c.chapter_id`, connector, connector, query, like, like)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	chapters := make([]CachedBookmarkChapter, 0)
+	for rows.Next() {
+		var entry CachedBookmarkChapter
+		if err := rows.Scan(&entry.Connector, &entry.MangaID, &entry.Chapter.ID, &entry.Chapter.Title, &entry.Chapter.Language); err != nil {
+			return nil, err
+		}
+		chapters = append(chapters, entry)
+	}
+	return chapters, rows.Err()
 }
 
 func (s *Store) RecordDownloadedChapter(ctx context.Context, item ExistingChapter) error {

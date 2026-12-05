@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
 
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
@@ -12,11 +13,67 @@
   let livePreview = false;
   let pageWidth = 92;
   let pageGap = 8;
-  let continuous = false;
+  let layout = 'auto';
+  let firstPageAspectRatio = 0;
+  let viewportWidth = window.innerWidth;
+  let viewportHeight = window.innerHeight;
   let previousChapter = null;
   let nextChapter = null;
   let error = '';
+  let progressError = '';
+  let pageError = '';
   let loading = true;
+
+  function savePreferences() {
+    saveReaderPreferences(window.localStorage, { pageWidth, pageGap, layout });
+  }
+
+  function adjustPageWidth(delta) {
+    pageWidth = Math.min(140, Math.max(40, pageWidth + delta));
+    savePreferences();
+  }
+
+  function adjustPageGap(delta) {
+    pageGap = Math.min(48, Math.max(0, pageGap + delta));
+    savePreferences();
+  }
+
+  function setLayout(event) {
+    layout = event.currentTarget.value;
+    savePreferences();
+  }
+
+  function measurePage(event) {
+    const image = event.currentTarget;
+    if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+      firstPageAspectRatio = image.naturalHeight / image.naturalWidth;
+    }
+  }
+
+  function updateViewport() {
+    viewportWidth = window.innerWidth;
+    viewportHeight = window.innerHeight;
+  }
+
+  async function saveReadingProgress(chapterTitle) {
+    try {
+      const response = await fetch('/api/reader/progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connector, mangaId, chapterId, titleKey, title: chapterTitle }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.message || `Reading progress request failed (${response.status})`);
+      }
+    } catch (cause) {
+      progressError = cause.message || String(cause);
+    }
+  }
+
+  function reportPageError() {
+    pageError = 'A chapter page could not be loaded. Reopen the chapter to refresh its source link.';
+  }
 
   async function load() {
     try {
@@ -31,6 +88,7 @@
       pages = result.pages || [];
       livePreview = Boolean(result.live);
       index = Math.min(Math.max(0, Number(params.get('page') || 1) - 1), Math.max(0, pages.length - 1));
+      await saveReadingProgress(title);
     } catch (cause) {
       error = cause.message || String(cause);
     } finally {
@@ -51,11 +109,9 @@
       const response = await fetch(`/api/manga/chapters?${query}`);
       if (!response.ok) return;
       const result = await response.json();
-      const chapters = result.chapters || [];
-      const current = chapters.findIndex((chapter) => chapterId ? chapter.id === chapterId : chapter.titleKey === titleKey);
-      if (current < 0) return;
-      previousChapter = chapters[current - 1] || null;
-      nextChapter = chapters[current + 1] || null;
+      const neighbors = chapterNeighborsDescending(result.chapters || [], chapterId, titleKey);
+      previousChapter = neighbors.previousChapter;
+      nextChapter = neighbors.nextChapter;
     } catch {
       // The chapter remains readable even if the source list is temporarily unavailable.
     }
@@ -69,21 +125,39 @@
   }
 
   function step(delta) {
-    index = Math.min(Math.max(index + delta, 0), pages.length - 1);
-    if (continuous) requestAnimationFrame(() => document.querySelector(`[data-page-index="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    const stride = isDouble ? 2 : 1;
+    const target = index + (delta * stride);
+    if (target < 0 || target >= pages.length) return;
+    index = target;
+    if (resolvedLayout === 'scroll') requestAnimationFrame(() => document.querySelector(`[data-page-index="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
   }
 
   function onKey(event) {
-    if (event.key === 'ArrowRight' || event.key === 'PageDown') step(1);
-    if (event.key === 'ArrowLeft' || event.key === 'PageUp') step(-1);
+    if (event.key === 'PageDown' || (isRightToLeft ? event.key === 'ArrowLeft' : event.key === 'ArrowRight')) step(1);
+    if (event.key === 'PageUp' || (isRightToLeft ? event.key === 'ArrowRight' : event.key === 'ArrowLeft')) step(-1);
   }
 
   $: activePage = pages[index];
+  $: resolvedLayout = resolveReaderLayout(layout, firstPageAspectRatio, viewportWidth, viewportHeight);
+  $: isDouble = resolvedLayout === 'double-ltr' || resolvedLayout === 'double-rtl';
+  $: isRightToLeft = resolvedLayout === 'double-rtl';
+  $: spreadPages = isDouble
+    ? (isRightToLeft ? [pages[index + 1], pages[index]] : [pages[index], pages[index + 1]]).filter(Boolean)
+    : [activePage].filter(Boolean);
+  $: visiblePageEnd = Math.min(index + (isDouble ? 2 : 1), pages.length);
   onMount(() => {
+    const preferences = loadReaderPreferences(window.localStorage);
+    pageWidth = preferences.pageWidth;
+    pageGap = preferences.pageGap;
+    layout = preferences.layout;
     window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', updateViewport);
     load();
     loadChapterNeighbors();
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', updateViewport);
+    };
   });
 </script>
 
@@ -94,41 +168,57 @@
 <main class="readerShell">
   <header class="readerToolbar">
     <a class="quietButton actionLink" href={`/manga.html?${new URLSearchParams({ connector, mangaId })}`}>← Chapters</a>
-    <div class="readerTitle"><strong>{title}</strong><span>{pages.length ? `Page ${index + 1} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span></div>
+    <div class="readerTitle"><strong>{title}</strong><span>{pages.length ? `${isDouble && visiblePageEnd - index > 1 ? `Pages ${index + 1}–${visiblePageEnd}` : `Page ${index + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span></div>
     <div class="readerControls readerChapterControls">
       <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter))} disabled={!previousChapter}>Previous chapter</button>
       <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter))} disabled={!nextChapter}>Next chapter</button>
     </div>
     <div class="readerControls readerPageControls">
       <button class="quietButton" on:click={() => step(-1)} disabled={index <= 0}>Previous page</button>
-      <button class="quietButton" on:click={() => step(1)} disabled={index >= pages.length - 1}>Next page</button>
-      <button class="quietButton" aria-label="Decrease page size" on:click={() => pageWidth = Math.max(40, pageWidth - 10)}>−</button>
+      <button class="quietButton" on:click={() => step(1)} disabled={index + (isDouble ? 2 : 1) >= pages.length}>Next page</button>
+      <button class="quietButton" aria-label="Decrease page size" on:click={() => adjustPageWidth(-10)}>−</button>
       <span class="readerControlValue">{pageWidth}%</span>
-      <button class="quietButton" aria-label="Increase page size" on:click={() => pageWidth = Math.min(140, pageWidth + 10)}>+</button>
-      <button class="quietButton" aria-label="Decrease page spacing" on:click={() => pageGap = Math.max(0, pageGap - 4)}>Gap −</button>
+      <button class="quietButton" aria-label="Increase page size" on:click={() => adjustPageWidth(10)}>+</button>
+      <button class="quietButton" aria-label="Decrease page spacing" on:click={() => adjustPageGap(-4)}>Gap −</button>
       <span class="readerControlValue" aria-label="Page spacing">Gap {pageGap}px</span>
-      <button class="quietButton" aria-label="Increase page spacing" on:click={() => pageGap = Math.min(48, pageGap + 4)}>Gap +</button>
-      <button class="quietButton" on:click={() => continuous = !continuous}>{continuous ? 'Single page' : 'Scroll pages'}</button>
+      <button class="quietButton" aria-label="Increase page spacing" on:click={() => adjustPageGap(4)}>Gap +</button>
+      <label class="readerLayoutControl">Layout
+        <select aria-label="Reader page layout" value={layout} on:change={setLayout}>
+          <option value="auto">Automatic</option>
+          <option value="single">Single page</option>
+          <option value="double-ltr">Double page · left to right</option>
+          <option value="double-rtl">Double page · right to left</option>
+          <option value="scroll">Continuous scroll</option>
+        </select>
+      </label>
     </div>
   </header>
 
   {#if error}
     <div class="alert error readerAlert">{error}</div>
-  {:else if loading}
-    <div class="readerEmpty">Opening chapter…</div>
-  {:else if activePage}
-    {#if continuous}
-      <section class="readerStack" aria-label="Manga pages" style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px`}>
-        {#each pages as page, pageIndex}
-          <img class="readerImage" data-page-index={pageIndex} src={imageURL(page)} alt={`${title}, page ${pageIndex + 1}`} loading="lazy" />
-        {/each}
-      </section>
+  {:else if progressError}
+    <div class="alert error readerAlert">Reading progress could not be saved: {progressError}</div>
+  {/if}
+  {#if pageError}<div class="alert error readerAlert">{pageError}</div>{/if}
+  {#if !error}
+    {#if loading}
+      <div class="readerEmpty">Opening chapter…</div>
+    {:else if activePage}
+      {#if resolvedLayout === 'scroll'}
+        <section class="readerStack" aria-label="Manga pages" style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px`}>
+          {#each pages as page, pageIndex}
+            <img class="readerImage" data-page-index={pageIndex} src={imageURL(page)} alt={`${title}, page ${pageIndex + 1}`} loading="lazy" on:load={pageIndex === 0 ? measurePage : undefined} on:error={reportPageError} />
+          {/each}
+        </section>
+      {:else}
+        <section class:readerSpread={isDouble} class="readerStage" aria-label={isDouble ? 'Manga page spread' : 'Manga page'} style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px`}>
+          {#each spreadPages as page (page.index)}
+            <img class="readerImage" data-page-index={page.index} src={imageURL(page)} alt={`${title}, page ${page.index + 1}`} on:load={page.index === 0 ? measurePage : undefined} on:error={reportPageError} />
+          {/each}
+        </section>
+      {/if}
     {:else}
-      <section class="readerStage" aria-label="Manga page" style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px`}>
-        <img class="readerImage" src={imageURL(activePage)} alt={`${title}, page ${index + 1}`} />
-      </section>
+      <div class="readerEmpty">This chapter has no readable pages.</div>
     {/if}
-  {:else}
-    <div class="readerEmpty">This chapter has no readable pages.</div>
   {/if}
 </main>

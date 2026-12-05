@@ -52,7 +52,30 @@ func TestAsuraConnectorUsesCurrentSiteBase(t *testing.T) {
 	if !ok {
 		t.Fatal("asurascans connector is not a siteConnector")
 	}
-	if connector.base != "https://asuracomic.net" || connector.kind != "asura" {
+	if connector.base != "https://asurascans.com" || connector.kind != "asura" {
 		t.Fatalf("asurascans config = %+v", connector)
+	}
+}
+
+func TestFetchPreviewPageSendsOriginalChapterReferer(t *testing.T) {
+	var gotReferer string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotReferer = r.Header.Get("Referer")
+		w.Header().Set("Content-Type", "image/webp")
+		_, _ = fmt.Fprint(w, "preview image bytes")
+	}))
+	defer server.Close()
+
+	scanner := NewScanner(nil, t.TempDir(), false, ".cbz")
+	chapterURL := "https://asurascans.com/comics/example-ce13e3a9/chapter/1"
+	data, contentType, err := scanner.FetchPreviewPage(context.Background(), Page{URL: server.URL, Referer: chapterURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotReferer != chapterURL {
+		t.Fatalf("preview Referer = %q, want %q", gotReferer, chapterURL)
+	}
+	if string(data) != "preview image bytes" || contentType != "image/webp" {
+		t.Fatalf("preview response = (%q, %q)", data, contentType)
 	}
 }

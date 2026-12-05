@@ -18,6 +18,21 @@ type Bookmark struct {
 	ImportedAt         time.Time `json:"importedAt"`
 	DownloadedBytes    int64     `json:"downloadedBytes"`
 	DownloadedChapters int       `json:"downloadedChapters"`
+	KnownChapters      int       `json:"knownChapters"`
+	FullyDownloaded    bool      `json:"fullyDownloaded"`
+	LastReadChapter    string    `json:"lastReadChapter,omitempty"`
+	LastReadChapterID  string    `json:"lastReadChapterId,omitempty"`
+	LastReadTitleKey   string    `json:"lastReadTitleKey,omitempty"`
+	LastReadAt         time.Time `json:"lastReadAt,omitempty"`
+}
+
+type ReadingProgress struct {
+	Connector    string    `json:"connector"`
+	MangaID      string    `json:"mangaId"`
+	ChapterID    string    `json:"chapterId,omitempty"`
+	TitleKey     string    `json:"titleKey,omitempty"`
+	ChapterTitle string    `json:"chapterTitle"`
+	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 type ExistingChapter struct {

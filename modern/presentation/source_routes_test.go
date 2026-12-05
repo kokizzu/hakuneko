@@ -3,6 +3,8 @@ package presentation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -109,5 +111,47 @@ func TestSourceDirectoryAndMangaURLImportEndpoints(t *testing.T) {
 
 	if _, _, err := store.ListBookmarks(ctx, "", "", 10, 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMangaURLImportAcceptsLargeBookmarkBatchWithoutStartingAScan(t *testing.T) {
+	dataDir := t.TempDir()
+	store, err := model.Open(filepath.Join(dataDir, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	scanner := domain.NewScanner(store, filepath.Join(dataDir, "downloads"), false, ".cbz")
+	app := New(store, domain.NewLibrary(store, filepath.Join(dataDir, "missing-bookmarks.json")), scanner, dataDir, "", "").App()
+
+	urls := make([]string, 120)
+	for index := range urls {
+		urls[index] = fmt.Sprintf("https://nhentai.net/g/%d/", 500000+index)
+	}
+	body, err := json.Marshal(map[string]any{"text": strings.Join(urls, "\n"), "scan": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest("POST", "/api/bookmarks/import-urls", strings.NewReader(string(body)))
+	request.Header.Set("Content-Type", "application/json")
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("import status = %d", response.StatusCode)
+	}
+	var report struct {
+		Requested   int  `json:"requested"`
+		Recognized  int  `json:"recognized"`
+		Added       int  `json:"added"`
+		ScanStarted bool `json:"scanStarted"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Requested != len(urls) || report.Recognized != len(urls) || report.Added != len(urls) || report.ScanStarted {
+		t.Fatalf("large import report = %+v", report)
 	}
 }

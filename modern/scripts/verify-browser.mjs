@@ -6,6 +6,21 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout, saveReaderPreferences, sortChapters } from '../svelte/src/lib/reader-state.js';
+
+const numericChapters = ['Chapter 0', 'Chapter 1', 'Chapter 10', 'Chapter 11', 'Chapter 2', 'Chapter 20'].map((title) => ({ id: title, title }));
+assert.deepEqual(sortChapters(numericChapters, 'ascending').map((chapter) => chapter.title), ['Chapter 0', 'Chapter 1', 'Chapter 2', 'Chapter 10', 'Chapter 11', 'Chapter 20']);
+assert.deepEqual(chapterNeighborsDescending(numericChapters, 'Chapter 10').previousChapter?.title, 'Chapter 2', 'previous chapter moves older from descending order');
+assert.deepEqual(chapterNeighborsDescending(numericChapters, 'Chapter 10').nextChapter?.title, 'Chapter 11', 'next chapter moves newer from descending order');
+const readerPreferenceStorage = { value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } };
+assert.deepEqual(loadReaderPreferences(readerPreferenceStorage), { pageWidth: 92, pageGap: 8, layout: 'auto' });
+saveReaderPreferences(readerPreferenceStorage, { pageWidth: 102, pageGap: 12, layout: 'double-rtl' });
+assert.deepEqual(loadReaderPreferences(readerPreferenceStorage), { pageWidth: 102, pageGap: 12, layout: 'double-rtl' });
+assert.deepEqual(loadReaderPreferences({ getItem: () => '{bad json' }), { pageWidth: 92, pageGap: 8, layout: 'auto' });
+assert.equal(loadReaderPreferences({ getItem: () => '{"continuous":true}' }).layout, 'scroll', 'previous continuous-scroll setting migrates to the new layout selector');
+assert.equal(resolveReaderLayout('auto', 2.1, 1600, 900), 'scroll', 'automatic mode uses a continuous stack for tall webtoon pages');
+assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900), 'double-ltr', 'automatic mode uses a double-page spread for normal landscape pages');
+assert.equal(resolveReaderLayout('auto', 1.4, 800, 1200), 'single', 'automatic mode uses a single page on portrait screens');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binary = path.join(root, 'build', 'hakuneko-go');
@@ -381,7 +396,12 @@ try {
           }
           if (requestURL.includes('/api/reader/pages') && new URL(requestURL, location.origin).searchParams.get('chapterId')) {
             const chapterId = new URL(requestURL, location.origin).searchParams.get('chapterId');
-            return new Response(JSON.stringify({ title: (chapterId === 'chapter-2' ? 'Chapter 2' : 'Chapter 5') + ' live preview', live: true, pages: [{ index: 0, url: 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            const query = new URLSearchParams({ connector: 'fixture', mangaId: 'alpha', chapterId, index: '0' });
+            return new Response(JSON.stringify({ title: (chapterId === 'chapter-2' ? 'Chapter 2' : 'Chapter 5') + ' live preview', live: true, pages: [{ index: 0, url: '/api/reader/preview-page?' + query }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          if (requestURL.includes('/api/reader/preview-page')) {
+            const image = Uint8Array.from(atob('R0lGODlhAQABAAAAACwAAAAAAQABAAA='), (character) => character.charCodeAt(0));
+            return new Response(image, { status: 200, headers: { 'Content-Type': 'image/gif' } });
           }
           if (!requestURL.includes('/api/status')) return response;
           const status = await response.clone().json();
@@ -565,6 +585,8 @@ try {
       assert.match(manga, /1\s+downloaded\s+4\s+total\s+3\s+not downloaded/, 'manga list shows downloaded and total chapter counts');
       assert.match(manga, /Queue matching/, 'manga list can queue all chapters matching its filters');
       assert.match(manga, /Filter chapters/, 'manga list can filter chapter titles');
+       assert.match(manga, /Read first chapter · Chapter 1/, 'title page offers the first chapter');
+       assert.match(manga, /Continue reading · Chapter 1/, 'continue falls back to the first chapter before reading progress exists');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".mangaChapterTable thead th").length'), 3, 'manga chapter table fits in three columns');
       assert.match(await browserSession.evaluate('document.querySelector(".chapterTitleLink")?.getAttribute("href") || ""'), /reader\.html/, 'downloaded chapter title opens the reader');
       assert.equal(await browserSession.evaluate('document.querySelector(".tableWrap").scrollWidth <= document.querySelector(".tableWrap").clientWidth + 1'), true, 'manga chapter actions fit without horizontal scrolling');
@@ -578,21 +600,52 @@ try {
       assert.match(filteredChapters, /Chapter 5/);
       assert.doesNotMatch(filteredChapters, /Chapter 2|Chapter 1/);
       await browserSession.evaluate(`document.querySelector('.markerButton').click()`);
-      assert.match(await browserSession.evaluate('document.querySelector(".mangaChapterTable tbody tr")?.innerText || ""'), /Last read/);
+       const markedChapter = await waitForBody(browserSession, (body) => body.includes('Last read'), 'Saved last-read marker');
+       assert.match(markedChapter, /Chapter 5/);
+       assert.match(await browserSession.evaluate('Array.from(document.querySelectorAll(".chapterTotals a")).find((link) => link.textContent.includes("Continue reading"))?.textContent || ""'), /Continue reading · Chapter 5/);
       const livePreviewURL = await browserSession.evaluate('document.querySelector(".chapterActions a")?.getAttribute("href") || ""');
       assert.match(livePreviewURL, /chapterId=chapter-5/, 'un-downloaded chapters can be previewed online');
       await browserSession.command('Page.navigate', { url: `${url}${livePreviewURL}` });
       const liveReader = await waitForBody(browserSession, (body) => body.includes('live preview'), 'Live manga preview');
       assert.match(liveReader, /Previous chapter/);
-      assert.match(liveReader, /Scroll pages/);
+       assert.match(liveReader, /Automatic/);
+       assert.match(liveReader, /Double page · left to right/);
       assert.match(liveReader, /Page 1 of 1 · live preview/);
       await browserSession.evaluate(`document.querySelector('[aria-label="Increase page size"]').click()`);
       assert.match(await browserSession.evaluate('document.querySelector(".readerPageControls").innerText'), /102%/);
       await browserSession.evaluate(`document.querySelector('[aria-label="Increase page spacing"]').click()`);
       assert.match(await browserSession.evaluate(`document.querySelector('[aria-label="Page spacing"]').innerText`), /12px/);
+        await browserSession.evaluate(`(() => {
+          const selector = document.querySelector('[aria-label="Reader page layout"]');
+          selector.value = 'scroll';
+          selector.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).layout'), 'scroll', 'continuous mode persists through the layout dropdown');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerChapterControls button')).find((button) => button.textContent.includes('Previous chapter')).click()`);
       const previousReader = await waitForBody(browserSession, (body) => body.includes('Chapter 2 live preview'), 'Previous chapter navigation');
       assert.match(previousReader, /Next chapter/);
+       assert.match(await browserSession.evaluate('document.querySelector(".readerPageControls").innerText'), /102%/);
+       assert.match(await browserSession.evaluate('document.querySelector(".readerPageControls").innerText'), /Gap 12px/);
+        assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Reader page layout\\"]").value'), 'scroll');
+
+       await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html` });
+       const savedLibraryProgress = await waitForBody(browserSession, (body) => body.includes('Last read: Chapter 2 live preview'), 'Library last-read chapter');
+       assert.match(savedLibraryProgress, /Last read: Chapter 2 live preview/);
+        assert.match(savedLibraryProgress, /Fully downloaded/);
+        assert.ok(await browserSession.evaluate('document.querySelectorAll(".sortHeader").length === 6'), 'bookmark columns expose sortable headers');
+        await browserSession.evaluate(`document.querySelector('thead th:nth-child(2) .sortHeader').click()`);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'ascending', 'first source-header click sorts ascending');
+        await browserSession.evaluate(`document.querySelector('thead th:nth-child(2) .sortHeader').click()`);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'descending', 'second source-header click reverses sort direction');
+        await browserSession.evaluate(`(() => {
+          const filter = document.querySelector('[aria-label="Filter by download status"]');
+          filter.value = 'full';
+          filter.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by download status\\"]").value'), 'full', 'fully downloaded filter can be selected');
 
       await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
       await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Manga queue controls');
@@ -636,6 +689,15 @@ try {
         if (!imageWidth) await new Promise((resolve) => setTimeout(resolve, 50));
       }
       assert.equal(imageWidth, 1, 'reader loads the page image from the local CBZ archive');
+      const readerLayout = await browserSession.evaluate('document.querySelector("select[aria-label=\\"Reader page layout\\"]")');
+      assert.ok(readerLayout, 'reader exposes a layout dropdown');
+      await browserSession.evaluate(`(() => {
+        const select = document.querySelector('select[aria-label="Reader page layout"]');
+        select.value = 'double-rtl';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).layout'), 'double-rtl', 'right-to-left double-page mode persists');
+      assert.match(await browserSession.evaluate('document.body.innerText'), /Double page · right to left/);
       process.stdout.write(`${browser.name} headless overview, settings, queue search/retry, manga filters/batch queue, live preview, reader controls, and disk usage checks passed.\n`);
     } finally {
       browserSession.socket.close();

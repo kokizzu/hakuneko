@@ -10,7 +10,9 @@ modern/README.md
 README.asciidoc
 modern/cmd/hakuneko/main.go
 modern/cmd/hakuneko/main_test.go
+modern/cmd/import-bookmarks/main.go
 modern/cmd/inspect-library/main.go
+modern/cmd/reset-connector-rate-limit/main.go
 modern/domain/asura.go
 modern/domain/asura_test.go
 modern/domain/catalog.go
@@ -19,6 +21,8 @@ modern/domain/connector_health_test.go
 modern/domain/connectors.go
 modern/domain/connectors_http_test.go
 modern/domain/manga_here.go
+modern/domain/nhentai.go
+modern/domain/nhentai_test.go
 modern/domain/mangadex_test.go
 modern/domain/mangahere_test.go
 modern/domain/scanner.go
@@ -51,15 +55,18 @@ modern/presentation/source_routes.go
 modern/presentation/source_routes_test.go
 modern/presentation/settings_test.go
 modern/scripts/format-go.sh
+modern/scripts/import-bookmarks.sh
 modern/scripts/remote-status.sh
 modern/scripts/release-sync-plan.mjs
 modern/scripts/inspect-running-status.mjs
 modern/scripts/report-connector-errors.mjs
 modern/scripts/release-modern.sh
 modern/scripts/smoke-built-http.mjs
+modern/scripts/smoke-http.mjs
 modern/scripts/verify-readme-assets.mjs
 modern/scripts/verify-browser.mjs
 modern/svelte/src/app.css
+modern/svelte/src/lib/reader-state.js
 modern/svelte/src/views/Bookmarks.svelte
 modern/svelte/src/views/Dashboard.svelte
 modern/svelte/src/views/Manga.svelte
@@ -117,7 +124,9 @@ case "$mode" in
 			README.asciidoc \
 			modern/cmd/hakuneko/main.go \
 			modern/cmd/hakuneko/main_test.go \
+			modern/cmd/import-bookmarks/main.go \
 			modern/cmd/inspect-library/main.go \
+			modern/cmd/reset-connector-rate-limit/main.go \
 			modern/domain/asura.go \
 			modern/domain/asura_test.go \
 	modern/domain/catalog.go \
@@ -126,6 +135,8 @@ case "$mode" in
 			modern/domain/connectors.go \
 			modern/domain/connectors_http_test.go \
 			modern/domain/manga_here.go \
+			modern/domain/nhentai.go \
+			modern/domain/nhentai_test.go \
 			modern/domain/mangadex_test.go \
 			modern/domain/mangahere_test.go \
 			modern/domain/scanner.go \
@@ -158,15 +169,18 @@ case "$mode" in
 	modern/presentation/source_routes_test.go \
 			modern/presentation/settings_test.go \
 			modern/scripts/format-go.sh \
+			modern/scripts/import-bookmarks.sh \
 			modern/scripts/remote-status.sh \
 			modern/scripts/release-sync-plan.mjs \
 			modern/scripts/inspect-running-status.mjs \
 			modern/scripts/report-connector-errors.mjs \
 			modern/scripts/release-modern.sh \
 			modern/scripts/smoke-built-http.mjs \
+			modern/scripts/smoke-http.mjs \
 			modern/scripts/verify-readme-assets.mjs \
 			modern/scripts/verify-browser.mjs \
 			modern/svelte/src/app.css \
+			modern/svelte/src/lib/reader-state.js \
 			modern/svelte/src/views/Bookmarks.svelte \
 			modern/svelte/src/views/Dashboard.svelte \
 			modern/svelte/src/views/Manga.svelte \
@@ -196,7 +210,7 @@ case "$mode" in
 		git diff --cached --color=never -- modern/svelte/src/app.css modern/svelte/src/views/Bookmarks.svelte modern/svelte/src/views/Dashboard.svelte modern/svelte/src/views/Manga.svelte modern/svelte/src/views/Reader.svelte modern/svelte/src/views/Settings.svelte modern/scripts/verify-browser.mjs modern/scripts/verify-readme-assets.mjs modern/scripts/smoke-built-http.mjs modern/docs/screenshots/overview.png modern/docs/screenshots/manga.png
 		;;
 	review-connectors)
-		git diff --cached --color=never -- modern/domain/catalog.go modern/domain/catalog_test.go modern/domain/sources.go modern/domain/sources_test.go modern/domain/connectors.go modern/domain/connectors_http_test.go modern/domain/asura.go modern/domain/asura_test.go modern/domain/manga_here.go modern/domain/mangadex_test.go modern/domain/mangahere_test.go modern/model/chapter_cache_test.go modern/model/settings_test.go modern/scripts/format-go.sh modern/scripts/report-connector-errors.mjs
+		git diff --cached --color=never -- modern/domain/catalog.go modern/domain/catalog_test.go modern/domain/sources.go modern/domain/sources_test.go modern/domain/connectors.go modern/domain/connectors_http_test.go modern/domain/asura.go modern/domain/asura_test.go modern/domain/manga_here.go modern/domain/nhentai.go modern/domain/nhentai_test.go modern/domain/mangadex_test.go modern/domain/mangahere_test.go modern/model/chapter_cache_test.go modern/model/settings_test.go modern/cmd/import-bookmarks/main.go modern/scripts/format-go.sh modern/scripts/import-bookmarks.sh modern/scripts/report-connector-errors.mjs
 		;;
 	commit)
 		verify_primary

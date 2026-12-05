@@ -22,6 +22,17 @@ worktree-status:
 verify-sources:
 	sh ./scripts/check-connectors.sh
 
+.PHONY: reset-connector-rate-limit
+CONNECTORS ?= asurascans nhentai
+reset-connector-rate-limit:
+	go run ./cmd/reset-connector-rate-limit $(CONNECTORS)
+
+.PHONY: import-bookmarks
+BOOKMARK_FILE ?=
+QUEUE_CONNECTOR ?=
+import-bookmarks:
+	sh ./scripts/import-bookmarks.sh -file "$(BOOKMARK_FILE)" -queue-connector "$(QUEUE_CONNECTOR)"
+
 .PHONY: remote-status
 remote-status:
 	sh ./scripts/remote-status.sh
