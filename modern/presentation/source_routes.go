@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"strings"
+	"time"
 	txt "unicode"
 
 	"github.com/gofiber/fiber/v2"
@@ -45,6 +46,14 @@ func (s *Server) importMangaURLs(c *fiber.Ctx) error {
 		bookmark, err := domain.BookmarkFromURL(candidate)
 		if err != nil {
 			failures = append(failures, mangaURLImportFailure{URL: candidate, Error: err.Error()})
+			continue
+		}
+		deleted, found, err := s.store.GetDeletedTitle(c.Context(), bookmark.Connector, bookmark.MangaID)
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+		}
+		if found {
+			failures = append(failures, mangaURLImportFailure{URL: candidate, Error: deleted.WarningAt(time.Now().UTC())})
 			continue
 		}
 		bookmarks = append(bookmarks, bookmark)

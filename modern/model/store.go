@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -242,11 +243,29 @@ CREATE TABLE IF NOT EXISTS bookmarks (
   manga_id TEXT NOT NULL,
   connector_name TEXT NOT NULL DEFAULT '',
   title TEXT NOT NULL,
+  tags_json TEXT NOT NULL DEFAULT '[]',
   imported_at INTEGER NOT NULL,
   PRIMARY KEY (connector, manga_id)
 );
 CREATE INDEX IF NOT EXISTS idx_bookmarks_title ON bookmarks(title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_bookmarks_connector ON bookmarks(connector);
+CREATE TABLE IF NOT EXISTS deleted_titles (
+  connector TEXT NOT NULL,
+  manga_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  deleted_at INTEGER NOT NULL,
+  was_read INTEGER NOT NULL DEFAULT 0,
+  last_read_chapter TEXT NOT NULL DEFAULT '',
+  last_read_at INTEGER,
+  downloaded_chapters INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (connector, manga_id)
+);
+CREATE TRIGGER IF NOT EXISTS prevent_deleted_title_bookmark_insert
+BEFORE INSERT ON bookmarks
+WHEN EXISTS (SELECT 1 FROM deleted_titles WHERE connector=NEW.connector AND manga_id=NEW.manga_id)
+BEGIN
+  SELECT RAISE(ABORT, 'title was previously deleted by user');
+END;
 CREATE TABLE IF NOT EXISTS scan_status (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   state TEXT NOT NULL DEFAULT 'idle',
@@ -355,6 +374,9 @@ CREATE INDEX IF NOT EXISTS idx_chapters_bookmark_state ON chapters(connector,man
 			return fmt.Errorf("add scan %s counter: %w", column, err)
 		}
 	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE bookmarks ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return fmt.Errorf("add bookmark tags: %w", err)
+	}
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO bookmark_scan_attempts(connector,manga_id,checked_at)
 SELECT connector,manga_id,MAX(checked_at) FROM chapter_cache GROUP BY connector,manga_id`); err != nil {
 		return fmt.Errorf("backfill bookmark scan attempts: %w", err)
@@ -384,13 +406,14 @@ func (s *Store) ImportLegacy(ctx context.Context, source string, data []byte) (i
 	}
 	now := time.Now().UTC().Unix()
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO bookmarks(connector,manga_id,connector_name,title,imported_at)
-VALUES(?,?,?,?,?) ON CONFLICT(connector,manga_id) DO UPDATE SET connector_name=excluded.connector_name,title=excluded.title`)
+SELECT ?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM deleted_titles WHERE connector=? AND manga_id=?)
+ON CONFLICT(connector,manga_id) DO UPDATE SET connector_name=excluded.connector_name,title=excluded.title`)
 	if err != nil {
 		return 0, false, err
 	}
 	defer stmt.Close()
 	for _, bookmark := range bookmarks {
-		if _, err := stmt.ExecContext(ctx, bookmark.Connector, bookmark.MangaID, bookmark.ConnectorName, bookmark.Title, now); err != nil {
+		if _, err := stmt.ExecContext(ctx, bookmark.Connector, bookmark.MangaID, bookmark.ConnectorName, bookmark.Title, now, bookmark.Connector, bookmark.MangaID); err != nil {
 			return 0, false, fmt.Errorf("import %s/%s: %w", bookmark.Connector, bookmark.MangaID, err)
 		}
 	}
@@ -500,15 +523,15 @@ func (s *Store) ListBookmarks(ctx context.Context, query, connector string, limi
 		limit = 100
 	}
 	query = strings.TrimSpace(query)
-	where := `WHERE (? = '' OR b.connector = ?) AND (? = '' OR b.title LIKE ? COLLATE NOCASE OR b.manga_id LIKE ? COLLATE NOCASE)`
+	where := `WHERE (? = '' OR b.connector = ?) AND (? = '' OR b.title LIKE ? COLLATE NOCASE OR b.manga_id LIKE ? COLLATE NOCASE OR b.tags_json LIKE ? COLLATE NOCASE)`
 	like := "%" + query + "%"
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM bookmarks b `+where, connector, connector, query, like, like).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM bookmarks b `+where, connector, connector, query, like, like, like).Scan(&total); err != nil {
 		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT b.connector,b.connector_name,b.manga_id,b.title,b.imported_at,
+	rows, err := s.db.QueryContext(ctx, `SELECT b.connector,b.connector_name,b.manga_id,b.title,b.tags_json,b.imported_at,
 COALESCE(p.chapter_title,''),COALESCE(p.chapter_id,''),COALESCE(p.title_key,''),p.updated_at
-FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id `+where+` ORDER BY b.title COLLATE NOCASE,b.connector LIMIT ? OFFSET ?`, connector, connector, query, like, like, limit, offset)
+FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id `+where+` ORDER BY b.title COLLATE NOCASE,b.connector LIMIT ? OFFSET ?`, connector, connector, query, like, like, like, limit, offset)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -516,10 +539,14 @@ FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.m
 	items := make([]Bookmark, 0, limit)
 	for rows.Next() {
 		var item Bookmark
+		var tagsJSON string
 		var importedAt int64
 		var lastReadAt sql.NullInt64
-		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &importedAt, &item.LastReadChapter, &item.LastReadChapterID, &item.LastReadTitleKey, &lastReadAt); err != nil {
+		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &tagsJSON, &importedAt, &item.LastReadChapter, &item.LastReadChapterID, &item.LastReadTitleKey, &lastReadAt); err != nil {
 			return nil, 0, err
+		}
+		if err := json.Unmarshal([]byte(tagsJSON), &item.Tags); err != nil {
+			return nil, 0, fmt.Errorf("decode tags for bookmark %s/%s: %w", item.Connector, item.MangaID, err)
 		}
 		item.ImportedAt = time.Unix(importedAt, 0).UTC()
 		if lastReadAt.Valid {
@@ -532,11 +559,15 @@ FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.m
 
 func (s *Store) GetBookmark(ctx context.Context, connector, mangaID string) (Bookmark, error) {
 	var bookmark Bookmark
+	var tagsJSON string
 	var importedAt int64
-	err := s.db.QueryRowContext(ctx, `SELECT connector,connector_name,manga_id,title,imported_at FROM bookmarks WHERE connector=? AND manga_id=?`, connector, mangaID).
-		Scan(&bookmark.Connector, &bookmark.ConnectorName, &bookmark.MangaID, &bookmark.Title, &importedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT connector,connector_name,manga_id,title,tags_json,imported_at FROM bookmarks WHERE connector=? AND manga_id=?`, connector, mangaID).
+		Scan(&bookmark.Connector, &bookmark.ConnectorName, &bookmark.MangaID, &bookmark.Title, &tagsJSON, &importedAt)
 	if err != nil {
 		return bookmark, err
+	}
+	if err := json.Unmarshal([]byte(tagsJSON), &bookmark.Tags); err != nil {
+		return bookmark, fmt.Errorf("decode bookmark tags: %w", err)
 	}
 	bookmark.ImportedAt = time.Unix(importedAt, 0).UTC()
 	return bookmark, nil

@@ -170,6 +170,9 @@ func (s *Scanner) ListMangaChapters(ctx context.Context, bookmark model.Bookmark
 	if err != nil {
 		return nil, err
 	}
+	if err := s.updateMangaMetadata(ctx, bookmark, chapters); err != nil {
+		return nil, fmt.Errorf("store manga metadata: %w", err)
+	}
 	for index := range chapters {
 		chapters[index].Language = scannerChapterLanguage(bookmark, chapters[index])
 	}
@@ -177,6 +180,16 @@ func (s *Scanner) ListMangaChapters(ctx context.Context, bookmark model.Bookmark
 		return nil, fmt.Errorf("cache chapter list: %w", err)
 	}
 	return chapters, nil
+}
+
+func (s *Scanner) updateMangaMetadata(ctx context.Context, bookmark model.Bookmark, chapters []Chapter) error {
+	for _, chapter := range chapters {
+		if chapter.MangaTitle == "" && len(chapter.MangaTags) == 0 {
+			continue
+		}
+		return s.store.UpdateBookmarkMetadata(ctx, bookmark.Connector, bookmark.MangaID, chapter.MangaTitle, chapter.MangaTags)
+	}
+	return nil
 }
 
 func (s *Scanner) cacheChapterList(ctx context.Context, bookmark model.Bookmark, chapters []Chapter) error {
@@ -196,6 +209,9 @@ func (s *Scanner) cacheChapterList(ctx context.Context, bookmark model.Bookmark,
 // QueueMangaChapters adds selected live English or Indonesian chapters to the
 // persistent download queue without downloading them in the request handler.
 func (s *Scanner) QueueMangaChapters(ctx context.Context, bookmark model.Bookmark, chapterIDs []string) (int, error) {
+	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
+		return 0, err
+	}
 	if len(chapterIDs) == 0 {
 		return 0, nil
 	}
@@ -218,6 +234,9 @@ func (s *Scanner) QueueMangaChapters(ctx context.Context, bookmark model.Bookmar
 // QueueAllMangaChapters adds every supported live chapter to the persistent
 // queue and returns both the queued count and the source's chapter count.
 func (s *Scanner) QueueAllMangaChapters(ctx context.Context, bookmark model.Bookmark) (queued, total int, err error) {
+	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
+		return 0, 0, err
+	}
 	chapters, err := s.ListMangaChapters(ctx, bookmark)
 	if err != nil {
 		return 0, 0, err
@@ -233,6 +252,9 @@ func (s *Scanner) QueueAllMangaChapters(ctx context.Context, bookmark model.Book
 }
 
 func (s *Scanner) queueSelectedMangaChapters(ctx context.Context, bookmark model.Bookmark, chapters []Chapter, selected map[string]struct{}) (int, error) {
+	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
+		return 0, err
+	}
 	queued := 0
 	for _, chapter := range chapters {
 		if _, ok := selected[chapter.ID]; !ok {
@@ -346,6 +368,9 @@ func (s *Scanner) FetchPreviewPage(ctx context.Context, page Page) ([]byte, stri
 }
 
 func (s *Scanner) DownloadMangaChapter(ctx context.Context, bookmark model.Bookmark, chapterID string) (model.DownloadedChapter, error) {
+	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
+		return model.DownloadedChapter{}, err
+	}
 	chapters, err := s.ListMangaChapters(ctx, bookmark)
 	if err != nil {
 		return model.DownloadedChapter{}, err
@@ -679,6 +704,13 @@ func (s *Scanner) recordQueueIssue(ctx context.Context, status *model.ScanStatus
 }
 
 func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmark model.Bookmark, status *model.ScanStatus) (bool, error) {
+	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
+		var deletedErr *model.DeletedTitleError
+		if errors.As(err, &deletedErr) {
+			return false, nil
+		}
+		return false, err
+	}
 	chapters, err := connector.ListChapters(ctx, s.client, bookmark)
 	if err != nil {
 		category := connectorErrorCategory(err)
@@ -688,6 +720,9 @@ func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmar
 			wrapped = errors.Join(wrapped, fmt.Errorf("record connector error: %w", recordErr))
 		}
 		return false, wrapped
+	}
+	if metadataErr := s.updateMangaMetadata(ctx, bookmark, chapters); metadataErr != nil {
+		return false, fmt.Errorf("%s / %s: update title metadata: %w", bookmark.Connector, bookmark.Title, metadataErr)
 	}
 	if len(chapters) == 0 {
 		err := errors.New("source returned no chapters")
@@ -808,6 +843,9 @@ func scannerChapterLanguage(bookmark model.Bookmark, chapter Chapter) string {
 func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, bookmark model.Bookmark, chapter Chapter, titleKey string) error {
 	s.downloadMu.Lock()
 	defer s.downloadMu.Unlock()
+	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
+		return err
+	}
 	exists, err := s.store.HasDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
 	if err != nil {
 		return err

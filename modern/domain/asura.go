@@ -66,6 +66,8 @@ func asuraChapters(ctx context.Context, client *http.Client, base string, bookma
 	if len(chapters) == 0 {
 		return nil, errors.New("Asura series page has no chapter links")
 	}
+	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	attachMangaMetadata(chapters, title, tags)
 	return chapters, nil
 }
 

@@ -52,6 +52,37 @@ func (c fixtureConnector) ListPages(context.Context, *http.Client, Chapter) ([]P
 	return []Page{{URL: c.pageURL}}, nil
 }
 
+func TestListMangaChaptersPersistsAndIndexesFetchedMetadata(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Old imported title"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	chapters := []Chapter{{ID: "chapter-1", Title: "Chapter 1", Language: "en", MangaTitle: "Correct title", MangaTags: []string{"Action", "Fantasy"}}}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.connectors = map[string]Connector{"fixture": fixtureConnector{chapters: &chapters}}
+	got, err := scanner.ListMangaChapters(ctx, bookmark)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("ListMangaChapters() = %v, %v", got, err)
+	}
+	saved, err := store.GetBookmark(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Title != "Correct title" || len(saved.Tags) != 2 || saved.Tags[0] != "Action" || saved.Tags[1] != "Fantasy" {
+		t.Fatalf("saved bookmark metadata = title %q tags %v", saved.Title, saved.Tags)
+	}
+	results, total, err := store.ListBookmarks(ctx, "fantasy", "", 10, 0)
+	if err != nil || total != 1 || len(results) != 1 {
+		t.Fatalf("search by fetched tag = total %d rows %v err %v", total, results, err)
+	}
+}
+
 func TestScannerQueuesSelectedChaptersAndPreviewsLivePages(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))

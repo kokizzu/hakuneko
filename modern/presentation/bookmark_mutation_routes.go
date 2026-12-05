@@ -1,0 +1,105 @@
+package presentation
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+)
+
+func (s *Server) previewBookmarkRemoval(c *fiber.Ctx) error {
+	connector, mangaID := c.Query("connector"), c.Query("mangaId")
+	if connector == "" || mangaID == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "connector and mangaId are required")
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 30*time.Second)
+	defer cancel()
+	bookmark, paths, err := s.scanner.PreviewBookmarkRemoval(ctx, connector, mangaID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
+	}
+	if err != nil {
+		return fiber.NewError(fiber.StatusConflict, err.Error())
+	}
+	return c.JSON(fiber.Map{
+		"connector": bookmark.Connector,
+		"mangaId":   bookmark.MangaID,
+		"title":     bookmark.Title,
+		"files":     paths,
+	})
+}
+
+func (s *Server) removeBookmark(c *fiber.Ctx) error {
+	if len(c.Body()) > 2<<20 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "bookmark removal request exceeds the 2 MiB limit")
+	}
+	var request struct {
+		Connector    string   `json:"connector"`
+		MangaID      string   `json:"mangaId"`
+		ExpectedFiles []string `json:"expectedFiles"`
+	}
+	if err := c.BodyParser(&request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid bookmark removal request")
+	}
+	if request.Connector == "" || request.MangaID == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "connector and mangaId are required")
+	}
+	if len(request.ExpectedFiles) > 10000 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "a single title cannot remove more than 10000 chapter files")
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 2*time.Minute)
+	defer cancel()
+	deleted, cleanupErrors, err := s.scanner.RemoveBookmark(ctx, request.Connector, request.MangaID, request.ExpectedFiles)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
+	}
+	if err != nil {
+		return fiber.NewError(fiber.StatusConflict, err.Error())
+	}
+	return c.JSON(fiber.Map{
+		"deleted":        true,
+		"title":          deleted.Title,
+		"deletedAt":      deleted.DeletedAt,
+		"wasRead":        deleted.WasRead,
+		"warning":        deleted.WarningAt(time.Now().UTC()),
+		"deletedChapters": deleted.DownloadedChapters,
+		"cleanupErrors":  cleanupErrors,
+	})
+}
+
+func (s *Server) deleteBookmarkDownloads(c *fiber.Ctx) error {
+	if len(c.Body()) > 2<<20 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "download deletion request exceeds the 2 MiB limit")
+	}
+	var request struct {
+		Connector     string   `json:"connector"`
+		MangaID       string   `json:"mangaId"`
+		ExpectedFiles []string `json:"expectedFiles"`
+	}
+	if err := c.BodyParser(&request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid download deletion request")
+	}
+	if request.Connector == "" || request.MangaID == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "connector and mangaId are required")
+	}
+	if len(request.ExpectedFiles) > 10000 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "a single title cannot remove more than 10000 chapter files")
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 2*time.Minute)
+	defer cancel()
+	count, cleanupErrors, err := s.scanner.DeleteBookmarkDownloads(ctx, request.Connector, request.MangaID, request.ExpectedFiles)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
+	}
+	if err != nil {
+		return fiber.NewError(fiber.StatusConflict, err.Error())
+	}
+	return c.JSON(fiber.Map{
+		"deleted":         true,
+		"deletedChapters": count,
+		"cleanupErrors":   cleanupErrors,
+		"message":         "Downloaded files removed. This bookmark stays active, so the automatic scanner may download missing chapters again.",
+	})
+}

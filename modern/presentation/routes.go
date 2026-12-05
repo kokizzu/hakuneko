@@ -53,6 +53,9 @@ func (s *Server) App() *fiber.App {
 	app.Get("/api/settings", s.getSettings)
 	app.Put("/api/settings", s.updateSettings)
 	app.Get("/api/bookmarks", s.getBookmarks)
+	app.Get("/api/bookmarks/removal-preview", s.previewBookmarkRemoval)
+	app.Delete("/api/bookmarks/downloads", s.deleteBookmarkDownloads)
+	app.Delete("/api/bookmarks", s.removeBookmark)
 	app.Get("/api/manga/chapters", s.getMangaChapters)
 	app.Get("/api/manga/queue-status", s.getMangaQueueStatus)
 	app.Post("/api/manga/queue-chapters", s.queueMangaChapters)
@@ -498,6 +501,9 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			downloadedCount++
 		}
 	}
+	if refreshed, refreshErr := s.store.GetBookmark(ctx, connector, mangaID); refreshErr == nil {
+		bookmark = refreshed
+	}
 	return c.JSON(fiber.Map{
 		"bookmark": bookmark, "chapters": chapters, "sourceError": sourceError, "lastRead": lastRead,
 		"cacheUsed": sourceErr != nil && len(cached) > 0, "total": len(chapters),
@@ -534,6 +540,11 @@ func (s *Server) queueMangaChapters(c *fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), 45*time.Second)
 	defer cancel()
+	if deleted, found, err := s.store.GetDeletedTitle(ctx, request.Connector, request.MangaID); err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	} else if found {
+		return fiber.NewError(fiber.StatusConflict, deleted.WarningAt(time.Now().UTC()))
+	}
 	bookmark, err := s.store.GetBookmark(ctx, request.Connector, request.MangaID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
@@ -562,6 +573,11 @@ func (s *Server) downloadMangaChapter(c *fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), 3*time.Minute)
 	defer cancel()
+	if deleted, found, err := s.store.GetDeletedTitle(ctx, request.Connector, request.MangaID); err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	} else if found {
+		return fiber.NewError(fiber.StatusConflict, deleted.WarningAt(time.Now().UTC()))
+	}
 	bookmark, err := s.store.GetBookmark(ctx, request.Connector, request.MangaID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")

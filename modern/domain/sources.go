@@ -101,6 +101,8 @@ func sourceDisplayName(id string) string {
 		return "Comick"
 	case "nhentai":
 		return "nHentai"
+	case "r34porn":
+		return "R34Porn"
 	default:
 		if id == "" {
 			return "Unknown source"

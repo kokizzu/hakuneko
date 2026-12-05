@@ -2,7 +2,10 @@ package model
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -20,6 +23,14 @@ func (s *Store) AddBookmarks(ctx context.Context, bookmarks []Bookmark) (int, er
 		bookmark.MangaID = strings.TrimSpace(bookmark.MangaID)
 		bookmark.ConnectorName = strings.TrimSpace(bookmark.ConnectorName)
 		bookmark.Title = strings.TrimSpace(bookmark.Title)
+		bookmark.Tags = normalizeBookmarkTags(bookmark.Tags)
+		deleted, found, err := s.GetDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID)
+		if err != nil {
+			return 0, fmt.Errorf("check deletion record for %s: %w", bookmark.Title, err)
+		}
+		if found {
+			return 0, &DeletedTitleError{Deleted: deleted}
+		}
 		normalized[index] = bookmark
 	}
 
@@ -28,7 +39,7 @@ func (s *Store) AddBookmarks(ctx context.Context, bookmarks []Bookmark) (int, er
 		return 0, err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO bookmarks(connector,manga_id,connector_name,title,imported_at) VALUES(?,?,?,?,?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO bookmarks(connector,manga_id,connector_name,title,tags_json,imported_at) VALUES(?,?,?,?,?,?)`)
 	if err != nil {
 		return 0, err
 	}
@@ -40,7 +51,11 @@ func (s *Store) AddBookmarks(ctx context.Context, bookmarks []Bookmark) (int, er
 		if importedAt.IsZero() {
 			importedAt = now
 		}
-		result, err := stmt.ExecContext(ctx, bookmark.Connector, bookmark.MangaID, bookmark.ConnectorName, bookmark.Title, importedAt.Unix())
+		tagsJSON, err := json.Marshal(bookmark.Tags)
+		if err != nil {
+			return 0, err
+		}
+		result, err := stmt.ExecContext(ctx, bookmark.Connector, bookmark.MangaID, bookmark.ConnectorName, bookmark.Title, string(tagsJSON), importedAt.Unix())
 		if err != nil {
 			return 0, err
 		}
@@ -54,4 +69,45 @@ func (s *Store) AddBookmarks(ctx context.Context, bookmarks []Bookmark) (int, er
 		return 0, err
 	}
 	return added, nil
+}
+
+func (s *Store) UpdateBookmarkMetadata(ctx context.Context, connector, mangaID, title string, tags []string) error {
+	connector = strings.ToLower(strings.TrimSpace(connector))
+	mangaID = strings.TrimSpace(mangaID)
+	title = strings.TrimSpace(title)
+	if connector == "" || mangaID == "" {
+		return errors.New("connector and manga ID are required to update title metadata")
+	}
+	if len(tags) == 0 {
+		if title == "" {
+			return nil
+		}
+		_, err := s.db.ExecContext(ctx, `UPDATE bookmarks SET title=? WHERE connector=? AND manga_id=?`, title, connector, mangaID)
+		return err
+	}
+	tagsJSON, err := json.Marshal(normalizeBookmarkTags(tags))
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `UPDATE bookmarks SET title=?,tags_json=? WHERE connector=? AND manga_id=?`, title, string(tagsJSON), connector, mangaID)
+	return err
+}
+
+func normalizeBookmarkTags(tags []string) []string {
+	seen := make(map[string]struct{}, len(tags))
+	result := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		tag = strings.Join(strings.Fields(strings.TrimSpace(tag)), " ")
+		if tag == "" {
+			continue
+		}
+		key := strings.ToLower(tag)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, tag)
+	}
+	sort.SliceStable(result, func(i, j int) bool { return strings.ToLower(result[i]) < strings.ToLower(result[j]) })
+	return result
 }

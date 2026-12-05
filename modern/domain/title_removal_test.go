@@ -1,0 +1,187 @@
+package domain
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+func TestRemoveBookmarkDeletesPreviewedFilesAndBlocksFutureQueue(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Manga Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "ch-7", "chapter-7", "Chapter 7"); err != nil {
+		t.Fatal(err)
+	}
+	downloadDir := filepath.Join(root, "downloads")
+	chapterPath := filepath.Join(downloadDir, "Manga Alpha", "Chapter 7.cbz")
+	if err := os.MkdirAll(filepath.Dir(chapterPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chapterPath, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: "chapter-7", Title: "Chapter 7", Path: chapterPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := NewScanner(store, downloadDir, false, ".cbz")
+	preview, paths, err := scanner.PreviewBookmarkRemoval(ctx, "fixture", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Title != bookmark.Title || len(paths) != 1 || paths[0] != chapterPath {
+		t.Fatalf("preview = %+v, %v; expected one exact file %s", preview, paths, chapterPath)
+	}
+
+	deleted, cleanupErrors, err := scanner.RemoveBookmark(ctx, "fixture", "alpha", paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cleanupErrors) != 0 {
+		t.Fatalf("cleanup errors = %v", cleanupErrors)
+	}
+	if deleted.Title != bookmark.Title || !deleted.WasRead || deleted.LastReadChapter != "Chapter 7" || deleted.DeletedAt.IsZero() {
+		t.Fatalf("deletion record = %+v", deleted)
+	}
+	if _, err := os.Stat(chapterPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("chapter file still exists; stat error = %v", err)
+	}
+	if _, err := store.GetBookmark(ctx, "fixture", "alpha"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("bookmark remains after removal: %v", err)
+	}
+	deleted, found, err := store.GetDeletedTitle(ctx, "fixture", "alpha")
+	if err != nil || !found || !deleted.WasRead {
+		t.Fatalf("persisted deletion record = %+v, found %v, error %v", deleted, found, err)
+	}
+	if _, err := scanner.QueueMangaChapters(ctx, bookmark, []string{"chapter-8"}); err == nil {
+		t.Fatal("QueueMangaChapters() did not block a deleted title")
+	} else {
+		var deletedErr *model.DeletedTitleError
+		if !errors.As(err, &deletedErr) {
+			t.Fatalf("queue error = %v; want DeletedTitleError", err)
+		}
+	}
+}
+
+func TestRemoveBookmarkRequiresFreshExactFilePreview(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Manga Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	chapterPath := filepath.Join(root, "downloads", "Chapter 1.cbz")
+	if err := os.MkdirAll(filepath.Dir(chapterPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chapterPath, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: "chapter-1", Title: "Chapter 1", Path: chapterPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	_, current, err := scanner.PreviewBookmarkRemoval(ctx, "fixture", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := scanner.RemoveBookmark(ctx, "fixture", "alpha", nil); err == nil {
+		t.Fatal("RemoveBookmark() accepted a stale file selection")
+	}
+	if _, err := store.GetBookmark(ctx, "fixture", "alpha"); err != nil {
+		t.Fatalf("bookmark was removed after stale preview: %v", err)
+	}
+	if _, err := os.Stat(chapterPath); err != nil {
+		t.Fatalf("file was removed after stale preview: %v", err)
+	}
+	if _, _, err := scanner.RemoveBookmark(ctx, "fixture", "alpha", current); err != nil {
+		t.Fatalf("RemoveBookmark() with fresh preview: %v", err)
+	}
+	deleted, found, err := store.GetDeletedTitle(ctx, "fixture", "alpha")
+	if err != nil || !found {
+		t.Fatalf("deletion record missing after fresh preview: found=%v error=%v", found, err)
+	}
+	if time.Since(deleted.DeletedAt) > time.Minute {
+		t.Fatal("deletion record timestamp is not recent")
+	}
+}
+
+func TestDeleteDownloadsOnlyKeepsBookmarkAndAllowsAutomaticRedownload(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Manga Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "ch-3", "chapter-3", "Chapter 3"); err != nil {
+		t.Fatal(err)
+	}
+	downloadDir := filepath.Join(root, "downloads")
+	chapterPath := filepath.Join(downloadDir, "Manga Alpha", "Chapter 3.cbz")
+	if err := os.MkdirAll(filepath.Dir(chapterPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chapterPath, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: "chapter-3", Title: "Chapter 3", Path: chapterPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := NewScanner(store, downloadDir, false, ".cbz")
+	_, paths, err := scanner.PreviewBookmarkRemoval(ctx, "fixture", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, cleanupErrors, err := scanner.DeleteBookmarkDownloads(ctx, "fixture", "alpha", paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || len(cleanupErrors) != 0 {
+		t.Fatalf("deleted count=%d cleanup errors=%v", count, cleanupErrors)
+	}
+	if _, err := os.Stat(chapterPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("downloaded file remains; stat error = %v", err)
+	}
+	if _, err := store.GetBookmark(ctx, "fixture", "alpha"); err != nil {
+		t.Fatalf("delete-only removed the bookmark: %v", err)
+	}
+	if _, found, err := store.GetDeletedTitle(ctx, "fixture", "alpha"); err != nil || found {
+		t.Fatalf("delete-only should not create a deletion block; found=%v error=%v", found, err)
+	}
+	if _, found, err := store.GetReadingProgress(ctx, "fixture", "alpha"); err != nil || !found {
+		t.Fatalf("delete-only lost reading progress; found=%v error=%v", found, err)
+	}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatalf("bookmark should remain eligible for future downloads: %v", err)
+	}
+}

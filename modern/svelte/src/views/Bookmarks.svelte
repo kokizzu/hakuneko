@@ -15,6 +15,10 @@
   let importingURLs = false;
   let importReport = null;
   let importError = '';
+  let removalPreview = null;
+  let removalBusy = false;
+  let removalError = '';
+  let removalNotice = '';
   let catalogQuery = '';
   let catalogItems = [];
   let catalogSyncedAt = '';
@@ -153,6 +157,79 @@
       importError = cause.message || String(cause);
     } finally {
       importingURLs = false;
+    }
+  }
+
+  async function previewBookmarkRemoval(row) {
+    removalBusy = true;
+    removalError = '';
+    removalNotice = '';
+    try {
+      const params = new URLSearchParams({ connector: row.connector, mangaId: row.mangaId });
+      const response = await fetch(`/api/bookmarks/removal-preview?${params}`);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Removal preview failed (${response.status})`);
+      removalPreview = result;
+    } catch (cause) {
+      removalError = cause.message || String(cause);
+    } finally {
+      removalBusy = false;
+    }
+  }
+
+  async function removeBookmarkAndFiles() {
+    if (!removalPreview || removalBusy) return;
+    removalBusy = true;
+    removalError = '';
+    try {
+      const response = await fetch('/api/bookmarks', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          connector: removalPreview.connector,
+          mangaId: removalPreview.mangaId,
+          expectedFiles: removalPreview.files || [],
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Removal failed (${response.status})`);
+      removalNotice = result.cleanupErrors?.length
+        ? `${result.warning} Some files could not be deleted: ${result.cleanupErrors.join('; ')}`
+        : result.warning;
+      removalPreview = null;
+      await Promise.all([loadSources(), load()]);
+    } catch (cause) {
+      removalError = cause.message || String(cause);
+    } finally {
+      removalBusy = false;
+    }
+  }
+
+  async function deleteDownloadsOnly() {
+    if (!removalPreview || removalBusy) return;
+    removalBusy = true;
+    removalError = '';
+    try {
+      const response = await fetch('/api/bookmarks/downloads', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          connector: removalPreview.connector,
+          mangaId: removalPreview.mangaId,
+          expectedFiles: removalPreview.files || [],
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Download deletion failed (${response.status})`);
+      removalNotice = result.cleanupErrors?.length
+        ? `${result.message} Some files could not be deleted: ${result.cleanupErrors.join('; ')}`
+        : result.message;
+      removalPreview = null;
+      await Promise.all([loadSources(), load()]);
+    } catch (cause) {
+      removalError = cause.message || String(cause);
+    } finally {
+      removalBusy = false;
     }
   }
 
@@ -358,6 +435,8 @@
     {#if !downloadedReady}<p class="smallMuted bookmarkUsageStatus" role="status">Checking downloaded files for accurate filters and sizes…</p>{/if}
 
     {#if error}<div class="alert error inlineAlert">{error}</div>{/if}
+    {#if removalError}<div class="alert error inlineAlert" role="alert">{removalError}</div>{/if}
+    {#if removalNotice}<div class="alert removalNotice" role="status">{removalNotice}</div>{/if}
     <div class="tableWrap">
       <table>
         <thead><tr>
@@ -367,6 +446,7 @@
           <th aria-sort={ariaSort('downloaded', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('downloaded')}>Downloaded <span>{sortIndicator('downloaded', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('size', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('size')}>Disk usage <span>{sortIndicator('size', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('imported', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('imported')}>Imported <span>{sortIndicator('imported', sortKey, sortDirection)}</span></button></th>
+          <th>Actions</th>
         </tr></thead>
         <tbody>
           {#each rows as row}
@@ -374,15 +454,17 @@
               <td class="titleCell">
                 <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
                 {#if row.lastReadChapter}<small class="smallMuted">Last read: {row.lastReadChapter} · {formatDate(row.lastReadAt)}</small>{/if}
+                {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
               </td>
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>
               <td><code>{row.mangaId}</code></td>
               <td class="usageCell">{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters</td>
               <td class="usageCell">{formatBytes(row.downloadedBytes)}</td>
               <td class="dateCell">{formatDate(row.importedAt)}</td>
+              <td class="bookmarkActions"><button class="quietButton" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button></td>
             </tr>
           {:else}
-            <tr><td class="emptyCell" colspan="6">{loading ? 'Loading bookmarks…' : error ? 'Bookmarks could not be loaded; see the error above.' : 'No matching bookmarks.'}</td></tr>
+            <tr><td class="emptyCell" colspan="7">{loading ? 'Loading bookmarks…' : error ? 'Bookmarks could not be loaded; see the error above.' : 'No matching bookmarks.'}</td></tr>
           {/each}
         </tbody>
       </table>
@@ -395,4 +477,25 @@
       </div>
     </footer>
   </section>
+  {#if removalPreview}
+    <div class="removalBackdrop">
+      <div class="card removalDialog" role="dialog" aria-modal="true" aria-labelledby="removalDialogTitle">
+        <p class="eyebrow">DELETE REVIEW</p>
+        <h2 id="removalDialogTitle">Manage downloads for {removalPreview.title}</h2>
+        <p>Choose whether to keep this title in your library. The delete action removes only the exact files listed here.</p>
+        {#if removalPreview.files?.length}
+          <p><strong>{removalPreview.files.length.toLocaleString()} chapter file(s) selected</strong></p>
+          <ul class="removalFileList">{#each removalPreview.files as path}<li><code>{path}</code></li>{/each}</ul>
+        {:else}
+          <p class="smallMuted">No downloaded chapter files are recorded for this title.</p>
+        {/if}
+        {#if removalError}<div class="alert error" role="alert">{removalError}</div>{/if}
+        <div class="removalActions">
+          <button class="quietButton" on:click={() => { removalPreview = null; removalError = ''; }} disabled={removalBusy}>Cancel</button>
+          <button class="quietButton" on:click={deleteDownloadsOnly} disabled={removalBusy}>{removalBusy ? 'Deleting…' : 'Delete files only · keep bookmarked'}</button>
+          <button class="dangerButton" on:click={removeBookmarkAndFiles} disabled={removalBusy}>{removalBusy ? 'Removing…' : 'Unbookmark + delete files'}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
 </main>

@@ -3,9 +3,11 @@ package presentation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -127,6 +129,132 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("background scan did not reach complete state")
+}
+
+func TestDeletedTitleImportAndQueueShowDatedReadWarning(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark, err := domain.BookmarkFromURL("https://r34porn.net/comics/azulas-secret-pre-fight-ritual/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgress(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", "chapter-1", "Chapter 1"); err != nil {
+		t.Fatal(err)
+	}
+	deleted, _, err := store.RemoveBookmark(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, t.TempDir(), false, ".cbz"), t.TempDir(), filepath.Join(t.TempDir(), "library.sqlite"), t.TempDir()).App()
+	importRequest := httptest.NewRequest("POST", "/api/bookmarks/import-urls", strings.NewReader(`{"text":"https://r34porn.net/comics/azulas-secret-pre-fight-ritual/"}`))
+	importRequest.Header.Set("Content-Type", "application/json")
+	importResponse, err := app.Test(importRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if importResponse.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(importResponse.Body)
+		t.Fatalf("import response = %d: %s", importResponse.StatusCode, body)
+	}
+	var imported struct {
+		Added   int `json:"added"`
+		Invalid []struct {
+			Error string `json:"error"`
+		} `json:"invalid"`
+	}
+	if err := json.NewDecoder(importResponse.Body).Decode(&imported); err != nil {
+		t.Fatal(err)
+	}
+	if imported.Added != 0 || len(imported.Invalid) != 1 || !strings.Contains(imported.Invalid[0].Error, "already read") || !strings.Contains(imported.Invalid[0].Error, deleted.DeletedAt.Format("2006-01-02")) {
+		t.Fatalf("deleted-title import response = %+v; want a dated read warning", imported)
+	}
+
+	queueRequest := httptest.NewRequest("POST", "/api/manga/queue-chapters", strings.NewReader(`{"connector":"r34porn","mangaId":"https://r34porn.net/comics/azulas-secret-pre-fight-ritual/","chapterIds":["chapter-1"]}`))
+	queueRequest.Header.Set("Content-Type", "application/json")
+	queueResponse, err := app.Test(queueRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(queueResponse.Body)
+	if queueResponse.StatusCode != http.StatusConflict || !strings.Contains(string(body), "already read") || !strings.Contains(string(body), deleted.DeletedAt.Format("2006-01-02")) {
+		t.Fatalf("deleted-title queue response = %d %s; want dated read warning", queueResponse.StatusCode, body)
+	}
+}
+
+func TestBookmarkRemovalAPIPreviewsAndDeletesOnlySelectedFiles(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Manga Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	downloadDir := filepath.Join(root, "downloads")
+	chapterPath := filepath.Join(downloadDir, "Manga Alpha", "Chapter 1.cbz")
+	if err := os.MkdirAll(filepath.Dir(chapterPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chapterPath, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: "chapter-1", Title: "Chapter 1", Path: chapterPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := domain.NewScanner(store, downloadDir, false, ".cbz")
+	app := New(store, domain.NewLibrary(store, "legacy.json"), scanner, downloadDir, filepath.Join(root, "library.sqlite"), root).App()
+	previewRequest := httptest.NewRequest("GET", "/api/bookmarks/removal-preview?connector=fixture&mangaId=alpha", nil)
+	previewResponse, err := app.Test(previewRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if previewResponse.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(previewResponse.Body)
+		t.Fatalf("removal preview = %d: %s", previewResponse.StatusCode, body)
+	}
+	var preview struct {
+		Files []string `json:"files"`
+	}
+	if err := json.NewDecoder(previewResponse.Body).Decode(&preview); err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Files) != 1 || preview.Files[0] != chapterPath {
+		t.Fatalf("removal preview files = %v; want exactly %s", preview.Files, chapterPath)
+	}
+	requestBody, err := json.Marshal(map[string]any{
+		"connector": "fixture", "mangaId": "alpha", "expectedFiles": preview.Files,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeRequest := httptest.NewRequest("DELETE", "/api/bookmarks", strings.NewReader(string(requestBody)))
+	removeRequest.Header.Set("Content-Type", "application/json")
+	removeResponse, err := app.Test(removeRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removeResponse.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(removeResponse.Body)
+		t.Fatalf("bookmark removal = %d: %s", removeResponse.StatusCode, body)
+	}
+	if _, err := os.Stat(chapterPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("previewed chapter still exists; stat error = %v", err)
+	}
+	if _, found, err := store.GetDeletedTitle(ctx, "fixture", "alpha"); err != nil || !found {
+		t.Fatalf("removal did not persist deletion record; found=%v error=%v", found, err)
+	}
 }
 
 func TestSortBookmarksAndDownloadedFilters(t *testing.T) {

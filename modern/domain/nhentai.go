@@ -75,7 +75,13 @@ func (c *nhentaiConnector) ListChapters(ctx context.Context, client *http.Client
 	if title == "" {
 		title = "nHentai gallery " + id
 	}
-	return []Chapter{{ID: id, Title: title, Language: nhentaiLanguage(gallery.Tags)}}, nil
+	tags := make([]string, 0, len(gallery.Tags))
+	for _, tag := range gallery.Tags {
+		if name := strings.TrimSpace(tag.Name); name != "" {
+			tags = append(tags, name)
+		}
+	}
+	return []Chapter{{ID: id, Title: "Oneshot", Language: nhentaiLanguage(gallery.Tags), MangaTitle: title, MangaTags: tags}}, nil
 }
 
 func (c *nhentaiConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {

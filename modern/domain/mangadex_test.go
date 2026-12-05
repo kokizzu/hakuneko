@@ -23,6 +23,8 @@ func TestMangaDexResolvesLegacyNumericBookmarkByUniqueExactTitle(t *testing.T) {
 				t.Errorf("title search = %q, want exact bookmark title", got)
 			}
 			_, _ = w.Write([]byte(`{"data":[{"id":"` + mangaUUID + `","attributes":{"title":{"en":"Manga Alpha"},"altTitles":[]}}]}`))
+		case "/manga/" + mangaUUID:
+			_, _ = w.Write([]byte(`{"data":{"attributes":{"title":{"en":"Manga Alpha (Official)"},"tags":[{"attributes":{"name":{"en":"Adventure"}}},{"attributes":{"name":{"en":"Fantasy"}}}]}}}`))
 		case "/chapter":
 			if got := r.URL.Query().Get("manga"); got != mangaUUID {
 				t.Errorf("chapter manga filter = %q, want resolved UUID", got)
@@ -42,6 +44,9 @@ func TestMangaDexResolvesLegacyNumericBookmarkByUniqueExactTitle(t *testing.T) {
 	}
 	if len(chapters) != 1 || chapters[0].ID != "chapter-1" || chapters[0].Language != "en" {
 		t.Fatalf("resolved chapters = %+v", chapters)
+	}
+	if chapters[0].MangaTitle != "Manga Alpha (Official)" || strings.Join(chapters[0].MangaTags, ",") != "Adventure,Fantasy" {
+		t.Fatalf("resolved manga metadata = title %q tags %v", chapters[0].MangaTitle, chapters[0].MangaTags)
 	}
 }
 

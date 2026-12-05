@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestNHentaiConnectorLoadsGalleryAndBuildsPageURLs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(chapters) != 1 || chapters[0].ID != "529925" || chapters[0].Title != "Example translated title" || chapters[0].Language != "en" {
+	if len(chapters) != 1 || chapters[0].ID != "529925" || chapters[0].Title != "Oneshot" || chapters[0].MangaTitle != "Example translated title" || chapters[0].Language != "en" || len(chapters[0].MangaTags) != 1 || chapters[0].MangaTags[0] != "English" {
 		t.Fatalf("chapters = %+v", chapters)
 	}
 	pages, err := connector.ListPages(context.Background(), server.Client(), chapters[0])
@@ -68,12 +69,56 @@ func TestNHentaiConnectorSupportsLegacyPageTypesAndKeepsOtherLanguagesOutOfAutom
 	if err != nil {
 		t.Fatal(err)
 	}
-	if chapters[0].Title != "タイトル" || chapters[0].Language != "other" {
+	if chapters[0].Title != "Oneshot" || chapters[0].MangaTitle != "タイトル" || chapters[0].Language != "other" || len(chapters[0].MangaTags) != 1 || chapters[0].MangaTags[0] != "Japanese" {
 		t.Fatalf("chapter metadata = %+v", chapters[0])
 	}
 	gallery := connector.galleries["777"]
 	if len(gallery.Pages) != 2 || gallery.Pages[0].Path != "/galleries/old-media/1.jpg" || gallery.Pages[1].Path != "/galleries/old-media/2.png" {
 		t.Fatalf("legacy pages = %+v", gallery.Pages)
+	}
+}
+
+func TestExistingNHentaiBookmarkGetsProperGalleryTitleAndOneshotChapter(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/galleries/529925" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"id":529925,"media_id":"media-123","title":{"english":"Example translated title"},"num_pages":1,"pages":[{"number":1,"path":"/galleries/media-123/1.webp"}],"tags":[{"type":"language","name":"English"},{"type":"tag","name":"Fantasy"}]}`)
+	}))
+	defer server.Close()
+
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "nhentai", MangaID: "https://nhentai.net/g/529925/", Title: "nHentai gallery 529925"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.client = server.Client()
+	scanner.connectors = map[string]Connector{"nhentai": &nhentaiConnector{base: server.URL}}
+	chapters, err := scanner.ListMangaChapters(ctx, bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := store.GetBookmark(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Title != "Example translated title" || len(saved.Tags) != 2 {
+		t.Fatalf("updated existing bookmark = title %q tags %v", saved.Title, saved.Tags)
+	}
+	cached, err := store.ListCachedChapters(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].Title != "Oneshot" || len(cached) != 1 || cached[0].Title != "Oneshot" {
+		t.Fatalf("live/cached chapters = %+v / %+v; want one Oneshot", chapters, cached)
 	}
 }
 

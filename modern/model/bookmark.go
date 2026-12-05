@@ -15,6 +15,7 @@ type Bookmark struct {
 	ConnectorName      string    `json:"connectorName"`
 	MangaID            string    `json:"mangaId"`
 	Title              string    `json:"title"`
+	Tags               []string  `json:"tags,omitempty"`
 	ImportedAt         time.Time `json:"importedAt"`
 	DownloadedBytes    int64     `json:"downloadedBytes"`
 	DownloadedChapters int       `json:"downloadedChapters"`

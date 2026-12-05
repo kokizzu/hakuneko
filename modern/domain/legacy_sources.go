@@ -68,6 +68,8 @@ func (c hentai2ReadConnector) ListChapters(ctx context.Context, client *http.Cli
 	if len(chapters) == 0 {
 		return nil, errors.New("Hentai2Read returned no English chapters")
 	}
+	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	attachMangaMetadata(chapters, title, tags)
 	return uniqueChapters(chapters), nil
 }
 
@@ -429,7 +431,10 @@ func (c tsuminoConnector) ListChapters(ctx context.Context, client *http.Client,
 	if err != nil {
 		return nil, err
 	}
-	return []Chapter{{ID: absolute, Title: bookmark.Title, Language: "en"}}, nil
+	chapters := []Chapter{{ID: absolute, Title: bookmark.Title, Language: "en"}}
+	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	attachMangaMetadata(chapters, title, tags)
+	return chapters, nil
 }
 
 func (c tsuminoConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
@@ -575,6 +580,8 @@ func (c batotoConnector) ListChapters(ctx context.Context, client *http.Client, 
 	if len(chapters) == 0 {
 		return nil, errors.New("Batoto page has no episode-list chapter links")
 	}
+	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	attachMangaMetadata(chapters, title, tags)
 	return chapters, nil
 }
 

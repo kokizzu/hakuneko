@@ -220,6 +220,9 @@
       <p class="eyebrow"><a class="textLink" href="/bookmarks.html">YOUR LIBRARY</a> / MANGA</p>
       <h1>{bookmark?.title || 'Manga chapters'}</h1>
       <p class="subheading">Browse source chapters, download a chapter, or continue reading a local copy.</p>
+      {#if bookmark?.tags?.length}
+        <div class="mangaTagList" aria-label="Manga tags">{#each bookmark.tags as tag}<span class="mangaTagPill">{tag}</span>{/each}</div>
+      {/if}
     </div>
     <div class="chapterTotals" aria-label="Chapter totals">
       <span><strong>{chapterCounts.downloaded.toLocaleString()}</strong> downloaded</span>

@@ -43,6 +43,8 @@ func mangaHereChapters(ctx context.Context, client *http.Client, base string, bo
 			chapters = append(chapters, Chapter{ID: chapterURL, Title: title, Language: "en"})
 		}
 	})
+	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	attachMangaMetadata(chapters, title, tags)
 	return uniqueChapters(chapters), nil
 }
 

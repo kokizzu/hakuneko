@@ -20,9 +20,11 @@ import (
 )
 
 type Chapter struct {
-	ID       string
-	Title    string
-	Language string
+	ID        string   `json:"-"`
+	Title     string   `json:"-"`
+	Language  string   `json:"-"`
+	MangaTitle string  `json:"-"`
+	MangaTags  []string `json:"-"`
 }
 
 type Page struct {
@@ -73,6 +75,7 @@ func NewConnectors() map[string]Connector {
 		"1stkissmanhua":        siteConnector{id: "1stkissmanhua", base: "https://1stkissmanhua.com", kind: "wordpress", defaultLanguage: "en"},
 		"365manga":             siteConnector{id: "365manga", base: "https://365manga.com", kind: "wordpress", defaultLanguage: "en"},
 		"allporncomic":         siteConnector{id: "allporncomic", base: "https://allporncomic.com", kind: "wordpress", defaultLanguage: "en"},
+		"r34porn":              siteConnector{id: "r34porn", base: "https://r34porn.net", kind: "wordpress", defaultLanguage: "en"},
 		"comicsvalley":         siteConnector{id: "comicsvalley", base: "https://comicsvalley.com", kind: "wordpress", defaultLanguage: "en"},
 		"getmanhwa":            siteConnector{id: "getmanhwa", base: "https://getmanhwa.co", kind: "wordpress", defaultLanguage: "en"},
 		"instamanhwa":          siteConnector{id: "instamanhwa", base: "https://www.instamanhwa.com", kind: "wordpress", defaultLanguage: "en"},
@@ -213,6 +216,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 			return nil, err
 		}
 	}
+	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	attachMangaMetadata(result, title, tags)
 	return uniqueChapters(result), nil
 }
 
@@ -345,6 +350,8 @@ func holyMangaChapters(ctx context.Context, client *http.Client, base string, bo
 	if len(chapters) == 0 {
 		return nil, errors.New("no Holy Manga chapter links found")
 	}
+	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	attachMangaMetadata(chapters, title, tags)
 	return chapters, nil
 }
 
@@ -428,7 +435,10 @@ func mangaJarChapters(ctx context.Context, client *http.Client, base string, boo
 			}
 		})
 	}
-	return uniqueChapters(result), nil
+	result = uniqueChapters(result)
+	title, tags := mangaMetadataFromHTML(firstDoc, bookmark.Title)
+	attachMangaMetadata(result, title, tags)
+	return result, nil
 }
 
 func mangaBuddyChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
@@ -471,6 +481,8 @@ func mangaBuddyChapters(ctx context.Context, client *http.Client, base string, b
 	if len(result) == 0 {
 		return nil, errors.New("no MangaBuddy chapter links found in chapter endpoint")
 	}
+	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	attachMangaMetadata(result, title, tags)
 	return uniqueChapters(result), nil
 }
 
@@ -513,7 +525,10 @@ func mangaRawChapters(ctx context.Context, client *http.Client, base string, boo
 			}
 		}
 	})
-	return uniqueChapters(result), nil
+	result = uniqueChapters(result)
+	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	attachMangaMetadata(result, title, tags)
+	return result, nil
 }
 
 func mangaReaderPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
@@ -1166,6 +1181,19 @@ type mangaDexChapterResponse struct {
 	Total int `json:"total"`
 }
 
+type mangaDexMangaMetadataResponse struct {
+	Data struct {
+		Attributes struct {
+			Title map[string]string `json:"title"`
+			Tags  []struct {
+				Attributes struct {
+					Name map[string]string `json:"name"`
+				} `json:"attributes"`
+			} `json:"tags"`
+		} `json:"attributes"`
+	} `json:"data"`
+}
+
 type mangaDexPagesResponse struct {
 	BaseURL string `json:"baseUrl"`
 	Chapter struct {
@@ -1195,6 +1223,7 @@ func (m mangaDexConnector) listChapters(ctx context.Context, client *http.Client
 	if err != nil {
 		return nil, err
 	}
+	metadataTitle, metadataTags := m.loadMangaMetadata(ctx, client, mangaID, bookmark.Title)
 	result := make([]Chapter, 0)
 	for offset := 0; ; offset += 100 {
 		uri, _ := url.Parse(m.apiURL("/chapter"))
@@ -1258,7 +1287,34 @@ func (m mangaDexConnector) listChapters(ctx context.Context, client *http.Client
 			break
 		}
 	}
+	attachMangaMetadata(result, metadataTitle, metadataTags)
 	return uniqueChapters(result), nil
+}
+
+func (m mangaDexConnector) loadMangaMetadata(ctx context.Context, client *http.Client, mangaID, fallbackTitle string) (string, []string) {
+	address := m.apiURL("/manga/") + url.PathEscape(mangaID)
+	var response mangaDexMangaMetadataResponse
+	if err := fetchMangaDexJSON(ctx, client, address, "https://mangadex.org", &response); err != nil {
+		return strings.TrimSpace(fallbackTitle), nil
+	}
+	title := localizedMangaDexTitle(response.Data.Attributes.Title)
+	if title == "" {
+		title = strings.TrimSpace(fallbackTitle)
+	}
+	tags := make([]string, 0, len(response.Data.Attributes.Tags))
+	for _, tag := range response.Data.Attributes.Tags {
+		if name := localizedMangaDexTitle(tag.Attributes.Name); name != "" {
+			tags = append(tags, name)
+		}
+	}
+	return title, tags
+}
+
+func localizedMangaDexTitle(translations map[string]string) string {
+	if english := strings.TrimSpace(translations["en"]); english != "" {
+		return english
+	}
+	return firstLocalizedTitle(translations)
 }
 
 func (m mangaDexConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
