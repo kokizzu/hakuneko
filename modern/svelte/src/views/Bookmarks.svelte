@@ -57,6 +57,23 @@
     return `/manga.html?${params}`;
   }
 
+  function formatDate(value) {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+  }
+
+  function formatBytes(value) {
+    if (!value) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let amount = value;
+    let index = 0;
+    while (amount >= 1024 && index < units.length - 1) {
+      amount /= 1024;
+      index++;
+    }
+    return `${amount.toFixed(index > 0 ? 1 : 0)} ${units[index]}`;
+  }
+
   $: pageCount = Math.max(1, Math.ceil(total / limit));
   onMount(async () => {
     await loadSources();
@@ -86,23 +103,29 @@
         <option value="">All sources</option>
         {#each sources as source}<option value={source.id}>{source.name || source.id} ({source.count})</option>{/each}
       </select>
-      <span class="filterMeta">Page {page} of {pageCount}</span>
+      <div class="pager topPager" aria-label="Bookmark pagination">
+        <button class="quietButton" on:click={() => movePage(page - 1)} disabled={page <= 1 || loading}>Previous</button>
+        <span class="filterMeta">Page {page} of {pageCount}</span>
+        <button class="quietButton" on:click={() => movePage(page + 1)} disabled={page >= pageCount || loading}>Next</button>
+      </div>
     </div>
 
     {#if error}<div class="alert error inlineAlert">{error}</div>{/if}
     <div class="tableWrap">
       <table>
-        <thead><tr><th>Manga</th><th>Source</th><th>Source ID</th><th>Imported</th></tr></thead>
+        <thead><tr><th>Manga</th><th>Source</th><th>Source ID</th><th>Downloaded</th><th>Disk usage</th><th>Imported</th></tr></thead>
         <tbody>
           {#each rows as row}
             <tr>
               <td class="titleCell"><a class="mangaLink" href={mangaURL(row)}>{row.title}</a></td>
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>
               <td><code>{row.mangaId}</code></td>
-              <td class="dateCell">{new Date(row.importedAt).toLocaleDateString()}</td>
+              <td class="usageCell">{(row.downloadedChapters || 0).toLocaleString()} chapters</td>
+              <td class="usageCell">{formatBytes(row.downloadedBytes)}</td>
+              <td class="dateCell">{formatDate(row.importedAt)}</td>
             </tr>
           {:else}
-            <tr><td class="emptyCell" colspan="4">{loading ? 'Loading bookmarks…' : 'No matching bookmarks.'}</td></tr>
+            <tr><td class="emptyCell" colspan="6">{loading ? 'Loading bookmarks…' : 'No matching bookmarks.'}</td></tr>
           {/each}
         </tbody>
       </table>

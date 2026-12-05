@@ -4,13 +4,15 @@ This Go service reads the existing HakuNeko bookmarks and settings without modif
 
 ## Automatic chapter updates
 
-The scanner starts when the app opens and repeats every 24 hours by default. It checks supported bookmarked manga for English and Indonesian chapters, downloads chapters added after the first scan as CBZ files, and skips chapters already downloaded. The first scan records each manga's current chapters as a baseline; it does not backfill older chapters automatically.
+The scanner starts when the app opens and repeats every 24 hours by default. It checks supported bookmarked manga for English and Indonesian chapters and saves every chapter that is not already downloaded to a persistent SQLite queue. This includes chapters found on the first scan, so an existing bookmark library is backfilled automatically. Later scans add new chapters to the same queue; already downloaded chapters are skipped.
+
+The queue worker resumes queued work after an app restart, restores interrupted downloads, and selects the next chapter from the next connector in round-robin order. The Overview shows the active manga/chapter, page-by-page progress, queued and failed totals, a searchable queue with retry actions, and free space on the download filesystem. Bookmarks show each title's downloaded chapter count and on-disk size.
 
 When every attempted manga on one connector fails to list chapters, that connector is skipped for 336 hours (14 days) before another retry. A successful chapter-list check prevents that cooldown. Set `HAKUNEKO_CONNECTOR_RETRY_HOURS` to change the delay; `0` disables connector cooldowns, while an invalid or negative value uses the 336-hour default. Scan progress reports how many bookmarks were deferred.
 
-The dashboard shows scan progress and errors. Connector coverage is available from the small info icon beside **Automatic download**; hover or focus it to see the supported count and connectors that are not scanned yet. Use **Scan bookmarks now** to start an additional scan.
+The dashboard shows scan progress and errors. Connector coverage is available from the small info icon beside **Automatic download**; hover or focus it to see the supported count and connectors that are not scanned yet. The queue table can search by title, chapter, source, language, or failure text. Use **Scan bookmarks now** to start an additional scan.
 
-In **Bookmarks**, select a manga title to open its chapter list. Supported sources show their current chapters; downloaded chapters remain visible even when the source connector is unsupported or unavailable. Download an English or Indonesian chapter from that page, or select **Read** to open a downloaded CBZ in the built-in page reader. The reader supports previous/next buttons and the left/right or Page Up/Page Down keys. It reads image pages directly from the indexed archive without extracting the archive to disk.
+In **Bookmarks**, select a manga title to open its chapter list. Supported sources show their current chapters; downloaded chapters remain visible even when the source connector is unsupported or unavailable. Queued and currently downloading chapters are marked there and update without reloading the source. Filter by title, language, or regular expression; sort chapter titles; queue all matching downloads; or preview an available chapter before downloading it. Mark a chapter as the last read; that marker persists in the browser for the selected manga. The reader supports live source previews and downloaded CBZ files, previous/next page and chapter navigation, single-page or vertical scrolling, page sizing and spacing controls, and the left/right or Page Up/Page Down keys. Downloaded pages are read directly from the indexed archive without extracting it to disk.
 
 The source pill in the library also shows connector history when available: `!` has one tooltip line per error category, and `✓` shows successful chapter-list checks. Each line contains the last local date and time, occurrence count, and error category or `OK`.
 
@@ -28,6 +30,20 @@ make verify-browser
 ```
 
 `verify-http` checks the local endpoints using an isolated temporary library. `verify-browser` starts an isolated app with a temporary bookmark and CBZ, waits for its automatic startup scan, and checks the dashboard, library health indicators, chapter list, and reader in a headless Chromium/Chrome or Firefox browser available on `PATH`. It does not use the personal library or download directory.
+
+![Overview page with source health and queued chapter counts](docs/screenshots/overview.png)
+
+The screenshot uses an isolated fixture library. The Overview shows the live page progress, searchable persistent queue, retryable failures, disk free space, and scan totals. Source coverage summarizes connectors as broken only, both successful and broken, successful only, or never checked.
+
+The manga page reports downloaded, total, and not-downloaded chapter counts. It keeps a separate SQLite cache of the last successful source chapter list, so previously known chapters remain visible when a connector is temporarily unavailable; cached-only chapters are not queued until the live source can be checked again. Existing downloads are indexed on startup and used to avoid duplicate queue entries.
+
+![Manga page with compact chapter rows, availability, and read/download actions](docs/screenshots/manga.png)
+
+Settings exposes the connector retry cooldown in hours. It defaults to 336 hours (14 days); setting it to 0 disables the cooldown. Changing this value also adjusts active connector cooldowns.
+
+To review all recorded connector error categories for a running local app, run `make report-connector-errors`.
+
+For a comparison with the original interface and the remaining Go rewrite gaps, see [upstream feature coverage](docs/upstream-feature-parity.md).
 
 Run `make web` to start the app locally at `http://127.0.0.1:4077`. The app serves its Svelte multi-page interface and uses the Go library database.
 

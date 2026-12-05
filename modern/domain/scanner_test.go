@@ -36,6 +36,57 @@ func (c fixtureConnector) ListPages(context.Context, *http.Client, Chapter) ([]P
 	return []Page{{URL: c.pageURL}}, nil
 }
 
+func TestScannerQueuesSelectedChaptersAndPreviewsLivePages(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	legacy := []byte(`[{"title":{"connector":"Fixture","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	chapters := []Chapter{
+		{ID: "en-1", Title: "Chapter 1", Language: "en"},
+		{ID: "id-1", Title: "Bab 1", Language: "id"},
+		{ID: "ja-1", Title: "第1話", Language: "ja"},
+	}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.connectors = map[string]Connector{"fixture": fixtureConnector{pageURL: "https://images.example/page-1.jpg", chapters: &chapters}}
+
+	queued, err := scanner.QueueMangaChapters(ctx, bookmark, []string{"en-1", "id-1", "ja-1", "missing", "en-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued != 2 {
+		t.Fatalf("queued count = %d, want 2", queued)
+	}
+	states, err := store.ListChapterQueueStates(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if states["en-1"].State != "queued" || states["id-1"].State != "queued" {
+		t.Fatalf("selected chapter states = %+v", states)
+	}
+	if _, found := states["ja-1"]; found {
+		t.Fatalf("unsupported language was queued: %+v", states["ja-1"])
+	}
+	queued, err = scanner.QueueMangaChapters(ctx, bookmark, []string{"en-1", "id-1"})
+	if err != nil || queued != 0 {
+		t.Fatalf("duplicate enqueue = %d, %v; want 0, nil", queued, err)
+	}
+
+	chapter, pages, err := scanner.PreviewMangaChapter(ctx, bookmark, "en-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chapter.ID != "en-1" || len(pages) != 1 || pages[0].URL != "https://images.example/page-1.jpg" {
+		t.Fatalf("preview = chapter %+v, pages %+v", chapter, pages)
+	}
+}
+
 func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
@@ -68,15 +119,20 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.State != "complete" || status.Checked != 1 || status.Total != 1 || status.Queued != 0 || status.Errors != 0 {
+	if status.State != "complete" || status.Checked != 1 || status.Total != 1 || status.Queued != 2 || status.Errors != 0 {
 		t.Fatalf("first scan status = %+v", status)
 	}
 	summary, err := store.Summary(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.DownloadedChapters != 0 {
-		t.Fatalf("first scan downloaded chapter count = %d, want 0", summary.DownloadedChapters)
+	if summary.DownloadedChapters != 2 {
+		t.Fatalf("first scan downloaded chapter count = %d, want 2", summary.DownloadedChapters)
+	}
+	for _, title := range []string{"Chapter 1 (en).cbz", "Chapter 1 (id).cbz"} {
+		if _, err := os.Stat(filepath.Join(directory, "Alpha", title)); err != nil {
+			t.Fatalf("backfilled archive %s missing: %v", title, err)
+		}
 	}
 	chapters = append(chapters,
 		Chapter{ID: "en-2", Title: "Chapter 2 (en)", Language: "english"},
@@ -96,8 +152,8 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.DownloadedChapters != 2 {
-		t.Fatalf("downloaded chapter count = %d, want 2", summary.DownloadedChapters)
+	if summary.DownloadedChapters != 4 {
+		t.Fatalf("downloaded chapter count = %d, want 4", summary.DownloadedChapters)
 	}
 	for _, title := range []string{"Chapter 2 (en).cbz", "Chapter 2 (id).cbz"} {
 		path := filepath.Join(directory, "Alpha", title)

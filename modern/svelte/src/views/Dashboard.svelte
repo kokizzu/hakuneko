@@ -1,11 +1,43 @@
 <script>
   import { onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
+  import ConnectorHealth from './ConnectorHealth.svelte';
 
   let status = null;
   let error = '';
   let loading = true;
   let scanStarting = false;
+  let queueItems = [];
+  let queueCounts = { pending: 0, downloading: 0, failed: 0 };
+  let queueQuery = '';
+  let queuePage = 1;
+  let queueTotal = 0;
+  let queueLoading = false;
+  let queueError = '';
+  let queueDebounce;
+  const queueLimit = 25;
+
+  function summarizeConnectorHealth(sources, outcomes) {
+    const stateByConnector = new Map();
+    for (const outcome of outcomes) {
+      const state = stateByConnector.get(outcome.connector) || { error: false, ok: false };
+      if (outcome.outcome === 'error') state.error = true;
+      if (outcome.outcome === 'ok') state.ok = true;
+      stateByConnector.set(outcome.connector, state);
+    }
+    const counts = { brokenOnly: 0, brokenAndSuccessful: 0, successfulOnly: 0, neverChecked: 0 };
+    for (const source of sources) {
+      const state = stateByConnector.get(source.id);
+      if (!state) counts.neverChecked++;
+      else if (state.error && state.ok) counts.brokenAndSuccessful++;
+      else if (state.error) counts.brokenOnly++;
+      else if (state.ok) counts.successfulOnly++;
+      else counts.neverChecked++;
+    }
+    return counts;
+  }
+
+  $: sourceHealth = summarizeConnectorHealth(status?.bookmarks?.byConnector || [], status?.connectorOutcomes || []);
 
   $: coverageTooltip = status
     ? [
@@ -29,6 +61,62 @@
     }
   }
 
+  async function refreshQueue() {
+    queueError = '';
+    queueLoading = true;
+    try {
+      const params = new URLSearchParams({ q: queueQuery, page: String(queuePage), limit: String(queueLimit) });
+      const response = await fetch(`/api/queue?${params}`);
+      if (!response.ok) throw new Error(`Queue request failed (${response.status})`);
+      const result = await response.json();
+      queueItems = result.items || [];
+      queueTotal = result.total || 0;
+      queueCounts = result.counts || queueCounts;
+    } catch (cause) {
+      queueError = cause.message || String(cause);
+    } finally {
+      queueLoading = false;
+    }
+  }
+
+  function queueFilterChanged() {
+    queuePage = 1;
+    clearTimeout(queueDebounce);
+    queueDebounce = setTimeout(refreshQueue, 180);
+  }
+
+  function formatBytes(value) {
+    if (!value) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let amount = value;
+    let index = 0;
+    while (amount >= 1024 && index < units.length - 1) {
+      amount /= 1024;
+      index++;
+    }
+    return `${amount.toFixed(index > 0 ? 1 : 0)} ${units[index]}`;
+  }
+
+  function queueMangaURL(item) {
+    const params = new URLSearchParams({ connector: item.connector, mangaId: item.mangaId });
+    return `/manga.html?${params}`;
+  }
+
+  async function retryQueueItem(item) {
+    queueError = '';
+    try {
+      const response = await fetch('/api/queue/retry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connector: item.connector, mangaId: item.mangaId, chapterId: item.chapterId }),
+      });
+      if (!response.ok) throw new Error(`Retry request failed (${response.status})`);
+      await Promise.all([refresh(), refreshQueue()]);
+    } catch (cause) {
+      queueError = cause.message || String(cause);
+    }
+  }
+
   async function startScan() {
     scanStarting = true;
     error = '';
@@ -45,11 +133,21 @@
 
   onMount(() => {
     refresh();
+    refreshQueue();
     const timer = setInterval(() => {
-      if (status?.scan.state === 'running') refresh();
-    }, 2500);
-    return () => clearInterval(timer);
+      refresh();
+      refreshQueue();
+    }, 1800);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(queueDebounce);
+    };
   });
+
+  $: queuePageCount = Math.max(1, Math.ceil(queueTotal / queueLimit));
+  $: downloadProgress = status?.download?.pagesTotal
+    ? Math.min(100, (status.download.pagesDone / status.download.pagesTotal) * 100)
+    : 0;
 </script>
 
 <svelte:head>
@@ -86,12 +184,17 @@
       <article class="metricCard">
         <span class="metricLabel">Sources</span>
         <strong>{status.bookmarks.connectors.toLocaleString()}</strong>
-        <small>Connector IDs present in the bookmark library</small>
+        <small>Broken only {sourceHealth.brokenOnly} · Both {sourceHealth.brokenAndSuccessful} · Successful only {sourceHealth.successfulOnly} · Never checked {sourceHealth.neverChecked}</small>
       </article>
       <article class="metricCard">
         <span class="metricLabel">Downloaded chapters indexed</span>
         <strong>{status.bookmarks.downloadedChapters.toLocaleString()}</strong>
         <small>Existing files protected from duplicate downloads</small>
+      </article>
+      <article class="metricCard">
+        <span class="metricLabel">Download space free</span>
+        <strong>{status.diskUsage?.error ? 'Unavailable' : formatBytes(status.diskUsage?.filesystemFreeBytes || 0)}</strong>
+        <small title={status.diskUsage?.error || ''}>{status.diskUsage?.error || `${formatBytes(status.diskUsage?.downloadedBytes || 0)} in ${status.bookmarks.downloadedChapters.toLocaleString()} indexed chapters`}</small>
       </article>
       <article class="metricCard">
         <span class="metricLabel">Chapter scan</span>
@@ -107,12 +210,63 @@
       </div>
       <div class="scanProgressText">
         <span>{status.scan.checked.toLocaleString()} / {status.scan.total.toLocaleString()} bookmarks checked</span>
-        <span>{status.scan.errors.toLocaleString()} errors · {status.scannerCoverage.unsupported.toLocaleString()} unsupported · {status.scan.deferred.toLocaleString()} retry deferred</span>
+        <span>{status.scan.errors.toLocaleString()} errors · {status.scan.queued.toLocaleString()} queued · {status.scannerCoverage.unsupported.toLocaleString()} unsupported · {status.scan.deferred.toLocaleString()} retry deferred</span>
       </div>
       <div class="progressTrack" role="progressbar" aria-valuenow={status.scan.checked} aria-valuemin="0" aria-valuemax={Math.max(status.scan.total, 1)}>
         <span style={`width: ${status.scan.total ? Math.min(100, (status.scan.checked / status.scan.total) * 100) : 0}%`}></span>
       </div>
       {#if status.scan.lastError}<p class="scanLastError">Latest error: {status.scan.lastError}</p>{/if}
+    </section>
+
+    <section class="card queueCard" aria-label="Automatic download queue">
+      <div class="sectionTitle">
+        <div><p class="eyebrow">PERSISTED IN SQLITE</p><h2>Download queue</h2></div>
+        <span class="queueCounts">{queueCounts.pending.toLocaleString()} queued · {queueCounts.downloading.toLocaleString()} downloading · {queueCounts.failed.toLocaleString()} failed</span>
+      </div>
+      {#if status.download?.active}
+        <div class="currentDownload" data-testid="current-download">
+          <div class="currentDownloadHeading">
+            <div><strong>{status.download.mangaTitle}</strong><span>{status.download.chapterTitle} · {status.download.language.toUpperCase()} · {status.download.phase}</span></div>
+            <strong>{status.download.pagesTotal ? `${status.download.pagesDone}/${status.download.pagesTotal} pages` : 'Preparing'}</strong>
+          </div>
+          <div class="progressTrack downloadPageProgress" role="progressbar" aria-label="Chapter page download progress" aria-valuenow={status.download.pagesDone} aria-valuemin="0" aria-valuemax={Math.max(status.download.pagesTotal, 1)}>
+            <span style={`width: ${downloadProgress}%`}></span>
+          </div>
+        </div>
+      {:else}
+        <p class="queueIdle">No chapter is downloading now. Queued work stays in SQLite and resumes when the app starts.</p>
+      {/if}
+      <div class="queueToolbar">
+        <label class="searchBox"><span>⌕</span><input bind:value={queueQuery} on:input={queueFilterChanged} placeholder="Search title, chapter, source, language, or error" aria-label="Search download queue" /></label>
+        <span class="filterMeta">{queueTotal.toLocaleString()} matching items</span>
+      </div>
+      {#if queueError}<div class="alert error inlineAlert">{queueError}</div>{/if}
+      <div class="tableWrap queueTableWrap">
+        <table class="queueTable">
+          <thead><tr><th>Manga</th><th>Chapter</th><th>Source</th><th>State</th><th>Details</th></tr></thead>
+          <tbody>
+            {#each queueItems as item}
+              <tr>
+                <td class="titleCell"><a class="mangaLink" href={queueMangaURL(item)}>{item.mangaTitle}</a></td>
+                <td>{item.title} <span class="languagePill">{item.language.toUpperCase()}</span></td>
+                <td><span class="sourcePill">{item.connector}</span></td>
+                <td><span class="queueState {item.state}">{item.state === 'error' ? 'Failed' : item.state}</span></td>
+                <td class="queueDetails">{#if item.error}<span title={item.error}>{item.error}</span><button class="quietButton retryButton" on:click={() => retryQueueItem(item)}>Retry</button>{:else}<span class="mutedLabel">—</span>{/if}</td>
+              </tr>
+            {:else}
+              <tr><td class="emptyCell" colspan="5">{queueLoading ? 'Loading queue…' : queueQuery ? 'No matching queue items.' : 'The persistent queue is empty.'}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      <footer class="tableFooter queueFooter">
+        <span>Showing {queueItems.length ? ((queuePage - 1) * queueLimit + 1).toLocaleString() : 0}–{Math.min(queuePage * queueLimit, queueTotal).toLocaleString()} of {queueTotal.toLocaleString()}</span>
+        <div class="pager">
+          <button class="quietButton" on:click={() => { queuePage--; refreshQueue(); }} disabled={queuePage <= 1 || queueLoading}>Previous</button>
+          <span class="filterMeta">Page {queuePage} of {queuePageCount}</span>
+          <button class="quietButton" on:click={() => { queuePage++; refreshQueue(); }} disabled={queuePage >= queuePageCount || queueLoading}>Next</button>
+        </div>
+      </footer>
     </section>
 
     <section class="contentGrid">
@@ -126,7 +280,7 @@
             {#each (status.bookmarks.byConnector || []).slice(0, 10) as source}
               <div class="sourceRow">
                 <div class="sourceDetails">
-                  <strong>{source.name || source.id}</strong>
+                  <div class="sourceName"><strong>{source.name || source.id}</strong><ConnectorHealth connector={source.id} outcomes={status.connectorOutcomes || []} /></div>
                   <span>{source.id}</span>
                 </div>
                 <div class="sourceCount">{source.count.toLocaleString()}</div>

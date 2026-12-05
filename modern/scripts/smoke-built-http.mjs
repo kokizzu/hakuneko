@@ -68,12 +68,27 @@ try {
   assert.equal(bookmarks.status, 200);
   assert.match(await bookmarks.text(), /\/assets\/bookmarks\.js/);
 
+  const queueResponse = await fetch(`${address}/api/queue?q=chapter`);
+  assert.equal(queueResponse.status, 200);
+  const queue = await queueResponse.json();
+  assert.ok(Array.isArray(queue.items));
+  assert.equal(typeof queue.counts.pending, 'number');
+  assert.equal(typeof queue.counts.downloading, 'number');
+  assert.equal(typeof queue.counts.failed, 'number');
+  const queueStates = await fetch(`${address}/api/manga/queue-status?connector=fixture&mangaId=missing`);
+  assert.equal(queueStates.status, 200);
+  assert.deepEqual((await queueStates.json()).items, {});
+  const bookmarkPage = await (await fetch(`${address}/api/bookmarks?limit=1`)).json();
+  assert.equal(typeof bookmarkPage.items[0].downloadedBytes, 'number');
+  assert.equal(typeof bookmarkPage.items[0].downloadedChapters, 'number');
+
   console.log(JSON.stringify({
     address,
     databaseMode: status.databaseMode,
     bookmarks: status.bookmarks.bookmarks,
     registered: status.scannerCoverage.supported,
     unsupported: status.scannerCoverage.unsupported,
+    queue: queue.counts,
     pages: ['/', '/bookmarks.html'],
   }));
 } finally {

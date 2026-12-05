@@ -11,11 +11,13 @@ import (
 )
 
 type Bookmark struct {
-	Connector     string    `json:"connector"`
-	ConnectorName string    `json:"connectorName"`
-	MangaID       string    `json:"mangaId"`
-	Title         string    `json:"title"`
-	ImportedAt    time.Time `json:"importedAt"`
+	Connector          string    `json:"connector"`
+	ConnectorName      string    `json:"connectorName"`
+	MangaID            string    `json:"mangaId"`
+	Title              string    `json:"title"`
+	ImportedAt         time.Time `json:"importedAt"`
+	DownloadedBytes    int64     `json:"downloadedBytes"`
+	DownloadedChapters int       `json:"downloadedChapters"`
 }
 
 type ExistingChapter struct {

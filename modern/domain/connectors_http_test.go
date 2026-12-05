@@ -23,7 +23,7 @@ func TestFetchJSONExplainsHTMLVerificationResponse(t *testing.T) {
 	if err == nil {
 		t.Fatal("fetchJSON accepted an HTML verification page")
 	}
-	for _, expected := range []string{"HTML page instead of JSON", "browser verification"} {
+	for _, expected := range []string{"HTML page instead of JSON", "edge challenge"} {
 		if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(expected)) {
 			t.Errorf("fetchJSON error %q does not contain %q", err, expected)
 		}

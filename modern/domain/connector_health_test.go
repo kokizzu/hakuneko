@@ -91,7 +91,12 @@ func TestScannerCoolsDownConnectorOnlyWhenEveryBookmarkProbeFails(t *testing.T) 
 	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
 		t.Fatal(err)
 	}
-	connector := &connectorHealthFixture{failFor: map[string]error{
+	pageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("fixture-page"))
+	}))
+	defer pageServer.Close()
+	connector := &connectorHealthFixture{pageURL: pageServer.URL, failFor: map[string]error{
 		"alpha": errors.New("no such host"),
 		"beta":  errors.New("no such host"),
 	}}

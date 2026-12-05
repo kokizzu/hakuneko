@@ -27,6 +27,7 @@ type Server struct {
 	webDir       string
 	databasePath string
 	downloadDir  string
+	diskUsage    diskUsageCache
 }
 
 func New(store *model.Store, library *domain.Library, scanner *domain.Scanner, webDir, databasePath, downloadDir string) *Server {
@@ -36,8 +37,14 @@ func New(store *model.Store, library *domain.Library, scanner *domain.Scanner, w
 func (s *Server) App() *fiber.App {
 	app := fiber.New(fiber.Config{DisableStartupMessage: true, AppName: "HakuNeko Go"})
 	app.Get("/api/status", s.getStatus)
+	app.Get("/api/queue", s.getQueue)
+	app.Post("/api/queue/retry", s.retryQueueItem)
+	app.Get("/api/settings", s.getSettings)
+	app.Put("/api/settings", s.updateSettings)
 	app.Get("/api/bookmarks", s.getBookmarks)
 	app.Get("/api/manga/chapters", s.getMangaChapters)
+	app.Get("/api/manga/queue-status", s.getMangaQueueStatus)
+	app.Post("/api/manga/queue-chapters", s.queueMangaChapters)
 	app.Post("/api/manga/download", s.downloadMangaChapter)
 	app.Get("/api/reader/pages", s.getReaderPages)
 	app.Get("/api/reader/page", s.getReaderPage)
@@ -70,7 +77,15 @@ func (s *Server) getStatus(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
-	message := fmt.Sprintf("Automatic scans check English and Indonesian chapters from %d bookmarked manga. The first scan records the current chapters as a baseline; later scans download chapters added after that baseline. %d bookmarks use connectors still being ported.", supported, unsupported)
+	queue, err := s.store.QueueCounts(ctx)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	disk, _, err := s.downloadUsage(ctx)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	message := fmt.Sprintf("Automatic scans check English and Indonesian chapters from %d bookmarked manga. Missing chapters are saved in the local queue and downloaded in connector round-robin order. %d bookmarks use connectors still being ported.", supported, unsupported)
 	return c.JSON(fiber.Map{
 		"app":               "HakuNeko Go",
 		"databaseMode":      "go-only",
@@ -79,11 +94,81 @@ func (s *Server) getStatus(c *fiber.Ctx) error {
 		"bookmarkSource":    s.library.BookmarkSource(),
 		"bookmarks":         summary,
 		"scan":              scan,
+		"queue":             queue,
+		"download":          s.scanner.CurrentDownload(),
+		"diskUsage":         disk,
 		"scannerAvailable":  supported > 0,
 		"scannerMessage":    message,
 		"scannerCoverage":   fiber.Map{"supported": supported, "unsupported": unsupported, "unsupportedSources": unsupportedSources},
 		"connectorOutcomes": connectorOutcomes,
 	})
+}
+
+func (s *Server) getQueue(c *fiber.Ctx) error {
+	page := c.QueryInt("page", 1)
+	if page < 1 {
+		page = 1
+	}
+	limit := c.QueryInt("limit", 50)
+	if limit < 1 || limit > 500 {
+		limit = 50
+	}
+	items, total, err := s.store.SearchDownloadQueue(c.Context(), c.Query("q"), limit, (page-1)*limit)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	counts, err := s.store.QueueCounts(c.Context())
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(fiber.Map{"items": items, "total": total, "page": page, "limit": limit, "counts": counts})
+}
+
+func (s *Server) retryQueueItem(c *fiber.Ctx) error {
+	var request struct {
+		Connector string `json:"connector"`
+		MangaID   string `json:"mangaId"`
+		ChapterID string `json:"chapterId"`
+	}
+	if err := c.BodyParser(&request); err != nil || request.Connector == "" || request.MangaID == "" || request.ChapterID == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "connector, mangaId, and chapterId are required")
+	}
+	retried, err := s.store.RetryFailedChapter(c.Context(), request.Connector, request.MangaID, request.ChapterID)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	if !retried {
+		return fiber.NewError(fiber.StatusConflict, "chapter is no longer in the failed queue")
+	}
+	return c.JSON(fiber.Map{"retried": true})
+}
+
+func (s *Server) getSettings(c *fiber.Ctx) error {
+	hours, found, err := s.store.ConnectorRetryHours(c.Context())
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	if !found {
+		hours = int(s.scanner.ConnectorRetryDelay() / time.Hour)
+	}
+	return c.JSON(fiber.Map{"connectorRetryHours": hours})
+}
+
+func (s *Server) updateSettings(c *fiber.Ctx) error {
+	var request struct {
+		ConnectorRetryHours *int `json:"connectorRetryHours"`
+	}
+	if err := c.BodyParser(&request); err != nil || request.ConnectorRetryHours == nil {
+		return fiber.NewError(fiber.StatusBadRequest, "connectorRetryHours is required")
+	}
+	if *request.ConnectorRetryHours < 0 || *request.ConnectorRetryHours > 24*365 {
+		return fiber.NewError(fiber.StatusBadRequest, "connectorRetryHours must be between 0 and 8760")
+	}
+	if err := s.store.SetConnectorRetryHours(c.Context(), *request.ConnectorRetryHours); err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	s.scanner.SetConnectorRetryDelay(time.Duration(*request.ConnectorRetryHours) * time.Hour)
+	return c.JSON(fiber.Map{"connectorRetryHours": *request.ConnectorRetryHours})
 }
 
 func (s *Server) startScan(c *fiber.Ctx) error {
@@ -113,6 +198,17 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
+	_, usage, err := s.downloadUsage(c.Context())
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	for index := range items {
+		item := &items[index]
+		if measured, found := usage[downloadUsageKey(item.Connector, item.MangaID)]; found {
+			item.DownloadedBytes = measured.Bytes
+			item.DownloadedChapters = measured.Chapters
+		}
+	}
 	return c.JSON(fiber.Map{"items": items, "total": total, "page": page, "limit": limit})
 }
 
@@ -123,6 +219,8 @@ type mangaChapterResponse struct {
 	TitleKey     string `json:"titleKey"`
 	Downloaded   bool   `json:"downloaded"`
 	Downloadable bool   `json:"downloadable"`
+	QueueState   string `json:"queueState,omitempty"`
+	QueueError   string `json:"queueError,omitempty"`
 }
 
 func (s *Server) getMangaChapters(c *fiber.Ctx) error {
@@ -143,16 +241,39 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
+	cached, err := s.store.ListCachedChapters(ctx, connector, mangaID)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	queueStates, err := s.store.ListChapterQueueStates(ctx, connector, mangaID)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
 	localByKey := make(map[string]model.DownloadedChapter, len(downloaded))
 	for _, chapter := range downloaded {
 		localByKey[chapter.TitleKey] = chapter
 	}
-	chapters := make([]mangaChapterResponse, 0, len(downloaded))
+	chapters := make([]mangaChapterResponse, 0, len(cached)+len(downloaded))
 	seen := make(map[string]bool, len(downloaded))
 	sourceError := ""
 	remote, sourceErr := s.scanner.ListMangaChapters(ctx, bookmark)
 	if sourceErr != nil {
 		sourceError = sourceErr.Error()
+		for _, chapter := range cached {
+			titleKey := domain.ChapterTitleKey(chapter.Title, chapter.Language)
+			if titleKey == "" {
+				continue
+			}
+			_, isDownloaded := localByKey[titleKey]
+			if isDownloaded {
+				seen[titleKey] = true
+			}
+			chapters = append(chapters, mangaChapterResponse{
+				ID: chapter.ID, Title: chapter.Title, Language: chapter.Language, TitleKey: titleKey,
+				Downloaded: isDownloaded, Downloadable: false,
+				QueueState: queueStates[chapter.ID].State, QueueError: queueStates[chapter.ID].Error,
+			})
+		}
 	} else {
 		for _, chapter := range remote {
 			if strings.TrimSpace(chapter.Title) == "" {
@@ -169,7 +290,9 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			}
 			chapters = append(chapters, mangaChapterResponse{
 				ID: chapter.ID, Title: chapter.Title, Language: language, TitleKey: titleKey,
-				Downloaded: isDownloaded, Downloadable: chapter.ID != "" && (language == "en" || language == "id"),
+				Downloaded:   isDownloaded,
+				Downloadable: chapter.ID != "" && (language == "en" || language == "id") && !isDownloaded && queueStates[chapter.ID].State != "queued" && queueStates[chapter.ID].State != "downloading",
+				QueueState:   queueStates[chapter.ID].State, QueueError: queueStates[chapter.ID].Error,
 			})
 		}
 	}
@@ -178,7 +301,60 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			chapters = append(chapters, mangaChapterResponse{Title: chapter.Title, TitleKey: chapter.TitleKey, Downloaded: true})
 		}
 	}
-	return c.JSON(fiber.Map{"bookmark": bookmark, "chapters": chapters, "sourceError": sourceError})
+	downloadedCount := 0
+	for _, chapter := range chapters {
+		if chapter.Downloaded {
+			downloadedCount++
+		}
+	}
+	return c.JSON(fiber.Map{
+		"bookmark": bookmark, "chapters": chapters, "sourceError": sourceError,
+		"cacheUsed": sourceErr != nil && len(cached) > 0, "total": len(chapters),
+		"downloadedCount": downloadedCount, "availableCount": len(chapters) - downloadedCount,
+	})
+}
+
+func (s *Server) getMangaQueueStatus(c *fiber.Ctx) error {
+	connector, mangaID := c.Query("connector"), c.Query("mangaId")
+	if connector == "" || mangaID == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "connector and mangaId are required")
+	}
+	states, err := s.store.ListChapterQueueStates(c.Context(), connector, mangaID)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(fiber.Map{"items": states})
+}
+
+func (s *Server) queueMangaChapters(c *fiber.Ctx) error {
+	var request struct {
+		Connector  string   `json:"connector"`
+		MangaID    string   `json:"mangaId"`
+		ChapterIDs []string `json:"chapterIds"`
+	}
+	if err := c.BodyParser(&request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid chapter queue request")
+	}
+	if request.Connector == "" || request.MangaID == "" || len(request.ChapterIDs) == 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "connector, mangaId, and chapterIds are required")
+	}
+	if len(request.ChapterIDs) > 1000 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "a single request can queue at most 1000 chapters")
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 45*time.Second)
+	defer cancel()
+	bookmark, err := s.store.GetBookmark(ctx, request.Connector, request.MangaID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
+	}
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	queued, err := s.scanner.QueueMangaChapters(ctx, bookmark, request.ChapterIDs)
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadGateway, err.Error())
+	}
+	return c.JSON(fiber.Map{"queued": queued, "requested": len(request.ChapterIDs)})
 }
 
 func (s *Server) downloadMangaChapter(c *fiber.Ctx) error {
@@ -210,6 +386,30 @@ func (s *Server) downloadMangaChapter(c *fiber.Ctx) error {
 }
 
 func (s *Server) getReaderPages(c *fiber.Ctx) error {
+	if chapterID := c.Query("chapterId"); chapterID != "" {
+		connector, mangaID := c.Query("connector"), c.Query("mangaId")
+		if connector == "" || mangaID == "" {
+			return fiber.NewError(fiber.StatusBadRequest, "connector and mangaId are required for a live preview")
+		}
+		ctx, cancel := context.WithTimeout(c.Context(), 45*time.Second)
+		defer cancel()
+		bookmark, err := s.store.GetBookmark(ctx, connector, mangaID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
+		}
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+		}
+		chapter, sourcePages, err := s.scanner.PreviewMangaChapter(ctx, bookmark, chapterID)
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadGateway, err.Error())
+		}
+		pages := make([]fiber.Map, 0, len(sourcePages))
+		for index, page := range sourcePages {
+			pages = append(pages, fiber.Map{"index": index, "url": page.URL})
+		}
+		return c.JSON(fiber.Map{"title": chapter.Title, "pages": pages, "live": true})
+	}
 	chapter, archive, err := s.readerArchive(c)
 	if err != nil {
 		return err

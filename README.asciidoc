@@ -64,14 +64,16 @@ HakuNeko was made to help users downloading media for circumstances that require
 The philosophy is ad-hoc consumption, get it when you going to read/watch it.
 It is not meant to be a mass downloader to stock up thousands of chapters that are just collected and will probably never be read.
 
+This fork also contains a Go/Svelte implementation in link:modern/README.md[modern/]. The current web interface is shown here; the legacy Electron screenshots have been replaced with screenshots of the active implementation.
+
 [.clearfix]
 --
 [.center]
-image::screenshot-pages.png[link=screenshot-pages.png, width=720, title="HakuNeko - Chapter Page Preview", window=_blank]
+image::../modern/docs/screenshots/overview.png[link=modern/docs/screenshots/overview.png, width=900, title="HakuNeko Go - Overview", window=_blank]
 
 {nbsp} +
 
-image::screenshot-video.png[link=screenshot-video.png, width=720, title="HakuNeko - Anime Playback", window=_blank]
+image::../modern/docs/screenshots/manga.png[link=modern/docs/screenshots/manga.png, width=900, title="HakuNeko Go - Manga chapter list", window=_blank]
 --
 
 ---

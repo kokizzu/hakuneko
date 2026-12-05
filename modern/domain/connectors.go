@@ -67,7 +67,7 @@ func NewConnectors() map[string]Connector {
 		"hiperdex":             siteConnector{id: "hiperdex", base: "https://hiperdex.com", kind: "wordpress", defaultLanguage: "en"},
 		"komiku":               siteConnector{id: "komiku", base: "https://komiku.id", kind: "komiku", defaultLanguage: "id"},
 		"mangatown":            siteConnector{id: "mangatown", base: "https://www.mangatown.com", kind: "mangatown", defaultLanguage: "en"},
-		"asurascans":           siteConnector{id: "asurascans", base: "https://asuratoon.com", kind: "mangastream", defaultLanguage: "en"},
+		"asurascans":           siteConnector{id: "asurascans", base: "https://asuracomic.net", kind: "asura", defaultLanguage: "en"},
 		"1stkissmanhua":        siteConnector{id: "1stkissmanhua", base: "https://1stkissmanhua.com", kind: "wordpress", defaultLanguage: "en"},
 		"365manga":             siteConnector{id: "365manga", base: "https://365manga.com", kind: "wordpress", defaultLanguage: "en"},
 		"allporncomic":         siteConnector{id: "allporncomic", base: "https://allporncomic.com", kind: "wordpress", defaultLanguage: "en"},
@@ -112,6 +112,10 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return mangaBuddyChapters(ctx, client, c.base, bookmark)
 	case "mangaraw":
 		return mangaRawChapters(ctx, client, c.base, bookmark)
+	case "asura":
+		return asuraChapters(ctx, client, c.base, bookmark)
+	case "mangahere":
+		return mangaHereChapters(ctx, client, c.base, bookmark)
 	}
 	uri, err := siteURL(c.base, bookmark.MangaID)
 	if err != nil {
@@ -248,6 +252,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
 			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasAncestorClass(node, "page-in") && hasAncestorName(node, "section")
 		})
+	case "asura":
+		return asuraPages(ctx, client, c.base, chapter.ID)
 	case "mangabuddy":
 		return mangaBuddyPages(ctx, client, c.base, chapter.ID)
 	case "comicextra":
@@ -961,7 +967,7 @@ var (
 )
 
 func mangaHerePages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
-	doc, err := fetchHTML(ctx, client, chapterURL, base)
+	doc, err := fetchMangaHereHTML(ctx, client, chapterURL, base)
 	if err != nil {
 		return nil, err
 	}
@@ -1125,9 +1131,21 @@ func (c comicKConnector) ListPages(ctx context.Context, client *http.Client, cha
 	return pages, nil
 }
 
-type mangaDexConnector struct{}
+type mangaDexConnector struct {
+	apiBase string
+}
 
 func (mangaDexConnector) ID() string { return "mangadex" }
+
+const mangaDexUserAgent = "HakuNeko-Modern/1.0 (+https://github.com/kokizzu/Hakuneko)"
+
+func (m mangaDexConnector) apiURL(path string) string {
+	base := strings.TrimRight(m.apiBase, "/")
+	if base == "" {
+		base = "https://api.mangadex.org"
+	}
+	return base + path
+}
 
 type mangaDexChapterResponse struct {
 	Data []struct {
@@ -1154,16 +1172,30 @@ type mangaDexPagesResponse struct {
 	} `json:"chapter"`
 }
 
+type mangaDexSearchResponse struct {
+	Data []struct {
+		ID         string `json:"id"`
+		Attributes struct {
+			Title     map[string]string   `json:"title"`
+			AltTitles []map[string]string `json:"altTitles"`
+		} `json:"attributes"`
+	} `json:"data"`
+}
+
 var mangaDexIDPattern = regexp.MustCompile(`[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}`)
 
-func (mangaDexConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
-	mangaID := mangaDexIDPattern.FindString(bookmark.MangaID)
-	if mangaID == "" {
-		return nil, fmt.Errorf("bookmark ID %q does not contain a MangaDex UUID", bookmark.MangaID)
+func (m mangaDexConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
+	return m.listChapters(ctx, client, bookmark)
+}
+
+func (m mangaDexConnector) listChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
+	mangaID, err := m.resolveMangaID(ctx, client, bookmark)
+	if err != nil {
+		return nil, err
 	}
 	result := make([]Chapter, 0)
 	for offset := 0; ; offset += 100 {
-		uri, _ := url.Parse("https://api.mangadex.org/chapter")
+		uri, _ := url.Parse(m.apiURL("/chapter"))
 		query := uri.Query()
 		query.Set("limit", "100")
 		query.Set("offset", strconv.Itoa(offset))
@@ -1178,7 +1210,7 @@ func (mangaDexConnector) ListChapters(ctx context.Context, client *http.Client, 
 		}
 		uri.RawQuery = query.Encode()
 		var response mangaDexChapterResponse
-		if err := fetchJSON(ctx, client, uri.String(), "https://mangadex.org", &response); err != nil {
+		if err := fetchMangaDexJSON(ctx, client, uri.String(), "https://mangadex.org", &response); err != nil {
 			return nil, err
 		}
 		for _, item := range response.Data {
@@ -1227,10 +1259,14 @@ func (mangaDexConnector) ListChapters(ctx context.Context, client *http.Client, 
 	return uniqueChapters(result), nil
 }
 
-func (mangaDexConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
+func (m mangaDexConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
+	return m.listPages(ctx, client, chapter)
+}
+
+func (m mangaDexConnector) listPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
 	var response mangaDexPagesResponse
-	apiURL := "https://api.mangadex.org/at-home/server/" + url.PathEscape(chapter.ID)
-	if err := fetchJSON(ctx, client, apiURL, "https://mangadex.org", &response); err != nil {
+	apiURL := m.apiURL("/at-home/server/") + url.PathEscape(chapter.ID)
+	if err := fetchMangaDexJSON(ctx, client, apiURL, "https://mangadex.org", &response); err != nil {
 		return nil, err
 	}
 	if response.BaseURL == "" || response.Chapter.Hash == "" || len(response.Chapter.Data) == 0 {
@@ -1241,6 +1277,55 @@ func (mangaDexConnector) ListPages(ctx context.Context, client *http.Client, cha
 		pages = append(pages, Page{URL: strings.TrimRight(response.BaseURL, "/") + "/data/" + url.PathEscape(response.Chapter.Hash) + "/" + url.PathEscape(filename), Referer: "https://mangadex.org"})
 	}
 	return pages, nil
+}
+
+func (m mangaDexConnector) resolveMangaID(ctx context.Context, client *http.Client, bookmark model.Bookmark) (string, error) {
+	if id := mangaDexIDPattern.FindString(bookmark.MangaID); id != "" {
+		return id, nil
+	}
+	title := strings.TrimSpace(bookmark.Title)
+	if title == "" {
+		return "", fmt.Errorf("bookmark ID %q is not a MangaDex UUID and has no title to search", bookmark.MangaID)
+	}
+	uri, err := url.Parse(m.apiURL("/manga"))
+	if err != nil {
+		return "", err
+	}
+	query := uri.Query()
+	query.Set("title", title)
+	query.Set("limit", "100")
+	uri.RawQuery = query.Encode()
+	var response mangaDexSearchResponse
+	if err := fetchMangaDexJSON(ctx, client, uri.String(), "https://mangadex.org", &response); err != nil {
+		return "", err
+	}
+	matches := make(map[string]bool)
+	for _, item := range response.Data {
+		for _, candidate := range item.Attributes.Title {
+			if sameMangaDexTitle(candidate, title) {
+				matches[item.ID] = true
+			}
+		}
+		for _, altTitle := range item.Attributes.AltTitles {
+			for _, candidate := range altTitle {
+				if sameMangaDexTitle(candidate, title) {
+					matches[item.ID] = true
+				}
+			}
+		}
+	}
+	if len(matches) != 1 {
+		return "", fmt.Errorf("bookmark ID %q has no unique exact MangaDex title match for %q", bookmark.MangaID, title)
+	}
+	for id := range matches {
+		return id, nil
+	}
+	return "", errors.New("MangaDex exact title match disappeared")
+}
+
+func sameMangaDexTitle(left, right string) bool {
+	normalize := func(value string) string { return strings.Join(strings.Fields(strings.TrimSpace(value)), " ") }
+	return strings.EqualFold(normalize(left), normalize(right))
 }
 
 func fetchHTML(ctx context.Context, client *http.Client, address, referer string) (*html.Node, error) {
@@ -1271,12 +1356,20 @@ func fetchJSON(ctx context.Context, client *http.Client, address, referer string
 	return decodeJSONResponse(address, body, result)
 }
 
+func fetchMangaDexJSON(ctx context.Context, client *http.Client, address, referer string, result any) error {
+	body, err := fetchBytesWithUserAgent(ctx, client, address, referer, mangaDexUserAgent, 24<<20)
+	if err != nil {
+		return err
+	}
+	return decodeJSONResponse(address, body, result)
+}
+
 func decodeJSONResponse(address string, body []byte, result any) error {
 	if err := json.Unmarshal(body, result); err != nil {
 		trimmed := strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
 		lower := strings.ToLower(trimmed)
 		if strings.HasPrefix(lower, "<!doctype html") || strings.HasPrefix(lower, "<html") || strings.HasPrefix(lower, "<head") {
-			return fmt.Errorf("decode response from %s: received an HTML page instead of JSON; the source may require browser verification or block API access", address)
+			return fmt.Errorf("decode response from %s: received an HTML page instead of JSON; upstream may be returning an edge challenge, block, or rate-limit page", address)
 		}
 		return fmt.Errorf("decode response from %s: %w", address, err)
 	}
@@ -1316,11 +1409,15 @@ func fetchJSONWithHeaders(ctx context.Context, client *http.Client, address, ori
 }
 
 func fetchBytes(ctx context.Context, client *http.Client, address, referer string, maxSize int64) ([]byte, error) {
+	return fetchBytesWithUserAgent(ctx, client, address, referer, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36", maxSize)
+}
+
+func fetchBytesWithUserAgent(ctx context.Context, client *http.Client, address, referer, userAgent string, maxSize int64) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36")
+	request.Header.Set("User-Agent", userAgent)
 	request.Header.Set("Accept", "text/html,application/json,image/avif,image/webp,*/*")
 	if referer != "" {
 		request.Header.Set("Referer", referer)

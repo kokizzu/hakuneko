@@ -10,3 +10,7 @@ frontend-build:
 
 format-go:
 	sh ./scripts/format-go.sh
+
+.PHONY: report-connector-errors
+report-connector-errors:
+	node ./scripts/report-connector-errors.mjs

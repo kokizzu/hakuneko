@@ -5,6 +5,8 @@
   let status = null;
   let loading = true;
   let importing = false;
+  let retrySaving = false;
+  let connectorRetryHours = 336;
   let message = '';
   let error = '';
 
@@ -14,6 +16,10 @@
       const response = await fetch('/api/status');
       if (!response.ok) throw new Error(`Status request failed (${response.status})`);
       status = await response.json();
+      const settingsResponse = await fetch('/api/settings');
+      if (!settingsResponse.ok) throw new Error(`Settings request failed (${settingsResponse.status})`);
+      const settings = await settingsResponse.json();
+      connectorRetryHours = settings.connectorRetryHours;
     } catch (cause) {
       error = cause.message || String(cause);
     } finally {
@@ -35,6 +41,27 @@
       error = cause.message || String(cause);
     } finally {
       importing = false;
+    }
+  }
+
+  async function saveRetryDelay() {
+    retrySaving = true;
+    error = '';
+    message = '';
+    try {
+      const response = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectorRetryHours: Number(connectorRetryHours) }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || `Settings update failed (${response.status})`);
+      connectorRetryHours = result.connectorRetryHours;
+      message = 'Connector retry delay saved.';
+    } catch (cause) {
+      error = cause.message || String(cause);
+    } finally {
+      retrySaving = false;
     }
   }
 
@@ -60,6 +87,18 @@
   {#if loading && !status}
     <section class="card loadingCard">Loading settings…</section>
   {:else if status}
+    <section class="card settingsCard">
+      <p class="eyebrow">AUTOMATIC DOWNLOAD</p>
+      <h2>Connector retry delay</h2>
+      <p>When every checked manga on a connector fails, pause retries for this many hours. Changing this also adjusts active connector cooldowns.</p>
+      <form class="retrySettingForm" on:submit|preventDefault={saveRetryDelay}>
+        <label for="connectorRetryHours">Hours before retrying</label>
+        <input id="connectorRetryHours" type="number" min="0" max="8760" step="1" bind:value={connectorRetryHours} required />
+        <button class="primaryButton" type="submit" disabled={retrySaving}>{retrySaving ? 'Saving…' : 'Save delay'}</button>
+      </form>
+      <p class="smallMuted">Default: 336 hours (14 days). Set to 0 to disable connector cooldowns.</p>
+    </section>
+
     <section class="card settingsCard">
       <div class="settingsHeader"><div><p class="eyebrow">DATABASE</p><h2>Go-owned SQLite</h2></div><span class="statusPill">{status.databaseMode}</span></div>
       <p>The app writes to its own SQLite database. The existing HakuNeko bookmark file is read-only and remains unchanged.</p>

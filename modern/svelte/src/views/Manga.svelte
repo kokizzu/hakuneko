@@ -5,12 +5,22 @@
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
   const mangaId = params.get('mangaId') || '';
+  const readMarkerStorageKey = `hakuneko:last-read:${encodeURIComponent(connector)}:${encodeURIComponent(mangaId)}`;
   let bookmark = null;
   let chapters = [];
+  let chapterCounts = { total: 0, downloaded: 0, available: 0 };
   let sourceError = '';
+  let cacheUsed = false;
   let error = '';
   let loading = true;
   let downloading = '';
+  let chapterSearch = '';
+  let regexSearch = false;
+  let languageFilter = 'all';
+  let sortOrder = 'source';
+  let queueing = false;
+  let queueMessage = '';
+  let lastReadMarker = null;
 
   async function load() {
     loading = true;
@@ -22,7 +32,13 @@
       const result = await response.json();
       bookmark = result.bookmark;
       chapters = result.chapters || [];
+      chapterCounts = {
+        total: result.total ?? chapters.length,
+        downloaded: result.downloadedCount ?? chapters.filter((chapter) => chapter.downloaded).length,
+        available: result.availableCount ?? chapters.filter((chapter) => !chapter.downloaded).length,
+      };
       sourceError = result.sourceError || '';
+      cacheUsed = Boolean(result.cacheUsed);
     } catch (cause) {
       error = cause.message || String(cause);
     } finally {
@@ -30,24 +46,92 @@
     }
   }
 
+  async function refreshQueueStates() {
+    if (!connector || !mangaId) return;
+    try {
+      const query = new URLSearchParams({ connector, mangaId });
+      const response = await fetch(`/api/manga/queue-status?${query}`);
+      if (!response.ok) return;
+      const result = await response.json();
+      const states = result.items || {};
+      chapters = chapters.map((chapter) => ({
+        ...chapter,
+        queueState: states[chapter.id]?.state || '',
+        queueError: states[chapter.id]?.error || '',
+        downloadable: chapter.downloadable || states[chapter.id]?.state === 'error',
+      }));
+    } catch {
+      // Keep the last local queue status visible if a poll briefly fails.
+    }
+  }
+
   async function download(chapter) {
     downloading = chapter.id;
     error = '';
     try {
-      const response = await fetch('/api/manga/download', {
+      const response = await fetch('/api/manga/queue-chapters', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connector, mangaId, chapterId: chapter.id }),
+        body: JSON.stringify({ connector, mangaId, chapterIds: [chapter.id] }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
-        throw new Error(result.message || `Download failed (${response.status})`);
+        throw new Error(result.message || `Queue request failed (${response.status})`);
       }
-      await load();
+      const result = await response.json();
+      queueMessage = `${result.queued} chapter${result.queued === 1 ? '' : 's'} added to the download queue.`;
+      await refreshQueueStates();
     } catch (cause) {
       error = cause.message || String(cause);
     } finally {
       downloading = '';
+    }
+  }
+
+  async function queueMatching() {
+    const chapterIds = displayChapters
+      .filter((chapter) => chapter.downloadable && chapter.id && !['queued', 'downloading'].includes(chapter.queueState))
+      .map((chapter) => chapter.id);
+    if (!chapterIds.length) return;
+    queueing = true;
+    queueMessage = '';
+    error = '';
+    try {
+      const response = await fetch('/api/manga/queue-chapters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connector, mangaId, chapterIds }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Queue request failed (${response.status})`);
+      queueMessage = `${result.queued} chapter${result.queued === 1 ? '' : 's'} added to the download queue.`;
+      await refreshQueueStates();
+    } catch (cause) {
+      error = cause.message || String(cause);
+    } finally {
+      queueing = false;
+    }
+  }
+
+  function chapterMatches(chapter, queryText, useRegex, selectedLanguage) {
+    if (selectedLanguage !== 'all' && chapter.language !== selectedLanguage) return false;
+    const query = queryText.trim();
+    if (!query) return true;
+    if (!useRegex) return chapter.title.toLocaleLowerCase().includes(query.toLocaleLowerCase());
+    try {
+      return new RegExp(query, 'i').test(chapter.title);
+    } catch {
+      return false;
+    }
+  }
+
+  function validRegex(query) {
+    if (!query || !regexSearch) return true;
+    try {
+      new RegExp(query, 'i');
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -56,7 +140,46 @@
     return `/reader.html?${query}`;
   }
 
-  onMount(load);
+  function previewURL(chapter) {
+    const query = new URLSearchParams({ connector, mangaId, chapterId: chapter.id });
+    return `/reader.html?${query}`;
+  }
+
+  function isLastRead(chapter) {
+    return Boolean(lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey)));
+  }
+
+  function toggleLastRead(chapter) {
+    if (isLastRead(chapter)) {
+      lastReadMarker = null;
+      localStorage.removeItem(readMarkerStorageKey);
+      return;
+    }
+    lastReadMarker = { chapterId: chapter.id || '', titleKey: chapter.titleKey || '', title: chapter.title };
+    localStorage.setItem(readMarkerStorageKey, JSON.stringify(lastReadMarker));
+  }
+
+  $: languages = [...new Set(chapters.map((chapter) => chapter.language).filter(Boolean))].sort();
+  $: filteredChapters = chapters.filter((chapter) => chapterMatches(chapter, chapterSearch, regexSearch, languageFilter));
+  $: displayChapters = sortOrder === 'source'
+    ? filteredChapters
+    : [...filteredChapters].sort((a, b) => {
+      const result = a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' });
+      return sortOrder === 'descending' ? -result : result;
+    });
+  $: queueableCount = displayChapters.filter((chapter) => chapter.downloadable && chapter.id && !['queued', 'downloading'].includes(chapter.queueState)).length;
+  $: invalidRegex = regexSearch && !validRegex(chapterSearch.trim());
+
+  onMount(() => {
+    try {
+      lastReadMarker = JSON.parse(localStorage.getItem(readMarkerStorageKey) || 'null');
+    } catch {
+      lastReadMarker = null;
+    }
+    load();
+    const timer = setInterval(refreshQueueStates, 1800);
+    return () => clearInterval(timer);
+  });
 </script>
 
 <svelte:head>
@@ -71,41 +194,89 @@
       <h1>{bookmark?.title || 'Manga chapters'}</h1>
       <p class="subheading">Browse source chapters, download a chapter, or continue reading a local copy.</p>
     </div>
-    <div class="resultCount">{chapters.length.toLocaleString()} chapters</div>
+    <div class="chapterTotals" aria-label="Chapter totals">
+      <span><strong>{chapterCounts.downloaded.toLocaleString()}</strong> downloaded</span>
+      <span><strong>{chapterCounts.total.toLocaleString()}</strong> total</span>
+      <span><strong>{chapterCounts.available.toLocaleString()}</strong> not downloaded</span>
+    </div>
   </section>
 
   {#if error}<div class="alert error">{error}</div>{/if}
-  {#if sourceError}<div class="alert info">Live chapter list unavailable: {sourceError}. Downloaded chapters remain available below.</div>{/if}
+  {#if sourceError}<div class="alert info">Live chapter list unavailable: {sourceError}. {cacheUsed ? 'Showing the last chapter list saved in SQLite; downloads are disabled until the source responds.' : 'Showing downloaded chapters from SQLite.'}</div>{/if}
 
   <section class="card mangaChapterCard">
     {#if loading}
       <p class="emptyState">Loading chapters…</p>
     {:else if chapters.length}
+      <div class="chapterTools">
+        <label class="chapterSearchLabel" for="chapterSearch">Filter chapters</label>
+        <input id="chapterSearch" aria-label="Search chapters" type="search" placeholder="Search title…" bind:value={chapterSearch} />
+        <label class="chapterCheck"><input type="checkbox" bind:checked={regexSearch} /> Regex</label>
+        <label class="chapterSearchLabel" for="languageFilter">Language</label>
+        <select id="languageFilter" aria-label="Filter chapter language" bind:value={languageFilter}>
+          <option value="all">All languages</option>
+          {#each languages as language}<option value={language}>{language === 'en' ? 'English' : language === 'id' ? 'Indonesian' : language}</option>{/each}
+        </select>
+        <label class="chapterSearchLabel" for="chapterSort">Order</label>
+        <select id="chapterSort" aria-label="Sort chapters" bind:value={sortOrder}>
+          <option value="source">Source order</option>
+          <option value="ascending">Ascending</option>
+          <option value="descending">Descending</option>
+        </select>
+        <button class="primaryButton" on:click={queueMatching} disabled={queueing || loading || !!sourceError || queueableCount === 0}>
+          {queueing ? 'Adding…' : `Queue matching (${queueableCount})`}
+        </button>
+      </div>
+      {#if invalidRegex}<p class="smallMuted filterError">Enter a valid regular expression.</p>{/if}
+      {#if queueMessage}<p class="smallMuted queueMessage" role="status">{queueMessage}</p>{/if}
+      <p class="smallMuted chapterResultCount">Showing {displayChapters.length.toLocaleString()} of {chapters.length.toLocaleString()} chapters.</p>
+      {#if displayChapters.length}
       <div class="tableWrap">
-        <table>
-          <thead><tr><th>Chapter</th><th>Language</th><th>Availability</th><th>Action</th></tr></thead>
+        <table class="mangaChapterTable">
+          <thead><tr><th>Chapter</th><th>Language</th><th>Action</th></tr></thead>
           <tbody>
-            {#each chapters as chapter}
+            {#each displayChapters as chapter}
               <tr>
-                <td class="titleCell">{chapter.title}</td>
+                <td class="titleCell">
+                  <div class="mangaChapterTitle">
+                    {#if chapter.downloaded}
+                      <a class="chapterTitleLink" href={readerURL(chapter)}>{chapter.title}</a>
+                    {:else}
+                      <span class="chapterTitleText">{chapter.title}</span>
+                    {/if}
+                    <span class="chapterAvailability {chapter.downloaded ? 'downloaded' : chapter.queueState || (chapter.downloadable ? 'available' : 'cached')}" title={chapter.queueError || ''}>
+                      {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.downloadable ? 'Available' : 'Cached'}
+                    </span>
+                    {#if lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey))}<span class="chapterAvailability lastRead">Last read</span>{/if}
+                    {#if chapter.queueError}<small class="queueInlineError" title={chapter.queueError}>{chapter.queueError}</small>{/if}
+                  </div>
+                </td>
                 <td><span class="languagePill">{chapter.language || 'unknown'}</span></td>
-                <td>{chapter.downloaded ? 'Downloaded' : chapter.id ? 'Available from source' : 'Local archive'}</td>
                 <td class="chapterActionCell">
                   {#if chapter.downloaded}
                     <a class="quietButton actionLink" href={readerURL(chapter)}>Read</a>
+                  {:else if chapter.queueState === 'queued' || chapter.queueState === 'downloading'}
+                    <span class="mutedLabel">{chapter.queueState === 'queued' ? 'In queue' : 'Downloading'}</span>
                   {:else if chapter.downloadable}
-                    <button class="quietButton" on:click={() => download(chapter)} disabled={downloading === chapter.id || loading}>
-                      {downloading === chapter.id ? 'Downloading…' : 'Download'}
-                    </button>
+                    <div class="chapterActions">
+                      <a class="quietButton actionLink" href={previewURL(chapter)}>Preview</a>
+                      <button class="quietButton" on:click={() => download(chapter)} disabled={downloading === chapter.id || loading || !!sourceError}>
+                        {downloading === chapter.id ? 'Adding…' : chapter.queueState === 'error' ? 'Retry' : 'Queue download'}
+                      </button>
+                    </div>
                   {:else}
-                    <span class="mutedLabel">Not downloadable</span>
+                    <span class="mutedLabel">Unavailable</span>
                   {/if}
+                  <button class="quietButton markerButton" aria-pressed={Boolean(lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey)))} on:click={() => toggleLastRead(chapter)}>
+                    {#if lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey))}Clear marker{:else}Mark read{/if}
+                  </button>
                 </td>
               </tr>
             {/each}
           </tbody>
         </table>
       </div>
+      {:else}<p class="emptyState">No chapters match these filters.</p>{/if}
     {:else}
       <p class="emptyState">No chapters were found for this bookmark.</p>
     {/if}
