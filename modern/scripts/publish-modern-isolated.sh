@@ -19,8 +19,10 @@ set -- \
 	domain/mangafire.go \
 	domain/mangafire_test.go \
 	model/store.go \
+	model/store_test.go \
 	model/connector_health_test.go \
 	presentation/routes.go \
+	presentation/routes_test.go \
 	presentation/reader_test.go \
 	svelte/src/views/Settings.svelte \
 	svelte/src/views/Bookmarks.svelte \
@@ -38,6 +40,7 @@ set -- \
 	make/run.mk \
 	make/publish-isolated.mk \
 	scripts/run-web.sh \
+	scripts/open-local-firefox.sh \
 	scripts/inspect-running-status.mjs \
 	scripts/inspect-mangadex-source.sh \
 	scripts/inspect-user-bookmarks.mjs \
@@ -70,7 +73,7 @@ case "$mode" in
 		git diff --cached -- "$@"
 		;;
 	commit)
-		git commit --only -m "Add HakuNeko library and connector health UI" -- "$@"
+		git commit --only -m "Add independent HakuNeko rate-limit scan window" -- "$@"
 		;;
 	*)
 		printf 'usage: %s {stage|review|commit}\n' "$0" >&2

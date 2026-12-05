@@ -21,9 +21,11 @@ type Config struct {
 	ChapterFormat       string
 	WebDir              string
 	ConnectorRetryHours int
+	RateLimitSkipHours  int
 }
 
 const defaultConnectorRetryHours = 14 * 24
+const defaultRateLimitSkipHours = 24
 
 func Load() (Config, error) {
 	home, err := os.UserHomeDir()
@@ -41,6 +43,7 @@ func Load() (Config, error) {
 		ChapterFormat:       ".cbz",
 		WebDir:              S.IfEmpty(os.Getenv("HAKUNEKO_WEB_DIR"), filepath.Join("svelte", "dist")),
 		ConnectorRetryHours: connectorRetryHours(os.Getenv("HAKUNEKO_CONNECTOR_RETRY_HOURS")),
+		RateLimitSkipHours:  rateLimitSkipHours(os.Getenv("HAKUNEKO_RATE_LIMIT_SKIP_HOURS")),
 	}
 	if raw, readErr := os.ReadFile(config.LegacySettings); readErr == nil {
 		var settings struct {
@@ -65,6 +68,17 @@ func connectorRetryHours(raw string) int {
 	hours, err := strconv.Atoi(strings.TrimSpace(raw))
 	if err != nil || hours < 0 {
 		return defaultConnectorRetryHours
+	}
+	return hours
+}
+
+func rateLimitSkipHours(raw string) int {
+	if strings.TrimSpace(raw) == "" {
+		return defaultRateLimitSkipHours
+	}
+	hours, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || hours < 0 || hours > 24*365 {
+		return defaultRateLimitSkipHours
 	}
 	return hours
 }

@@ -8,12 +8,14 @@ gofmt -w \
 	conf/config.go \
 	conf/config_test.go \
 	domain/scanner.go \
+	domain/scanner_test.go \
 	domain/catalog.go \
 	domain/catalog_test.go \
 	domain/sources.go \
 	domain/sources_test.go \
 	domain/connector_health_test.go \
 	model/store.go \
+	model/store_test.go \
 	model/bookmark_write.go \
 	model/bookmark_write_test.go \
 	model/source_catalog.go \
@@ -21,6 +23,7 @@ gofmt -w \
 	model/queue_test.go \
 	model/connector_health_test.go \
 	presentation/routes.go \
+	presentation/routes_test.go \
 	presentation/catalog_routes.go \
 	presentation/source_routes.go \
 	presentation/source_routes_test.go \

@@ -28,6 +28,7 @@ type Scanner struct {
 	useSubdirectory     bool
 	chapterFormat       string
 	connectorRetryDelay time.Duration
+	rateLimitSkipDelay  time.Duration
 	mu                  sync.Mutex
 	downloadMu          sync.Mutex
 	progressMu          sync.RWMutex
@@ -91,6 +92,7 @@ func NewScanner(store *model.Store, downloadDir string, useSubdirectory bool, ch
 		useSubdirectory:     useSubdirectory,
 		chapterFormat:       chapterFormat,
 		connectorRetryDelay: 14 * 24 * time.Hour,
+		rateLimitSkipDelay:  24 * time.Hour,
 	}
 }
 
@@ -107,6 +109,21 @@ func (s *Scanner) ConnectorRetryDelay() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.connectorRetryDelay
+}
+
+func (s *Scanner) SetRateLimitSkipDelay(delay time.Duration) {
+	if delay < 0 {
+		delay = 24 * time.Hour
+	}
+	s.mu.Lock()
+	s.rateLimitSkipDelay = delay
+	s.mu.Unlock()
+}
+
+func (s *Scanner) RateLimitSkipDelay() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rateLimitSkipDelay
 }
 
 func (s *Scanner) SupportedBookmarks(ctx context.Context) (supported, unsupported int, err error) {
@@ -340,6 +357,7 @@ func (s *Scanner) run(ctx context.Context, drainQueue bool) error {
 		return errors.New("download directory is not configured")
 	}
 	retryDelay := s.ConnectorRetryDelay()
+	rateLimitSkipDelay := s.RateLimitSkipDelay()
 	status := model.ScanStatus{State: "running", StartedAt: time.Now().UTC()}
 	if _, total, err := s.store.ListBookmarks(ctx, "", "", 1, 0); err != nil {
 		return err
@@ -360,6 +378,16 @@ func (s *Scanner) run(ctx context.Context, drainQueue bool) error {
 		cooldowns, err = s.store.ActiveConnectorCooldowns(ctx, time.Now().UTC())
 		if err != nil {
 			return fmt.Errorf("read connector retry cooldowns: %w", err)
+		}
+	}
+	recentAttempts := make(map[string]struct{})
+	if rateLimitSkipDelay > 0 {
+		attempts, err := s.store.RecentBookmarkScanAttempts(ctx, time.Now().UTC().Add(-rateLimitSkipDelay))
+		if err != nil {
+			return fmt.Errorf("read recent bookmark scan attempts: %w", err)
+		}
+		for _, attempt := range attempts {
+			recentAttempts[attempt.Connector+"\x00"+attempt.MangaID] = struct{}{}
 		}
 	}
 	connectorResults := make(map[string]*connectorScanSummary)
@@ -383,6 +411,8 @@ func (s *Scanner) run(ctx context.Context, drainQueue bool) error {
 			if connector != nil {
 				if until, coolingDown := cooldowns[bookmark.Connector]; coolingDown && time.Now().Before(until) {
 					status.Deferred++
+				} else if _, recentlyChecked := recentAttempts[bookmark.Connector+"\x00"+bookmark.MangaID]; rateLimitSkipDelay > 0 && recentlyChecked {
+					status.RateLimitSkipped++
 				} else {
 					result := connectorResults[bookmark.Connector]
 					if result == nil {
@@ -391,6 +421,12 @@ func (s *Scanner) run(ctx context.Context, drainQueue bool) error {
 					}
 					result.attempted++
 					connectorOK, scanErr := s.scanBookmark(ctx, connector, bookmark, &status)
+					if rateLimitSkipDelay > 0 {
+						if attemptErr := s.store.RecordBookmarkScanAttempt(ctx, bookmark.Connector, bookmark.MangaID, time.Now().UTC()); attemptErr != nil {
+							status.Errors++
+							status.LastError = shortError(fmt.Errorf("record scan attempt for %s: %w", bookmark.Title, attemptErr))
+						}
+					}
 					if !connectorOK {
 						result.failed++
 						result.lastError = connectorErrorCategory(scanErr)

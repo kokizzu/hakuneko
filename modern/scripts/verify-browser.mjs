@@ -274,6 +274,9 @@ try {
       const settings = await waitForBody(browserSession, (body) => body.includes('SCANNER STATUS'), 'Settings');
       assert.match(settings, /English and Indonesian chapters/, 'settings explains the supported languages');
       assert.match(settings, /Connector retry delay/, 'settings exposes the connector retry delay');
+      assert.match(settings, /Rate-limit skip window/, 'settings exposes a separate per-title rate-limit skip window');
+      assert.match(settings, /Default: 24 hours/, 'settings shows the 24-hour rate-limit skip default');
+      assert.equal(await browserSession.evaluate('document.querySelector("#rateLimitSkipHours")?.value'), '24');
       assert.match(settings, /336 hours \(14 days\)/, 'settings shows the 14-day default');
       assert.equal(await browserSession.evaluate('document.querySelector("#connectorRetryHours")?.value'), '336');
       const databaseSettings = await waitForBody(browserSession, (body) => body.includes('Database size and table rows') && body.includes('Database + WAL'), 'Database storage details');
@@ -291,6 +294,17 @@ try {
       const savedSettings = await waitForBody(browserSession, (body) => body.includes('Connector retry delay saved.'), 'Saved connector retry setting');
       assert.match(savedSettings, /Connector retry delay saved/);
       assert.equal(await browserSession.evaluate("fetch('/api/settings').then((response) => response.json()).then((settings) => settings.connectorRetryHours)"), 24);
+      await browserSession.evaluate(`(() => {
+        const input = document.querySelector('#rateLimitSkipHours');
+        input.value = '6';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.rateLimitSettingForm').requestSubmit();
+      })()`);
+      const savedRateLimitSettings = await waitForBody(browserSession, (body) => body.includes('Rate-limit skip window saved.'), 'Saved rate-limit skip setting');
+      assert.match(savedRateLimitSettings, /Rate-limit skip window saved/);
+      const savedHours = await browserSession.evaluate("fetch('/api/settings').then((response) => response.json())");
+      assert.equal(savedHours.connectorRetryHours, 24, 'saving the rate-limit window preserves connector retry settings');
+      assert.equal(savedHours.rateLimitSkipHours, 6, 'rate-limit skip setting persists independently');
 
       await browserSession.command('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
         const originalFetch = window.fetch.bind(window);
@@ -373,6 +387,8 @@ try {
           const status = await response.clone().json();
           status.queue = { pending: 1, downloading: 1, failed: 1 };
           status.scan.queued = 3;
+          status.scan.rateLimitSkipped = 2;
+          status.scan.deferred = 3;
           status.download = { active: true, connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', chapterTitle: 'Chapter 3', language: 'id', phase: 'downloading pages', pagesDone: 3, pagesTotal: 8, startedAt: '2026-12-05T01:01:00Z' };
           status.diskUsage = {
             downloadedBytes: 1024 * 1024 * 48,
@@ -394,6 +410,7 @@ try {
       const overview = await waitForBody(browserSession, (body) => body.includes('Both 1'), 'Overview connector health');
       assert.match(overview, /Broken only 0 · Both 1 · Successful only 0 · Never checked 0/);
       assert.match(overview, /1 queued · 1 downloading · 1 failed/);
+      assert.match(overview, /2 rate-limit skips · 3 retry deferred/);
       assert.match(overview, /Download queue/);
       assert.match(overview, /3\/8 pages/);
       assert.match(overview, /Storage used and available/);

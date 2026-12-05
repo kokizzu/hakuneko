@@ -42,3 +42,24 @@ func TestConnectorRetryHours(t *testing.T) {
 		})
 	}
 }
+
+func TestRateLimitSkipHours(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  int
+	}{
+		{name: "default", input: "", want: 24},
+		{name: "configured", input: "6", want: 6},
+		{name: "disabled", input: "0", want: 0},
+		{name: "invalid", input: "many", want: 24},
+		{name: "negative", input: "-1", want: 24},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := rateLimitSkipHours(test.input); got != test.want {
+				t.Fatalf("rateLimitSkipHours(%q) = %d, want %d", test.input, got, test.want)
+			}
+		})
+	}
+}

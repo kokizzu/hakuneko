@@ -6,7 +6,9 @@
   let loading = true;
   let importing = false;
   let retrySaving = false;
+  let rateLimitSaving = false;
   let connectorRetryHours = 336;
+  let rateLimitSkipHours = 24;
   let message = '';
   let error = '';
   let databaseUsage = null;
@@ -23,6 +25,7 @@
       if (!settingsResponse.ok) throw new Error(`Settings request failed (${settingsResponse.status})`);
       const settings = await settingsResponse.json();
       connectorRetryHours = settings.connectorRetryHours;
+      rateLimitSkipHours = settings.rateLimitSkipHours;
     } catch (cause) {
       error = cause.message || String(cause);
     } finally {
@@ -97,6 +100,28 @@
     }
   }
 
+  async function saveRateLimitSkipWindow() {
+    rateLimitSaving = true;
+    error = '';
+    message = '';
+    try {
+      const response = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rateLimitSkipHours: Number(rateLimitSkipHours) }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || `Settings update failed (${response.status})`);
+      rateLimitSkipHours = result.rateLimitSkipHours;
+      message = 'Rate-limit skip window saved.';
+      await refreshDatabaseUsage();
+    } catch (cause) {
+      error = cause.message || String(cause);
+    } finally {
+      rateLimitSaving = false;
+    }
+  }
+
   onMount(() => {
     refresh();
     refreshDatabaseUsage();
@@ -132,6 +157,18 @@
         <button class="primaryButton" type="submit" disabled={retrySaving}>{retrySaving ? 'Saving…' : 'Save delay'}</button>
       </form>
       <p class="smallMuted">Default: 336 hours (14 days). Set to 0 to disable connector cooldowns.</p>
+    </section>
+
+    <section class="card settingsCard">
+      <p class="eyebrow">AUTOMATIC DOWNLOAD</p>
+      <h2>Rate-limit skip window</h2>
+      <p>Skip checking an individual title when its last check was within this window. This is separate from connector retry deferrals, which pause an entire connector after repeated failures.</p>
+      <form class="retrySettingForm rateLimitSettingForm" on:submit|preventDefault={saveRateLimitSkipWindow}>
+        <label for="rateLimitSkipHours">Hours between title checks</label>
+        <input id="rateLimitSkipHours" type="number" min="0" max="8760" step="1" bind:value={rateLimitSkipHours} required />
+        <button class="primaryButton" type="submit" disabled={rateLimitSaving}>{rateLimitSaving ? 'Saving…' : 'Save window'}</button>
+      </form>
+      <p class="smallMuted">Default: 24 hours. Set to 0 to check every supported title on every scan.</p>
     </section>
 
     <section class="card settingsCard">

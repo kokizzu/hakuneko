@@ -282,7 +282,7 @@
       </div>
       <div class="scanProgressText">
         <span>{status.scan.checked.toLocaleString()} / {status.scan.total.toLocaleString()} bookmarks checked</span>
-        <span>{status.scan.errors.toLocaleString()} errors · {status.scan.queued.toLocaleString()} queued · {status.scannerCoverage.unsupported.toLocaleString()} unsupported · {status.scan.deferred.toLocaleString()} retry deferred</span>
+        <span>{status.scan.errors.toLocaleString()} errors · {status.scan.queued.toLocaleString()} queued · {status.scannerCoverage.unsupported.toLocaleString()} unsupported · {status.scan.rateLimitSkipped.toLocaleString()} rate-limit skips · {status.scan.deferred.toLocaleString()} retry deferred</span>
       </div>
       <div class="progressTrack" role="progressbar" aria-valuenow={status.scan.checked} aria-valuemin="0" aria-valuemax={Math.max(status.scan.total, 1)}>
         <span style={`width: ${status.scan.total ? Math.min(100, (status.scan.checked / status.scan.total) * 100) : 0}%`}></span>

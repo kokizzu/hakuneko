@@ -60,6 +60,14 @@ func main() {
 		slog.Warn("save default connector retry setting", "error", settingErr)
 	}
 	scanner.SetConnectorRetryDelay(time.Duration(cfg.ConnectorRetryHours) * time.Hour)
+	if rateLimitHours, found, settingErr := store.RateLimitSkipHours(context.Background()); settingErr != nil {
+		slog.Warn("read rate-limit skip setting", "error", settingErr)
+	} else if found {
+		cfg.RateLimitSkipHours = rateLimitHours
+	} else if settingErr := store.SetRateLimitSkipHours(context.Background(), cfg.RateLimitSkipHours); settingErr != nil {
+		slog.Warn("save default rate-limit skip setting", "error", settingErr)
+	}
+	scanner.SetRateLimitSkipDelay(time.Duration(cfg.RateLimitSkipHours) * time.Hour)
 	server := presentation.New(store, library, scanner, cfg.WebDir, cfg.DatabasePath, cfg.DownloadDir)
 	listener, err := listenForUIAndRecover(cfg.Address, store)
 	if err != nil {

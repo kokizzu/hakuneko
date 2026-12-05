@@ -180,24 +180,43 @@ func (s *Server) getSettings(c *fiber.Ctx) error {
 	if !found {
 		hours = int(s.scanner.ConnectorRetryDelay() / time.Hour)
 	}
-	return c.JSON(fiber.Map{"connectorRetryHours": hours})
+	rateLimitHours, found, err := s.store.RateLimitSkipHours(c.Context())
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	if !found {
+		rateLimitHours = int(s.scanner.RateLimitSkipDelay() / time.Hour)
+	}
+	return c.JSON(fiber.Map{"connectorRetryHours": hours, "rateLimitSkipHours": rateLimitHours})
 }
 
 func (s *Server) updateSettings(c *fiber.Ctx) error {
 	var request struct {
 		ConnectorRetryHours *int `json:"connectorRetryHours"`
+		RateLimitSkipHours  *int `json:"rateLimitSkipHours"`
 	}
-	if err := c.BodyParser(&request); err != nil || request.ConnectorRetryHours == nil {
-		return fiber.NewError(fiber.StatusBadRequest, "connectorRetryHours is required")
+	if err := c.BodyParser(&request); err != nil || (request.ConnectorRetryHours == nil && request.RateLimitSkipHours == nil) {
+		return fiber.NewError(fiber.StatusBadRequest, "connectorRetryHours or rateLimitSkipHours is required")
 	}
-	if *request.ConnectorRetryHours < 0 || *request.ConnectorRetryHours > 24*365 {
+	if request.ConnectorRetryHours != nil && (*request.ConnectorRetryHours < 0 || *request.ConnectorRetryHours > 24*365) {
 		return fiber.NewError(fiber.StatusBadRequest, "connectorRetryHours must be between 0 and 8760")
 	}
-	if err := s.store.SetConnectorRetryHours(c.Context(), *request.ConnectorRetryHours); err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	if request.RateLimitSkipHours != nil && (*request.RateLimitSkipHours < 0 || *request.RateLimitSkipHours > 24*365) {
+		return fiber.NewError(fiber.StatusBadRequest, "rateLimitSkipHours must be between 0 and 8760")
 	}
-	s.scanner.SetConnectorRetryDelay(time.Duration(*request.ConnectorRetryHours) * time.Hour)
-	return c.JSON(fiber.Map{"connectorRetryHours": *request.ConnectorRetryHours})
+	if request.ConnectorRetryHours != nil {
+		if err := s.store.SetConnectorRetryHours(c.Context(), *request.ConnectorRetryHours); err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+		}
+		s.scanner.SetConnectorRetryDelay(time.Duration(*request.ConnectorRetryHours) * time.Hour)
+	}
+	if request.RateLimitSkipHours != nil {
+		if err := s.store.SetRateLimitSkipHours(c.Context(), *request.RateLimitSkipHours); err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+		}
+		s.scanner.SetRateLimitSkipDelay(time.Duration(*request.RateLimitSkipHours) * time.Hour)
+	}
+	return s.getSettings(c)
 }
 
 func (s *Server) startScan(c *fiber.Ctx) error {

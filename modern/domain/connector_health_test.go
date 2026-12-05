@@ -102,6 +102,7 @@ func TestScannerCoolsDownConnectorOnlyWhenEveryBookmarkProbeFails(t *testing.T) 
 	}}
 	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
 	scanner.SetConnectorRetryDelay(3 * time.Hour)
+	scanner.SetRateLimitSkipDelay(0)
 	scanner.connectors = map[string]Connector{"fixture": connector}
 
 	if err := scanner.Run(ctx); err != nil {

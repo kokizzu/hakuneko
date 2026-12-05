@@ -11,6 +11,12 @@ if (!queueResponse.ok) {
   throw new Error(`HakuNeko returned HTTP ${queueResponse.status} from /api/queue: ${body}`);
 }
 const queue = await queueResponse.json();
+const settingsResponse = await fetch(`http://${listenAddress}/api/settings`, { signal: AbortSignal.timeout(20000) });
+if (!settingsResponse.ok) {
+  const body = await settingsResponse.text();
+  throw new Error(`HakuNeko returned HTTP ${settingsResponse.status} from /api/settings: ${body}`);
+}
+const settings = await settingsResponse.json();
 const activeQueueItems = (queue.items || []).filter((item) => item.state === 'downloading');
 console.log(JSON.stringify({
   app: status.app,
@@ -20,6 +26,7 @@ console.log(JSON.stringify({
   downloadedChapters: status.bookmarks?.downloadedChapters,
   diskUsage: status.diskUsage,
   scan: status.scan,
+  settings,
   queue: {
     total: queue.total,
     pending: queue.pending ?? queue.counts?.pending ?? status.queue?.pending,

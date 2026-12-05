@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 )
@@ -17,6 +18,21 @@ import (
 type fixtureConnector struct {
 	pageURL  string
 	chapters *[]Chapter
+}
+
+type rateLimitFixtureConnector struct {
+	calls int
+}
+
+func (*rateLimitFixtureConnector) ID() string { return "fixture" }
+
+func (c *rateLimitFixtureConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
+	c.calls++
+	return []Chapter{{ID: "chapter-1", Title: "Chapter 1", Language: "en"}}, nil
+}
+
+func (*rateLimitFixtureConnector) ListPages(context.Context, *http.Client, Chapter) ([]Page, error) {
+	return nil, nil
 }
 
 func (fixtureConnector) ID() string { return "fixture" }
@@ -111,6 +127,7 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 		{ID: "ja-1", Title: "Chapter 1 (ja)", Language: "ja"},
 	}
 	scanner := NewScanner(store, directory, false, ".cbz")
+	scanner.SetRateLimitSkipDelay(0)
 	scanner.connectors = map[string]Connector{"fixture": fixtureConnector{pageURL: pageServer.URL + "/page.jpg", chapters: &chapters}}
 	if err := scanner.Run(ctx); err != nil {
 		t.Fatal(err)
@@ -179,6 +196,71 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	}
 	if status.Queued != 0 || status.Errors != 0 {
 		t.Fatalf("second scan should skip already downloaded chapters: %+v", status)
+	}
+}
+
+func TestScannerRateLimitSkipIsSeparateFromConnectorRetryDeferral(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	legacy := []byte(`[{"title":{"connector":"Fixture","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	connector := &rateLimitFixtureConnector{}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.SetRateLimitSkipDelay(24 * time.Hour)
+	scanner.connectors = map[string]Connector{"fixture": connector}
+
+	if err := scanner.run(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if connector.calls != 1 {
+		t.Fatalf("initial connector checks = %d, want 1", connector.calls)
+	}
+	if err := scanner.run(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	status, err := store.ScanStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connector.calls != 1 || status.RateLimitSkipped != 1 || status.Deferred != 0 {
+		t.Fatalf("recent-check scan: calls=%d, rateLimitSkipped=%d, deferred=%d; want 1, 1, 0", connector.calls, status.RateLimitSkipped, status.Deferred)
+	}
+
+	if err := store.SetConnectorCooldown(ctx, "fixture", time.Now().UTC().Add(14*24*time.Hour), "fixture error"); err != nil {
+		t.Fatal(err)
+	}
+	if err := scanner.run(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	status, err = store.ScanStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connector.calls != 1 || status.RateLimitSkipped != 0 || status.Deferred != 1 {
+		t.Fatalf("connector cooldown scan: calls=%d, rateLimitSkipped=%d, deferred=%d; want 1, 0, 1", connector.calls, status.RateLimitSkipped, status.Deferred)
+	}
+
+	if err := store.ClearConnectorCooldown(ctx, "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordBookmarkScanAttempt(ctx, "fixture", "alpha", time.Now().UTC().Add(-25*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := scanner.run(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	status, err = store.ScanStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if connector.calls != 2 || status.RateLimitSkipped != 0 || status.Deferred != 0 {
+		t.Fatalf("expired rate-limit window scan: calls=%d, rateLimitSkipped=%d, deferred=%d; want 2, 0, 0", connector.calls, status.RateLimitSkipped, status.Deferred)
 	}
 }
 

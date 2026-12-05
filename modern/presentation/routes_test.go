@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,7 +83,7 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 	}
 	var queueResult struct {
 		Items []model.ChapterQueueItem `json:"items"`
-		Total int                     `json:"total"`
+		Total int                      `json:"total"`
 	}
 	if err := json.NewDecoder(queueResponse.Body).Decode(&queueResult); err != nil {
 		t.Fatal(err)
@@ -124,4 +125,74 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("background scan did not reach complete state")
+}
+
+func TestSettingsExposeIndependentRateLimitSkipWindow(t *testing.T) {
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	scanner := domain.NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.SetConnectorRetryDelay(336 * time.Hour)
+	app := New(store, domain.NewLibrary(store, "legacy.json"), scanner, t.TempDir(), filepath.Join(t.TempDir(), "library.sqlite"), t.TempDir()).App()
+
+	getSettings := func() struct {
+		ConnectorRetryHours int `json:"connectorRetryHours"`
+		RateLimitSkipHours  int `json:"rateLimitSkipHours"`
+	} {
+		t.Helper()
+		response, err := app.Test(httptest.NewRequest("GET", "/api/settings", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != 200 {
+			t.Fatalf("settings response = %d", response.StatusCode)
+		}
+		var settings struct {
+			ConnectorRetryHours int `json:"connectorRetryHours"`
+			RateLimitSkipHours  int `json:"rateLimitSkipHours"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&settings); err != nil {
+			t.Fatal(err)
+		}
+		return settings
+	}
+	settings := getSettings()
+	if settings.ConnectorRetryHours != 336 || settings.RateLimitSkipHours != 24 {
+		t.Fatalf("default settings = %+v, want retry 336h and rate-limit skip 24h", settings)
+	}
+
+	updateRequest := httptest.NewRequest("PUT", "/api/settings", strings.NewReader(`{"rateLimitSkipHours":6}`))
+	updateRequest.Header.Set("Content-Type", "application/json")
+	response, err := app.Test(updateRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != 200 {
+		t.Fatalf("rate-limit settings update = %d", response.StatusCode)
+	}
+	_ = response.Body.Close()
+	settings = getSettings()
+	if settings.ConnectorRetryHours != 336 || settings.RateLimitSkipHours != 6 || scanner.RateLimitSkipDelay() != 6*time.Hour {
+		t.Fatalf("saved settings = %+v, scanner delay = %s; connector retry must remain 336h", settings, scanner.RateLimitSkipDelay())
+	}
+	if scanner.ConnectorRetryDelay() != 336*time.Hour {
+		t.Fatalf("connector retry delay changed to %s", scanner.ConnectorRetryDelay())
+	}
+
+	updateRequest = httptest.NewRequest("PUT", "/api/settings", strings.NewReader(`{"rateLimitSkipHours":8761}`))
+	updateRequest.Header.Set("Content-Type", "application/json")
+	response, err = app.Test(updateRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != 400 {
+		t.Fatalf("out-of-range rate-limit setting response = %d, want 400", response.StatusCode)
+	}
+	_ = response.Body.Close()
+	if got := getSettings().RateLimitSkipHours; got != 6 {
+		t.Fatalf("invalid setting changed stored rate-limit window to %d hours", got)
+	}
 }

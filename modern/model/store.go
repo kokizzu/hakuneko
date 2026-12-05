@@ -50,17 +50,24 @@ type ConnectorCount struct {
 }
 
 type ScanStatus struct {
-	State       string    `json:"state"`
-	Checked     int       `json:"checked"`
-	Total       int       `json:"total"`
-	Supported   int       `json:"supported"`
-	Queued      int       `json:"queued"`
-	Errors      int       `json:"errors"`
-	Unsupported int       `json:"unsupported"`
-	Deferred    int       `json:"deferred"`
-	StartedAt   time.Time `json:"startedAt,omitempty"`
-	UpdatedAt   time.Time `json:"updatedAt,omitempty"`
-	LastError   string    `json:"lastError,omitempty"`
+	State            string    `json:"state"`
+	Checked          int       `json:"checked"`
+	Total            int       `json:"total"`
+	Supported        int       `json:"supported"`
+	Queued           int       `json:"queued"`
+	Errors           int       `json:"errors"`
+	Unsupported      int       `json:"unsupported"`
+	Deferred         int       `json:"deferred"`
+	RateLimitSkipped int       `json:"rateLimitSkipped"`
+	StartedAt        time.Time `json:"startedAt,omitempty"`
+	UpdatedAt        time.Time `json:"updatedAt,omitempty"`
+	LastError        string    `json:"lastError,omitempty"`
+}
+
+type BookmarkScanAttempt struct {
+	Connector string
+	MangaID   string
+	CheckedAt time.Time
 }
 
 type ConnectorOutcome struct {
@@ -243,6 +250,7 @@ CREATE TABLE IF NOT EXISTS scan_status (
   errors INTEGER NOT NULL DEFAULT 0,
   unsupported INTEGER NOT NULL DEFAULT 0,
   deferred INTEGER NOT NULL DEFAULT 0,
+  rate_limit_skipped INTEGER NOT NULL DEFAULT 0,
   started_at INTEGER,
   updated_at INTEGER,
   last_error TEXT NOT NULL DEFAULT ''
@@ -312,15 +320,27 @@ CREATE TABLE IF NOT EXISTS chapter_cache (
   PRIMARY KEY (connector, manga_id, chapter_id, language),
   FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS bookmark_scan_attempts (
+  connector TEXT NOT NULL,
+  manga_id TEXT NOT NULL,
+  checked_at INTEGER NOT NULL,
+  PRIMARY KEY (connector, manga_id),
+  FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_bookmark_scan_attempts_checked ON bookmark_scan_attempts(checked_at);
 CREATE INDEX IF NOT EXISTS idx_chapters_state_connector_updated ON chapters(state,connector,updated_at);
 CREATE INDEX IF NOT EXISTS idx_chapters_bookmark_state ON chapters(connector,manga_id,state);`)
 	if err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
-	for _, column := range []string{"supported", "unsupported", "deferred"} {
+	for _, column := range []string{"supported", "unsupported", "deferred", "rate_limit_skipped"} {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE scan_status ADD COLUMN `+column+` INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return fmt.Errorf("add scan %s counter: %w", column, err)
 		}
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO bookmark_scan_attempts(connector,manga_id,checked_at)
+SELECT connector,manga_id,MAX(checked_at) FROM chapter_cache GROUP BY connector,manga_id`); err != nil {
+		return fmt.Errorf("backfill bookmark scan attempts: %w", err)
 	}
 	return nil
 }
@@ -502,8 +522,8 @@ func (s *Store) GetBookmark(ctx context.Context, connector, mangaID string) (Boo
 func (s *Store) ScanStatus(ctx context.Context) (ScanStatus, error) {
 	var status ScanStatus
 	var started, updated sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT state,checked,total,supported,queued,errors,unsupported,deferred,started_at,updated_at,last_error FROM scan_status WHERE singleton=1`).
-		Scan(&status.State, &status.Checked, &status.Total, &status.Supported, &status.Queued, &status.Errors, &status.Unsupported, &status.Deferred, &started, &updated, &status.LastError)
+	err := s.db.QueryRowContext(ctx, `SELECT state,checked,total,supported,queued,errors,unsupported,deferred,rate_limit_skipped,started_at,updated_at,last_error FROM scan_status WHERE singleton=1`).
+		Scan(&status.State, &status.Checked, &status.Total, &status.Supported, &status.Queued, &status.Errors, &status.Unsupported, &status.Deferred, &status.RateLimitSkipped, &started, &updated, &status.LastError)
 	if err != nil {
 		return status, err
 	}
@@ -522,8 +542,8 @@ func (s *Store) SaveScanStatus(ctx context.Context, status ScanStatus) error {
 	if !status.StartedAt.IsZero() {
 		started = status.StartedAt.UTC().Unix()
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE scan_status SET state=?,checked=?,total=?,supported=?,queued=?,errors=?,unsupported=?,deferred=?,started_at=?,updated_at=?,last_error=? WHERE singleton=1`,
-		status.State, status.Checked, status.Total, status.Supported, status.Queued, status.Errors, status.Unsupported, status.Deferred, started, now, status.LastError)
+	_, err := s.db.ExecContext(ctx, `UPDATE scan_status SET state=?,checked=?,total=?,supported=?,queued=?,errors=?,unsupported=?,deferred=?,rate_limit_skipped=?,started_at=?,updated_at=?,last_error=? WHERE singleton=1`,
+		status.State, status.Checked, status.Total, status.Supported, status.Queued, status.Errors, status.Unsupported, status.Deferred, status.RateLimitSkipped, started, now, status.LastError)
 	return err
 }
 
@@ -627,6 +647,51 @@ func (s *Store) SetConnectorRetryHours(ctx context.Context, hours int) error {
 		}
 	}
 	return tx.Commit()
+}
+
+func (s *Store) RateLimitSkipHours(ctx context.Context) (int, bool, error) {
+	var hours int
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key='rate_limit_skip_hours'`).Scan(&hours)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return hours, err == nil, err
+}
+
+func (s *Store) SetRateLimitSkipHours(ctx context.Context, hours int) error {
+	if hours < 0 || hours > 24*365 {
+		return errors.New("rate-limit skip hours must be between 0 and 8760")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO app_settings(key,value) VALUES('rate_limit_skip_hours',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, hours)
+	return err
+}
+
+func (s *Store) RecentBookmarkScanAttempts(ctx context.Context, since time.Time) ([]BookmarkScanAttempt, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT connector,manga_id,checked_at FROM bookmark_scan_attempts WHERE checked_at>=? ORDER BY checked_at DESC`, since.UTC().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	attempts := make([]BookmarkScanAttempt, 0)
+	for rows.Next() {
+		var attempt BookmarkScanAttempt
+		var checkedAt int64
+		if err := rows.Scan(&attempt.Connector, &attempt.MangaID, &checkedAt); err != nil {
+			return nil, err
+		}
+		attempt.CheckedAt = time.Unix(checkedAt, 0).UTC()
+		attempts = append(attempts, attempt)
+	}
+	return attempts, rows.Err()
+}
+
+func (s *Store) RecordBookmarkScanAttempt(ctx context.Context, connector, mangaID string, checkedAt time.Time) error {
+	if strings.TrimSpace(connector) == "" || strings.TrimSpace(mangaID) == "" {
+		return errors.New("connector and manga ID are required for a scan attempt")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO bookmark_scan_attempts(connector,manga_id,checked_at) VALUES(?,?,?)
+ON CONFLICT(connector,manga_id) DO UPDATE SET checked_at=excluded.checked_at`, connector, mangaID, checkedAt.UTC().Unix())
+	return err
 }
 
 func (s *Store) ChapterState(ctx context.Context, connector, mangaID, chapterID, language string) (state, path string, found bool, err error) {

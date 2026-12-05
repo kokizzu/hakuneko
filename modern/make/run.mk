@@ -8,3 +8,7 @@ web-check: build
 
 inspect-library:
 	sh ./scripts/inspect-library.sh
+
+.PHONY: open-local-firefox
+open-local-firefox:
+	sh ./scripts/open-local-firefox.sh
