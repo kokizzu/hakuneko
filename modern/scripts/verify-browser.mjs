@@ -276,6 +276,12 @@ try {
       assert.match(settings, /Connector retry delay/, 'settings exposes the connector retry delay');
       assert.match(settings, /336 hours \(14 days\)/, 'settings shows the 14-day default');
       assert.equal(await browserSession.evaluate('document.querySelector("#connectorRetryHours")?.value'), '336');
+      const databaseSettings = await waitForBody(browserSession, (body) => body.includes('Database size and table rows') && body.includes('Database + WAL'), 'Database storage details');
+      assert.match(databaseSettings, /Database file/);
+      assert.match(databaseSettings, /WAL file/);
+      const databaseRows = await browserSession.evaluate('Array.from(document.querySelectorAll(".databaseTable tbody tr")).map((row) => row.innerText).join("\\n")');
+      assert.match(databaseRows, /bookmarks/);
+      assert.ok(await browserSession.evaluate('document.querySelectorAll(".databaseTable tbody tr").length > 0'), 'settings lists per-table row counts and allocated sizes');
       await browserSession.evaluate(`(() => {
         const input = document.querySelector('#connectorRetryHours');
         input.value = '24';
@@ -322,6 +328,8 @@ try {
           if (requestURL.includes('/api/queue?')) {
             const params = new URL(requestURL, location.origin).searchParams;
             const query = (params.get('q') || '').toLowerCase();
+            window.__queueQueries = [...(window.__queueQueries || []), query];
+            if (query === '404') await new Promise((resolve) => setTimeout(resolve, 450));
             const matching = queueItems.filter((item) => [item.mangaTitle, item.title, item.connector, item.language, item.error || ''].join(' ').toLowerCase().includes(query));
             return new Response(JSON.stringify({
               items: matching,
@@ -384,16 +392,33 @@ try {
         input.value = '404';
         input.dispatchEvent(new Event('input', { bubbles: true }));
       })()`);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      const filteredQueueBody = await waitForBody(browserSession, (body) => body.includes('1 matching items') && body.includes('Chapter 4'), 'Filtered download queue');
+      assert.match(filteredQueueBody, /Chapter 4/);
       const filteredQueue = await browserSession.evaluate('Array.from(document.querySelectorAll(".queueTable tbody tr")).map((row) => row.innerText).join("\\n")');
       assert.match(filteredQueue, /Chapter 4/);
       assert.doesNotMatch(filteredQueue, /Chapter 2|Chapter 3/);
+      assert.equal(await browserSession.evaluate('window.__queueQueries.includes("404")'), true, 'queue search sends the input value to the API');
+      await browserSession.evaluate(`(() => {
+        const input = document.querySelector('[aria-label="Search download queue"]');
+        input.value = '404';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await new Promise((resolve) => setTimeout(resolve, 220));
+      await browserSession.evaluate(`(() => {
+        const input = document.querySelector('[aria-label="Search download queue"]');
+        input.value = 'Chapter 2';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const latestSearchRows = await browserSession.evaluate('Array.from(document.querySelectorAll(".queueTable tbody tr")).map((row) => row.innerText).join("\\n")');
+      assert.match(latestSearchRows, /Chapter 2/);
+      assert.doesNotMatch(latestSearchRows, /Chapter 4/);
       await browserSession.evaluate(`(() => {
         const input = document.querySelector('[aria-label="Search download queue"]');
         input.value = '';
         input.dispatchEvent(new Event('input', { bubbles: true }));
       })()`);
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await waitForBody(browserSession, (body) => body.includes('3 matching items'), 'Reset queue search');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".sourceRow .connectorHealthMarker").length'), 2, 'Overview source rows show connector health markers');
       const screenshot = await browserSession.command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
       const screenshotPath = path.join(root, 'docs', 'screenshots', 'overview.png');
@@ -409,10 +434,46 @@ try {
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".pager").length'), 2, 'bookmarks have pagination controls above and below the table');
       assert.match(bookmarks, /20\d{2}-\d{2}-\d{2}/, 'bookmark dates use YYYY-MM-DD');
       assert.match(bookmarks, /DOWNLOADED|DISK USAGE/);
+      const bookmarkRowHeight = await browserSession.evaluate('document.querySelector("table:not(.databaseTable) tbody tr")?.getBoundingClientRect().height || 0');
+      assert.ok(bookmarkRowHeight <= 30, `bookmark table rows remain compact (${bookmarkRowHeight}px)`);
+      const bookmarkStripeColors = await browserSession.evaluate(`(() => {
+        const body = document.querySelector('table:not(.databaseTable) tbody');
+        const duplicate = body.firstElementChild.cloneNode(true);
+        body.append(duplicate);
+        const colors = Array.from(body.children).slice(0, 2).map((row) => getComputedStyle(row).backgroundColor);
+        duplicate.remove();
+        return colors;
+      })()`);
+      assert.notEqual(bookmarkStripeColors[0], bookmarkStripeColors[1], 'bookmark rows alternate dark backgrounds');
       const markers = await browserSession.evaluate(`Array.from(document.querySelectorAll('.connectorHealthMarker')).map((item) => ({text: item.textContent.trim(), title: item.title}))`);
       assert.equal(markers.length, 2, 'connector error and OK indicators are rendered in the library');
       assert.match(markers.find((item) => item.text === '!')?.title || '', /x2 404/);
       assert.match(markers.find((item) => item.text === '✓')?.title || '', /x3 OK/);
+
+      await browserSession.evaluate(`(() => {
+        window.__bookmarkFetchBeforeTimeoutTest = window.fetch;
+        window.fetch = (input, options = {}) => {
+          if (String(input).includes('/api/bookmarks?')) return new Promise((resolve, reject) => {
+            const abort = () => reject(new DOMException('The request timed out.', 'AbortError'));
+            if (options.signal?.aborted) abort();
+            else options.signal?.addEventListener('abort', abort, { once: true });
+          });
+          return window.__bookmarkFetchBeforeTimeoutTest(input, options);
+        };
+        const input = document.querySelector('[placeholder="Search title or ID"]');
+        input.value = 'timeout check';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      const bookmarkTimeout = await waitForBody(browserSession, (body) => body.includes('Bookmark request timed out after 10 seconds.'), 'Bookmark timeout error');
+      assert.match(bookmarkTimeout, /Bookmark request timed out after 10 seconds/);
+      assert.notEqual(await browserSession.evaluate('document.querySelector(".emptyCell")?.innerText || ""'), 'Loading bookmarks…', 'bookmark loading does not stay stuck after a request timeout');
+      await browserSession.evaluate(`(() => {
+        window.fetch = window.__bookmarkFetchBeforeTimeoutTest;
+        const input = document.querySelector('[placeholder="Search title or ID"]');
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Recovered bookmark list');
 
       await browserSession.evaluate("document.querySelector('.sourceDirectory').open = true");
       const sourceDirectory = await waitForBody(browserSession, (body) => body.includes('MangaDex') && body.includes('Asura Scans'), 'Source directory');

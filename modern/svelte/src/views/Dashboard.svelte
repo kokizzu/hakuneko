@@ -15,6 +15,8 @@
   let queueLoading = false;
   let queueError = '';
   let queueDebounce;
+  let queueRequestID = 0;
+  let queueController;
   const queueLimit = 25;
 
   function summarizeConnectorHealth(sources, outcomes) {
@@ -51,7 +53,7 @@
   async function refresh() {
     error = '';
     try {
-      const response = await fetch('/api/status');
+      const response = await fetch('/api/status', { signal: AbortSignal.timeout(15000) });
       if (!response.ok) throw new Error(`Status request failed (${response.status})`);
       status = await response.json();
     } catch (cause) {
@@ -61,28 +63,42 @@
     }
   }
 
-  async function refreshQueue() {
+  async function refreshQueue(force = false) {
+    if (queueLoading && !force) return;
+    if (force) queueController?.abort();
+    const requestID = ++queueRequestID;
+    const controller = new AbortController();
+    queueController = controller;
     queueError = '';
     queueLoading = true;
     try {
-      const params = new URLSearchParams({ q: queueQuery, page: String(queuePage), limit: String(queueLimit) });
-      const response = await fetch(`/api/queue?${params}`);
+      const params = new URLSearchParams({ q: queueQuery.trim(), page: String(queuePage), limit: String(queueLimit) });
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      let response;
+      try {
+        response = await fetch(`/api/queue?${params}`, { signal: controller.signal });
+      } finally {
+        clearTimeout(timeout);
+      }
       if (!response.ok) throw new Error(`Queue request failed (${response.status})`);
       const result = await response.json();
+      if (requestID !== queueRequestID) return;
       queueItems = result.items || [];
       queueTotal = result.total || 0;
       queueCounts = result.counts || queueCounts;
     } catch (cause) {
-      queueError = cause.message || String(cause);
+      if (requestID !== queueRequestID) return;
+      queueError = cause.name === 'AbortError' ? 'Queue request timed out or was cancelled before the latest search finished.' : cause.message || String(cause);
     } finally {
-      queueLoading = false;
+      if (requestID === queueRequestID) queueLoading = false;
     }
   }
 
-  function queueFilterChanged() {
+  function queueFilterChanged(event) {
+    queueQuery = event.currentTarget.value;
     queuePage = 1;
     clearTimeout(queueDebounce);
-    queueDebounce = setTimeout(refreshQueue, 180);
+    queueDebounce = setTimeout(() => refreshQueue(true), 180);
   }
 
   function formatBytes(value) {
@@ -136,7 +152,7 @@
     refreshQueue();
     const timer = setInterval(() => {
       refresh();
-      refreshQueue();
+      if (!queueLoading) refreshQueue();
     }, 1800);
     return () => {
       clearInterval(timer);
@@ -145,8 +161,9 @@
   });
 
   $: queuePageCount = Math.max(1, Math.ceil(queueTotal / queueLimit));
-  $: downloadProgress = status?.download?.pagesTotal
-    ? Math.min(100, (status.download.pagesDone / status.download.pagesTotal) * 100)
+  $: activeDownload = status?.download?.active ? status.download : null;
+  $: downloadProgress = activeDownload?.pagesTotal
+    ? Math.min(100, (activeDownload.pagesDone / activeDownload.pagesTotal) * 100)
     : 0;
 </script>
 
@@ -194,7 +211,7 @@
       <article class="metricCard">
         <span class="metricLabel">Download space free</span>
         <strong>{status.diskUsage?.error ? 'Unavailable' : formatBytes(status.diskUsage?.filesystemFreeBytes || 0)}</strong>
-        <small title={status.diskUsage?.error || ''}>{status.diskUsage?.error || `${formatBytes(status.diskUsage?.downloadedBytes || 0)} in ${status.bookmarks.downloadedChapters.toLocaleString()} indexed chapters`}</small>
+        <small title={status.diskUsage?.error || status.diskUsage?.warning || ''}>{status.diskUsage?.error || status.diskUsage?.warning || `${formatBytes(status.diskUsage?.downloadedBytes || 0)} in ${status.bookmarks.downloadedChapters.toLocaleString()} indexed chapters`}</small>
       </article>
       <article class="metricCard">
         <span class="metricLabel">Chapter scan</span>
@@ -223,13 +240,13 @@
         <div><p class="eyebrow">PERSISTED IN SQLITE</p><h2>Download queue</h2></div>
         <span class="queueCounts">{queueCounts.pending.toLocaleString()} queued · {queueCounts.downloading.toLocaleString()} downloading · {queueCounts.failed.toLocaleString()} failed</span>
       </div>
-      {#if status.download?.active}
+      {#if activeDownload}
         <div class="currentDownload" data-testid="current-download">
           <div class="currentDownloadHeading">
-            <div><strong>{status.download.mangaTitle}</strong><span>{status.download.chapterTitle} · {status.download.language.toUpperCase()} · {status.download.phase}</span></div>
-            <strong>{status.download.pagesTotal ? `${status.download.pagesDone}/${status.download.pagesTotal} pages` : 'Preparing'}</strong>
+            <div><strong>{activeDownload.mangaTitle}</strong><span>{activeDownload.chapterTitle} · {activeDownload.language.toUpperCase()} · {activeDownload.phase}</span></div>
+            <strong>{activeDownload.pagesTotal ? `${activeDownload.pagesDone}/${activeDownload.pagesTotal} pages` : activeDownload.phase === 'progress unavailable' ? 'Progress unavailable' : 'Preparing'}</strong>
           </div>
-          <div class="progressTrack downloadPageProgress" role="progressbar" aria-label="Chapter page download progress" aria-valuenow={status.download.pagesDone} aria-valuemin="0" aria-valuemax={Math.max(status.download.pagesTotal, 1)}>
+          <div class="progressTrack downloadPageProgress" role="progressbar" aria-label="Chapter page download progress" aria-valuenow={activeDownload.pagesDone} aria-valuemin="0" aria-valuemax={Math.max(activeDownload.pagesTotal, 1)}>
             <span style={`width: ${downloadProgress}%`}></span>
           </div>
         </div>

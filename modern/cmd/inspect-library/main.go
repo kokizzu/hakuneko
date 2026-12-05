@@ -10,6 +10,12 @@ import (
 	"github.com/kokizzu/hakuneko-modern/model"
 )
 
+type inspectionReport struct {
+	Summary         model.Summary          `json:"summary"`
+	Queue           model.ChapterQueueCounts `json:"queue"`
+	ActiveDownload  *model.ChapterQueueItem `json:"activeDownload"`
+}
+
 func main() {
 	cfg, err := conf.Load()
 	if err != nil {
@@ -24,7 +30,19 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(summary); err != nil {
+	queue, err := store.QueueCounts(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	active, found, err := store.CurrentDownloadingChapter(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	report := inspectionReport{Summary: summary, Queue: queue}
+	if found {
+		report.ActiveDownload = &active
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
 		log.Fatal(err)
 	}
 }

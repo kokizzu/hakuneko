@@ -9,6 +9,7 @@ approved_files='
 modern/README.md
 README.asciidoc
 modern/cmd/hakuneko/main.go
+modern/cmd/inspect-library/main.go
 modern/domain/asura.go
 modern/domain/asura_test.go
 modern/domain/catalog.go
@@ -32,21 +33,26 @@ modern/model/bookmark.go
 modern/model/bookmark_write.go
 modern/model/bookmark_write_test.go
 modern/model/chapter_cache_test.go
+modern/model/connector_health_test.go
+modern/model/database_usage_test.go
 modern/model/queue_test.go
 modern/model/settings_test.go
 modern/model/store.go
 modern/model/source_catalog.go
 modern/model/source_catalog_test.go
 modern/presentation/disk_usage.go
+modern/presentation/disk_usage_test.go
 modern/presentation/catalog_routes.go
 modern/presentation/manga_cache_test.go
 modern/presentation/routes.go
+modern/presentation/routes_test.go
 modern/presentation/source_routes.go
 modern/presentation/source_routes_test.go
 modern/presentation/settings_test.go
 modern/scripts/format-go.sh
 modern/scripts/remote-status.sh
 modern/scripts/release-sync-plan.mjs
+modern/scripts/inspect-running-status.mjs
 modern/scripts/report-connector-errors.mjs
 modern/scripts/release-modern.sh
 modern/scripts/smoke-built-http.mjs
@@ -109,6 +115,7 @@ case "$mode" in
 			modern/README.md \
 			README.asciidoc \
 			modern/cmd/hakuneko/main.go \
+			modern/cmd/inspect-library/main.go \
 			modern/domain/asura.go \
 			modern/domain/asura_test.go \
 	modern/domain/catalog.go \
@@ -132,21 +139,26 @@ case "$mode" in
 	modern/model/bookmark_write.go \
 	modern/model/bookmark_write_test.go \
 			modern/model/chapter_cache_test.go \
+			modern/model/connector_health_test.go \
+			modern/model/database_usage_test.go \
 			modern/model/queue_test.go \
 			modern/model/settings_test.go \
 			modern/model/store.go \
 	modern/model/source_catalog.go \
 	modern/model/source_catalog_test.go \
 			modern/presentation/disk_usage.go \
+			modern/presentation/disk_usage_test.go \
 	modern/presentation/catalog_routes.go \
 			modern/presentation/manga_cache_test.go \
 			modern/presentation/routes.go \
+			modern/presentation/routes_test.go \
 	modern/presentation/source_routes.go \
 	modern/presentation/source_routes_test.go \
 			modern/presentation/settings_test.go \
 			modern/scripts/format-go.sh \
 			modern/scripts/remote-status.sh \
 			modern/scripts/release-sync-plan.mjs \
+			modern/scripts/inspect-running-status.mjs \
 			modern/scripts/report-connector-errors.mjs \
 			modern/scripts/release-modern.sh \
 			modern/scripts/smoke-built-http.mjs \
@@ -173,10 +185,10 @@ case "$mode" in
 		git diff --cached --color=never -- modern/make/build.mk modern/make/check.mk
 		;;
 	review-core)
-		git diff --cached --color=never -- README.asciidoc modern/README.md modern/docs/upstream-feature-parity.md modern/cmd/hakuneko/main.go modern/domain/scanner.go modern/domain/scanner_test.go modern/domain/connector_health_test.go
+		git diff --cached --color=never -- README.asciidoc modern/README.md modern/docs/upstream-feature-parity.md modern/cmd/hakuneko/main.go modern/cmd/inspect-library/main.go modern/domain/scanner.go modern/domain/scanner_test.go modern/domain/connector_health_test.go modern/scripts/inspect-running-status.mjs
 		;;
 	review-storage)
-		git diff --cached --color=never -- modern/model/bookmark.go modern/model/bookmark_write.go modern/model/bookmark_write_test.go modern/model/store.go modern/model/source_catalog.go modern/model/source_catalog_test.go modern/model/queue_test.go modern/presentation/catalog_routes.go modern/presentation/disk_usage.go modern/presentation/routes.go modern/presentation/source_routes.go modern/presentation/source_routes_test.go modern/presentation/manga_cache_test.go modern/presentation/settings_test.go
+		git diff --cached --color=never -- modern/model/bookmark.go modern/model/bookmark_write.go modern/model/bookmark_write_test.go modern/model/connector_health_test.go modern/model/store.go modern/model/source_catalog.go modern/model/source_catalog_test.go modern/model/database_usage_test.go modern/model/queue_test.go modern/presentation/catalog_routes.go modern/presentation/disk_usage.go modern/presentation/disk_usage_test.go modern/presentation/routes.go modern/presentation/routes_test.go modern/presentation/source_routes.go modern/presentation/source_routes_test.go modern/presentation/manga_cache_test.go modern/presentation/settings_test.go
 		;;
 	review-ui)
 		git diff --cached --color=never -- modern/svelte/src/app.css modern/svelte/src/views/Bookmarks.svelte modern/svelte/src/views/Dashboard.svelte modern/svelte/src/views/Manga.svelte modern/svelte/src/views/Reader.svelte modern/svelte/src/views/Settings.svelte modern/scripts/verify-browser.mjs modern/scripts/verify-readme-assets.mjs modern/scripts/smoke-built-http.mjs modern/docs/screenshots/overview.png modern/docs/screenshots/manga.png

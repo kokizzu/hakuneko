@@ -68,9 +68,16 @@ func TestPersistentChapterQueueRoundRobinSearchAndRecovery(t *testing.T) {
 	if err := store.SaveChapter(ctx, "beta", "manga-beta", "b1", "Chapter 1", "en", "downloading", "", ""); err != nil {
 		t.Fatal(err)
 	}
+	active, found, err := store.CurrentDownloadingChapter(ctx)
+	if err != nil || !found || active.Connector != "beta" || active.ChapterID != "b1" || active.State != "downloading" {
+		t.Fatalf("CurrentDownloadingChapter() = %+v, %v, %v; want beta/b1 downloading", active, found, err)
+	}
 	requeued, err := store.RequeueInterruptedDownloads(ctx)
 	if err != nil || requeued != 1 {
 		t.Fatalf("RequeueInterruptedDownloads() = %d, %v; want 1, nil", requeued, err)
+	}
+	if _, found, err := store.CurrentDownloadingChapter(ctx); err != nil || found {
+		t.Fatalf("CurrentDownloadingChapter() after recovery = found %v, err %v; want no active row", found, err)
 	}
 	if err := store.SaveChapter(ctx, "gamma", "manga-gamma", "g1", "Chapter 1", "en", "error", "", "temporary failure"); err != nil {
 		t.Fatal(err)

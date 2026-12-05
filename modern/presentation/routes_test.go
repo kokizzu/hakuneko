@@ -26,6 +26,9 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 	library := domain.NewLibrary(store, "legacy.json")
 	scanner := domain.NewScanner(store, t.TempDir(), false, ".cbz")
 	app := New(store, library, scanner, t.TempDir(), filepath.Join(t.TempDir(), "library.sqlite"), t.TempDir()).App()
+	if err := store.SaveChapter(ctx, "fixture", "alpha", "chapter-1", "Needle Chapter 1", "en", "downloading", "", ""); err != nil {
+		t.Fatal(err)
+	}
 
 	statusResponse, err := app.Test(httptest.NewRequest("GET", "/api/status", nil))
 	if err != nil {
@@ -40,6 +43,10 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 	}
 	if status["scannerAvailable"] != false {
 		t.Fatalf("scannerAvailable = %v for a bookmark with no installed adapter", status["scannerAvailable"])
+	}
+	download, ok := status["download"].(map[string]any)
+	if !ok || download["active"] != true || download["chapterTitle"] != "Needle Chapter 1" {
+		t.Fatalf("active download summary = %v, want the persisted chapter title", status["download"])
 	}
 	coverage, ok := status["scannerCoverage"].(map[string]any)
 	if !ok || coverage["unsupported"] != float64(1) {
@@ -65,6 +72,37 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 	}
 	if result.Total != 1 {
 		t.Fatalf("search total = %d, want one", result.Total)
+	}
+	queueResponse, err := app.Test(httptest.NewRequest("GET", "/api/queue?q=needle", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queueResponse.StatusCode != 200 {
+		t.Fatalf("queue response = %d", queueResponse.StatusCode)
+	}
+	var queueResult struct {
+		Items []model.ChapterQueueItem `json:"items"`
+		Total int                     `json:"total"`
+	}
+	if err := json.NewDecoder(queueResponse.Body).Decode(&queueResult); err != nil {
+		t.Fatal(err)
+	}
+	if queueResult.Total != 1 || len(queueResult.Items) != 1 || queueResult.Items[0].Title != "Needle Chapter 1" {
+		t.Fatalf("queue search = %+v, want the active chapter matching Needle", queueResult)
+	}
+	databaseUsageResponse, err := app.Test(httptest.NewRequest("GET", "/api/database/usage", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if databaseUsageResponse.StatusCode != 200 {
+		t.Fatalf("database usage response = %d", databaseUsageResponse.StatusCode)
+	}
+	var databaseUsage model.DatabaseUsage
+	if err := json.NewDecoder(databaseUsageResponse.Body).Decode(&databaseUsage); err != nil {
+		t.Fatal(err)
+	}
+	if databaseUsage.DatabaseBytes <= 0 || len(databaseUsage.Tables) == 0 {
+		t.Fatalf("database usage response = %+v, want database and table metrics", databaseUsage)
 	}
 
 	scanResponse, err := app.Test(httptest.NewRequest("POST", "/api/scan", nil))

@@ -36,6 +36,27 @@ func TestConnectorOutcomesAggregateAndCooldownExpires(t *testing.T) {
 	if outcomes[1].Outcome != "ok" || outcomes[1].Count != 1 {
 		t.Fatalf("success = %+v, want OK x1", outcomes[1])
 	}
+	for _, chapter := range []string{"ch.123", "Chapter 456"} {
+		if err := store.RecordConnectorOutcome(ctx, "fixture", "error", "no page images found for "+chapter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outcomes, err = store.ConnectorOutcomes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageImageErrors := 0
+	for _, outcome := range outcomes {
+		if outcome.Category == "no page images found" {
+			pageImageErrors++
+			if outcome.Count != 2 || outcome.LastAt.IsZero() {
+				t.Fatalf("merged no-page-image errors = %+v, want latest occurrence and count 2", outcome)
+			}
+		}
+	}
+	if pageImageErrors != 1 {
+		t.Fatalf("no-page-image error categories = %d, want one merged category: %+v", pageImageErrors, outcomes)
+	}
 
 	now := time.Now().UTC().Truncate(time.Second)
 	until := now.Add(14 * 24 * time.Hour)

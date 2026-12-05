@@ -27,19 +27,33 @@
   let total = 0;
   let loading = false;
   let error = '';
+  let sourceError = '';
   let debounce;
 
-  async function loadSources() {
-    const response = await fetch('/api/status');
-    if (response.ok) {
-      const status = await response.json();
-      sources = status.bookmarks.byConnector || [];
-      connectorOutcomes = status.connectorOutcomes || [];
+  async function fetchWithTimeout(url, timeoutMs = 10000) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { signal: controller.signal });
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
+  function requestError(cause, label) {
+    return cause.name === 'AbortError' ? `${label} request timed out after 10 seconds.` : cause.message || String(cause);
+  }
+
+  async function loadSources() {
+    const response = await fetchWithTimeout('/api/status');
+    if (!response.ok) throw new Error(`Source status request failed (${response.status})`);
+    const status = await response.json();
+    sources = status.bookmarks.byConnector || [];
+    connectorOutcomes = status.connectorOutcomes || [];
+  }
+
   async function loadAvailableSources() {
-    const response = await fetch('/api/sources');
+    const response = await fetchWithTimeout('/api/sources');
     if (!response.ok) throw new Error(`Source list request failed (${response.status})`);
     const result = await response.json();
     availableSources = result.items || [];
@@ -153,13 +167,13 @@
     error = '';
     try {
       const params = new URLSearchParams({ page: String(page), limit: String(limit), q: query, connector });
-      const response = await fetch(`/api/bookmarks?${params}`);
+      const response = await fetchWithTimeout(`/api/bookmarks?${params}`);
       if (!response.ok) throw new Error(`Bookmark request failed (${response.status})`);
       const result = await response.json();
       rows = result.items;
       total = result.total;
     } catch (cause) {
-      error = cause.message || String(cause);
+      error = requestError(cause, 'Bookmark');
     } finally {
       loading = false;
     }
@@ -205,8 +219,9 @@
     return haystack.includes(sourceQuery.trim().toLowerCase()) && selectedSourceTags.every((tag) => (source.tags || []).includes(tag));
   });
   onMount(async () => {
-    await Promise.all([loadSources(), loadAvailableSources()]);
-    await load();
+    const results = await Promise.allSettled([loadSources(), loadAvailableSources(), load()]);
+    const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason?.message || String(result.reason));
+    if (failures.length) sourceError = failures.join(' · ');
   });
 </script>
 
@@ -224,6 +239,8 @@
     </div>
     <div class="resultCount">{total.toLocaleString()} manga</div>
   </section>
+
+  {#if sourceError}<div class="alert error" role="alert">{sourceError}</div>{/if}
 
   <details class="card sourceDirectory">
     <summary>Browse {availableSources.length.toLocaleString()} supported manga sources</summary>
@@ -320,7 +337,7 @@
               <td class="dateCell">{formatDate(row.importedAt)}</td>
             </tr>
           {:else}
-            <tr><td class="emptyCell" colspan="6">{loading ? 'Loading bookmarks…' : 'No matching bookmarks.'}</td></tr>
+            <tr><td class="emptyCell" colspan="6">{loading ? 'Loading bookmarks…' : error ? 'Bookmarks could not be loaded; see the error above.' : 'No matching bookmarks.'}</td></tr>
           {/each}
         </tbody>
       </table>

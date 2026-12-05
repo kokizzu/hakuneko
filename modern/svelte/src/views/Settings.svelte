@@ -9,6 +9,9 @@
   let connectorRetryHours = 336;
   let message = '';
   let error = '';
+  let databaseUsage = null;
+  let databaseUsageLoading = true;
+  let databaseUsageError = '';
 
   async function refresh() {
     loading = true;
@@ -27,6 +30,33 @@
     }
   }
 
+  async function refreshDatabaseUsage() {
+    databaseUsageLoading = true;
+    databaseUsageError = '';
+    try {
+      const response = await fetch('/api/database/usage', { signal: AbortSignal.timeout(12000) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || result.error || `Database usage request failed (${response.status})`);
+      databaseUsage = result;
+    } catch (cause) {
+      databaseUsageError = cause.name === 'AbortError' ? 'Database usage request timed out after 12 seconds.' : cause.message || String(cause);
+    } finally {
+      databaseUsageLoading = false;
+    }
+  }
+
+  function formatBytes(value) {
+    if (!value) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let amount = value;
+    let index = 0;
+    while (amount >= 1024 && index < units.length - 1) {
+      amount /= 1024;
+      index++;
+    }
+    return `${amount.toFixed(index > 0 ? 1 : 0)} ${units[index]}`;
+  }
+
   async function importBookmarks() {
     importing = true;
     error = '';
@@ -37,6 +67,7 @@
       if (!response.ok) throw new Error(result.message || result.error || `Import failed (${response.status})`);
       message = `${result.imported.toLocaleString()} bookmarks read${result.changed ? ' and imported' : '; no changes found'}.`;
       await refresh();
+      await refreshDatabaseUsage();
     } catch (cause) {
       error = cause.message || String(cause);
     } finally {
@@ -58,6 +89,7 @@
       if (!response.ok) throw new Error(result.message || `Settings update failed (${response.status})`);
       connectorRetryHours = result.connectorRetryHours;
       message = 'Connector retry delay saved.';
+      await refreshDatabaseUsage();
     } catch (cause) {
       error = cause.message || String(cause);
     } finally {
@@ -65,7 +97,10 @@
     }
   }
 
-  onMount(refresh);
+  onMount(() => {
+    refresh();
+    refreshDatabaseUsage();
+  });
 </script>
 
 <svelte:head>
@@ -106,6 +141,35 @@
       <div class="pathBlock"><span>IMPORT SOURCE</span><code>{status.bookmarkSource}</code></div>
       <div class="pathBlock"><span>EXISTING DOWNLOADS</span><code>{status.downloadDirectory}</code></div>
       <div class="settingsActions"><button class="primaryButton" on:click={importBookmarks} disabled={importing}>{importing ? 'Reading bookmarks…' : 'Re-read legacy bookmarks'}</button></div>
+    </section>
+
+    <section class="card settingsCard databaseUsageCard" aria-label="Read-only database size and table row counts">
+      <div class="settingsHeader"><div><p class="eyebrow">READ ONLY</p><h2>Database size and table rows</h2></div><button class="quietButton" on:click={refreshDatabaseUsage} disabled={databaseUsageLoading}>{databaseUsageLoading ? 'Refreshing…' : 'Refresh'}</button></div>
+      {#if databaseUsageError}
+        <div class="alert error" role="alert">{databaseUsageError}</div>
+      {:else if databaseUsageLoading && !databaseUsage}
+        <p class="smallMuted">Loading SQLite storage details…</p>
+      {:else if databaseUsage}
+        <div class="databaseUsageSummary">
+          <div><span>Database + WAL</span><strong>{formatBytes(databaseUsage.totalBytes)}</strong></div>
+          <div><span>Database file</span><strong>{formatBytes(databaseUsage.databaseBytes)}</strong></div>
+          <div><span>WAL file</span><strong>{formatBytes(databaseUsage.walBytes)}</strong></div>
+          <div><span>SQLite pages</span><strong>{databaseUsage.pageCount.toLocaleString()} × {formatBytes(databaseUsage.pageSize)}</strong></div>
+        </div>
+        <p class="smallMuted">Per-table size includes allocated table and index pages. Row counts and sizes are read-only.</p>
+        <div class="tableWrap databaseTableWrap">
+          <table class="databaseTable">
+            <thead><tr><th>Table</th><th>Rows</th><th>Size</th></tr></thead>
+            <tbody>
+              {#each databaseUsage.tables || [] as table}
+                <tr><td><code>{table.name}</code></td><td>{table.rows.toLocaleString()}</td><td>{formatBytes(table.sizeBytes)}</td></tr>
+              {:else}
+                <tr><td class="emptyCell" colspan="3">No application tables found.</td></tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
     </section>
 
     <section class="card settingsCard migrationCard">

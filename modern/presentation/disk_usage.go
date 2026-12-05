@@ -3,7 +3,9 @@ package presentation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -24,8 +26,10 @@ type diskUsageReport struct {
 	FilesystemFreeBytes  int64     `json:"filesystemFreeBytes"`
 	FilesystemTotalBytes int64     `json:"filesystemTotalBytes"`
 	FilesystemUsedBytes  int64     `json:"filesystemUsedBytes"`
+	FilesystemPath       string    `json:"filesystemPath,omitempty"`
 	UpdatedAt            time.Time `json:"updatedAt"`
 	Error                string    `json:"error,omitempty"`
+	Warning              string    `json:"warning,omitempty"`
 }
 
 func downloadUsageKey(connector, mangaID string) string {
@@ -66,18 +70,45 @@ func (s *Server) downloadUsage(ctx context.Context) (diskUsageReport, map[string
 		usage.Chapters++
 		byTitle[key] = usage
 	}
-	var filesystem syscall.Statfs_t
-	if err := syscall.Statfs(s.downloadDir, &filesystem); err != nil {
+	filesystem, measuredPath, fallback, err := statFilesystemForPath(s.downloadDir)
+	if err != nil {
 		report.Error = err.Error()
 	} else {
+		report.FilesystemPath = measuredPath
 		blockSize := int64(filesystem.Bsize)
 		report.FilesystemTotalBytes = int64(filesystem.Blocks) * blockSize
 		report.FilesystemFreeBytes = int64(filesystem.Bavail) * blockSize
 		report.FilesystemUsedBytes = int64(filesystem.Blocks-filesystem.Bfree) * blockSize
+		if fallback {
+			report.Warning = fmt.Sprintf("Download directory %q is missing; free space is for the nearest existing parent %q.", s.downloadDir, measuredPath)
+		}
 	}
 	s.diskUsage.loadedAt = now
 	s.diskUsage.report = report
 	s.diskUsage.byTitle = byTitle
 	s.diskUsage.loaded = true
 	return report, byTitle, nil
+}
+
+func statFilesystemForPath(path string) (syscall.Statfs_t, string, bool, error) {
+	if path == "" {
+		return syscall.Statfs_t{}, "", false, errors.New("download directory is empty")
+	}
+	requested := filepath.Clean(path)
+	candidate := requested
+	for {
+		var filesystem syscall.Statfs_t
+		err := syscall.Statfs(candidate, &filesystem)
+		if err == nil {
+			return filesystem, candidate, candidate != requested, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return syscall.Statfs_t{}, "", false, fmt.Errorf("stat filesystem for download directory %q: %w", requested, err)
+		}
+		parent := filepath.Dir(candidate)
+		if parent == candidate {
+			return syscall.Statfs_t{}, "", false, fmt.Errorf("stat filesystem for download directory %q: %w", requested, err)
+		}
+		candidate = parent
+	}
 }

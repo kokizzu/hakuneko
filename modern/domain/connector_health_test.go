@@ -173,6 +173,8 @@ func TestConnectorErrorCategoryNormalizesCommonFailures(t *testing.T) {
 		{input: "tls: failed to verify: x509: certificate signed by unknown authority", want: "tls: certificate signed by unknown authority"},
 		{input: "Get https://example.test: no such host", want: "no such host"},
 		{input: "source returned no chapters", want: "returned no chapters"},
+		{input: "no page images found for ch.123", want: "no page images found"},
+		{input: "no page images found for Chapter 456", want: "no page images found"},
 	}
 	for _, test := range tests {
 		if got := connectorErrorCategory(errors.New(test.input)); got != test.want {

@@ -37,6 +37,7 @@ func New(store *model.Store, library *domain.Library, scanner *domain.Scanner, w
 func (s *Server) App() *fiber.App {
 	app := fiber.New(fiber.Config{DisableStartupMessage: true, AppName: "HakuNeko Go"})
 	app.Get("/api/status", s.getStatus)
+	app.Get("/api/database/usage", s.getDatabaseUsage)
 	app.Get("/api/queue", s.getQueue)
 	app.Post("/api/queue/retry", s.retryQueueItem)
 	app.Get("/api/settings", s.getSettings)
@@ -89,6 +90,20 @@ func (s *Server) getStatus(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
+	download := s.scanner.CurrentDownload()
+	if !download.Active {
+		item, found, err := s.store.CurrentDownloadingChapter(ctx)
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+		}
+		if found {
+			download = domain.DownloadProgress{
+				Active: true, Connector: item.Connector, MangaID: item.MangaID, MangaTitle: item.MangaTitle,
+				ChapterID: item.ChapterID, ChapterTitle: item.Title, Language: item.Language,
+				Phase: "progress unavailable", StartedAt: item.UpdatedAt,
+			}
+		}
+	}
 	message := fmt.Sprintf("Automatic scans check English and Indonesian chapters from %d bookmarked manga. Missing chapters are saved in the local queue and downloaded in connector round-robin order. %d bookmarks use connectors still being ported.", supported, unsupported)
 	return c.JSON(fiber.Map{
 		"app":               "HakuNeko Go",
@@ -99,7 +114,7 @@ func (s *Server) getStatus(c *fiber.Ctx) error {
 		"bookmarks":         summary,
 		"scan":              scan,
 		"queue":             queue,
-		"download":          s.scanner.CurrentDownload(),
+		"download":          download,
 		"diskUsage":         disk,
 		"scannerAvailable":  supported > 0,
 		"scannerMessage":    message,
@@ -126,6 +141,16 @@ func (s *Server) getQueue(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(fiber.Map{"items": items, "total": total, "page": page, "limit": limit, "counts": counts})
+}
+
+func (s *Server) getDatabaseUsage(c *fiber.Ctx) error {
+	ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
+	defer cancel()
+	usage, err := s.store.DatabaseUsage(ctx)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(usage)
 }
 
 func (s *Server) retryQueueItem(c *fiber.Ctx) error {

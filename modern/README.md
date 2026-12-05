@@ -6,7 +6,7 @@ This Go service reads the existing HakuNeko bookmarks and settings without modif
 
 The scanner starts when the app opens and repeats every 24 hours by default. It checks supported bookmarked manga for English and Indonesian chapters and saves every chapter that is not already downloaded to a persistent SQLite queue. This includes chapters found on the first scan, so an existing bookmark library is backfilled automatically. Later scans add new chapters to the same queue; already downloaded chapters are skipped.
 
-The queue worker resumes queued work after an app restart, restores interrupted downloads, and selects the next chapter from the next connector in round-robin order. The Overview shows the active manga/chapter, page-by-page progress, queued and failed totals, a searchable queue with retry actions, and free space on the download filesystem. Bookmarks show each title's downloaded chapter count and on-disk size.
+The queue worker resumes queued work after an app restart, restores interrupted downloads, and selects the next chapter from the next connector in round-robin order. The Overview shows the active manga/chapter, page-by-page progress, queued and failed totals, a searchable queue with retry actions, and free space on the download filesystem. It also reads the persisted `downloading` queue row so the chapter remains identifiable when live page progress is unavailable. Repeated page-image-missing failures are merged into one connector error category with the latest timestamp and a total count; individual chapter failures stay searchable and retryable. Bookmarks show each title's downloaded chapter count and on-disk size.
 
 When every attempted manga on one connector fails to list chapters, that connector is skipped for 336 hours (14 days) before another retry. A successful chapter-list check prevents that cooldown. Set `HAKUNEKO_CONNECTOR_RETRY_HOURS` to change the delay; `0` disables connector cooldowns, while an invalid or negative value uses the 336-hour default. Scan progress reports how many bookmarks were deferred.
 
@@ -41,7 +41,7 @@ The manga page reports downloaded, total, and not-downloaded chapter counts. It 
 
 ![Manga page with compact chapter rows, availability, and read/download actions](docs/screenshots/manga.png)
 
-Settings exposes the connector retry cooldown in hours. It defaults to 336 hours (14 days); setting it to 0 disables the cooldown. Changing this value also adjusts active connector cooldowns.
+Settings exposes the connector retry cooldown in hours. It defaults to 336 hours (14 days); setting it to 0 disables the cooldown. Changing this value also adjusts active connector cooldowns. A read-only database report shows the SQLite file and WAL sizes, plus each table's row count and allocated table/index page size.
 
 To review all recorded connector error categories for a running local app, run `make report-connector-errors`.
 

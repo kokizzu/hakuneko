@@ -15,7 +15,24 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
+}
+
+type DatabaseUsage struct {
+	DatabaseBytes int64                `json:"databaseBytes"`
+	WALBytes      int64                `json:"walBytes"`
+	TotalBytes    int64                `json:"totalBytes"`
+	PageSize      int64                `json:"pageSize"`
+	PageCount     int64                `json:"pageCount"`
+	FreePages     int64                `json:"freePages"`
+	Tables        []DatabaseTableUsage `json:"tables"`
+}
+
+type DatabaseTableUsage struct {
+	Name      string `json:"name"`
+	Rows      int64  `json:"rows"`
+	SizeBytes int64  `json:"sizeBytes"`
 }
 
 type Summary struct {
@@ -106,7 +123,7 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	store := &Store{db: db}
+	store := &Store{db: db, path: path}
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;`); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("configure database: %w", err)
@@ -123,6 +140,86 @@ func Open(path string) (*Store, error) {
 }
 
 func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) DatabaseUsage(ctx context.Context) (DatabaseUsage, error) {
+	usage := DatabaseUsage{Tables: make([]DatabaseTableUsage, 0)}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&usage.PageCount); err != nil {
+		return DatabaseUsage{}, fmt.Errorf("read SQLite page count: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA page_size").Scan(&usage.PageSize); err != nil {
+		return DatabaseUsage{}, fmt.Errorf("read SQLite page size: %w", err)
+	}
+	if err := s.db.QueryRowContext(ctx, "PRAGMA freelist_count").Scan(&usage.FreePages); err != nil {
+		return DatabaseUsage{}, fmt.Errorf("read SQLite freelist count: %w", err)
+	}
+	if s.path == ":memory:" {
+		usage.DatabaseBytes = usage.PageCount * usage.PageSize
+	} else {
+		info, err := os.Stat(s.path)
+		if err != nil {
+			return DatabaseUsage{}, fmt.Errorf("stat SQLite database %q: %w", s.path, err)
+		}
+		usage.DatabaseBytes = info.Size()
+		if walInfo, err := os.Stat(s.path + "-wal"); err == nil {
+			usage.WALBytes = walInfo.Size()
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return DatabaseUsage{}, fmt.Errorf("stat SQLite WAL %q: %w", s.path+"-wal", err)
+		}
+	}
+	usage.TotalBytes = usage.DatabaseBytes + usage.WALBytes
+
+	tableRows, err := s.db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+	if err != nil {
+		return DatabaseUsage{}, fmt.Errorf("list SQLite tables: %w", err)
+	}
+	for tableRows.Next() {
+		var name string
+		if err := tableRows.Scan(&name); err != nil {
+			_ = tableRows.Close()
+			return DatabaseUsage{}, fmt.Errorf("read SQLite table name: %w", err)
+		}
+		usage.Tables = append(usage.Tables, DatabaseTableUsage{Name: name})
+	}
+	if err := tableRows.Err(); err != nil {
+		_ = tableRows.Close()
+		return DatabaseUsage{}, fmt.Errorf("iterate SQLite tables: %w", err)
+	}
+	if err := tableRows.Close(); err != nil {
+		return DatabaseUsage{}, fmt.Errorf("close SQLite table list: %w", err)
+	}
+
+	for index := range usage.Tables {
+		name := usage.Tables[index].Name
+		query := `SELECT count(*) FROM "` + strings.ReplaceAll(name, `"`, `""`) + `"`
+		if err := s.db.QueryRowContext(ctx, query).Scan(&usage.Tables[index].Rows); err != nil {
+			return DatabaseUsage{}, fmt.Errorf("count rows in SQLite table %q: %w", name, err)
+		}
+	}
+	pageRows, err := s.db.QueryContext(ctx, `SELECT m.tbl_name,sum(d.pgsize)
+FROM dbstat d JOIN sqlite_master m ON m.name=d.name
+WHERE m.type IN ('table','index') AND m.tbl_name NOT LIKE 'sqlite_%'
+GROUP BY m.tbl_name`)
+	if err != nil {
+		return DatabaseUsage{}, fmt.Errorf("measure SQLite table pages: %w", err)
+	}
+	defer pageRows.Close()
+	sizeByTable := make(map[string]int64, len(usage.Tables))
+	for pageRows.Next() {
+		var name string
+		var size int64
+		if err := pageRows.Scan(&name, &size); err != nil {
+			return DatabaseUsage{}, fmt.Errorf("read SQLite table page usage: %w", err)
+		}
+		sizeByTable[name] = size
+	}
+	if err := pageRows.Err(); err != nil {
+		return DatabaseUsage{}, fmt.Errorf("iterate SQLite table page usage: %w", err)
+	}
+	for index := range usage.Tables {
+		usage.Tables[index].SizeBytes = sizeByTable[usage.Tables[index].Name]
+	}
+	return usage, nil
+}
 
 func (s *Store) migrate(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, `
@@ -447,7 +544,11 @@ VALUES(?,?,?,1,?) ON CONFLICT(connector,outcome,category) DO UPDATE SET count=co
 }
 
 func (s *Store) ConnectorOutcomes(ctx context.Context) ([]ConnectorOutcome, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT connector,outcome,category,count,last_at FROM connector_outcomes ORDER BY connector,outcome,last_at DESC,category`)
+	category := `CASE WHEN lower(category) LIKE 'no page images found%' THEN 'no page images found' ELSE category END`
+	rows, err := s.db.QueryContext(ctx, `SELECT connector,outcome,`+category+`,sum(count),max(last_at)
+FROM connector_outcomes
+GROUP BY connector,outcome,`+category+`
+ORDER BY connector,outcome,max(last_at) DESC,`+category)
 	if err != nil {
 		return nil, err
 	}
@@ -627,6 +728,23 @@ LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 		items = append(items, item)
 	}
 	return items, total, queryRows.Err()
+}
+
+func (s *Store) CurrentDownloadingChapter(ctx context.Context) (ChapterQueueItem, bool, error) {
+	var item ChapterQueueItem
+	var updatedAt int64
+	err := s.db.QueryRowContext(ctx, `SELECT c.connector,c.manga_id,b.title,c.chapter_id,c.title,c.language,c.state,c.error,c.updated_at
+FROM chapters c JOIN bookmarks b ON b.connector=c.connector AND b.manga_id=c.manga_id
+WHERE c.state='downloading' ORDER BY c.updated_at DESC LIMIT 1`).Scan(
+		&item.Connector, &item.MangaID, &item.MangaTitle, &item.ChapterID, &item.Title, &item.Language, &item.State, &item.Error, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ChapterQueueItem{}, false, nil
+	}
+	if err != nil {
+		return ChapterQueueItem{}, false, err
+	}
+	item.UpdatedAt = time.Unix(updatedAt, 0).UTC()
+	return item, true, nil
 }
 
 func (s *Store) QueueCounts(ctx context.Context) (ChapterQueueCounts, error) {

@@ -679,6 +679,8 @@ func connectorErrorCategory(err error) string {
 		return "no such host"
 	case strings.Contains(message, "no chapters"):
 		return "returned no chapters"
+	case strings.Contains(message, "no page images found"):
+		return "no page images found"
 	case strings.Contains(message, "timeout"), strings.Contains(message, "timed out"):
 		return "timeout"
 	}
