@@ -295,6 +295,14 @@ try {
         ];
         window.fetch = async (...args) => {
           const requestURL = String(args[0]);
+          if (requestURL.includes('/api/catalog/sync')) {
+            const request = JSON.parse(args[1]?.body || '{}');
+            const items = [{ id: 'catalog-1', title: request.query + ' source fixture', url: 'https://mangadex.org/title/catalog-1' }];
+            return new Response(JSON.stringify({ connector: request.connector, query: request.query, items, total: items.length, syncedAt: '2026-12-05T01:10:00Z' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          if (requestURL.includes('/api/catalog?')) {
+            return new Response(JSON.stringify({ items: [], total: 0, syncedAt: '' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
           if (requestURL.includes('/api/queue/retry')) {
             const request = JSON.parse(args[1]?.body || '{}');
             queueItems = queueItems.map((item) => item.chapterId === request.chapterId ? { ...item, state: 'queued', error: '' } : item);
@@ -405,6 +413,39 @@ try {
       assert.equal(markers.length, 2, 'connector error and OK indicators are rendered in the library');
       assert.match(markers.find((item) => item.text === '!')?.title || '', /x2 404/);
       assert.match(markers.find((item) => item.text === '✓')?.title || '', /x3 OK/);
+
+      await browserSession.evaluate("document.querySelector('.sourceDirectory').open = true");
+      const sourceDirectory = await waitForBody(browserSession, (body) => body.includes('MangaDex') && body.includes('Asura Scans'), 'Source directory');
+      assert.match(sourceDirectory, /Browse \d+ supported manga sources/);
+      await browserSession.evaluate(`(() => {
+        const tag = Array.from(document.querySelectorAll('.sourceDirectory > .sourceTagList button.sourceTag')).find((button) => button.textContent.trim() === 'id');
+        tag?.click();
+      })()`);
+      const indonesianSources = await browserSession.evaluate("document.querySelector('.sourceDirectoryList')?.innerText || ''");
+      assert.match(indonesianSources, /Komiku/, 'language tags filter the source directory');
+      assert.doesNotMatch(indonesianSources, /Asura Scans/, 'source tags require a match');
+      await browserSession.evaluate(`(() => {
+        document.querySelector('.mangaURLImport').open = true;
+        const input = document.querySelector('#mangaURLText');
+        input.value = 'https://unknown.example/title/a';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await browserSession.evaluate('new Promise((resolve) => setTimeout(resolve, 50))');
+      assert.equal(await browserSession.evaluate('document.querySelector(".mangaURLActions .primaryButton")?.disabled'), false, 'URL import is enabled after entering text');
+      await browserSession.evaluate('document.querySelector(".mangaURLActions .primaryButton")?.click()');
+      const importReport = await waitForBody(browserSession, (body) => body.includes('invalid 1'), 'URL import report');
+      assert.match(importReport, /invalid 1/, 'unsupported clipboard links are reported without being added');
+
+      await browserSession.evaluate("document.querySelector('.mangaCatalog').open = true");
+      await browserSession.evaluate(`(() => {
+        const input = document.querySelector('.catalogSearchForm input');
+        input.value = 'Alpha';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await browserSession.evaluate('new Promise((resolve) => setTimeout(resolve, 50))');
+      await browserSession.evaluate('document.querySelector(".catalogSearchForm .primaryButton")?.click()');
+      const catalogView = await waitForBody(browserSession, (body) => body.includes('Synced 1 MangaDex titles.') && body.includes('Alpha source fixture'), 'MangaDex catalog search and sync');
+      assert.match(catalogView, /Open MangaDex/, 'synced catalog results link to the upstream title');
 
       await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
       const manga = await waitForBody(browserSession, (body) => body.includes('Chapter 1'), 'Manga chapter list');

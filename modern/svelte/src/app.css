@@ -269,3 +269,42 @@ td code { color: #8391a2; font-size: 10px; }
 .readerShell .readerImage { margin-bottom: var(--reader-gap, 8px); max-width: none; width: var(--reader-width, 92%); }
 .readerShell .readerStack { align-items: center; display: flex; flex-direction: column; gap: var(--reader-gap, 8px); overflow: auto; padding: 0.4rem; width: 100%; }
 .readerShell .readerStack .readerImage { margin: 0; }
+.sourceDirectory,
+.mangaURLImport,
+.mangaCatalog { margin-bottom: .55rem; padding: .7rem .85rem; }
+.sourceDirectory > summary,
+.mangaURLImport > summary,
+.mangaCatalog > summary { cursor: pointer; font-weight: 650; }
+.sourceDirectory > p,
+.mangaURLImport > p,
+.mangaCatalog > p { margin: .45rem 0; }
+.sourceDirectoryFilters,
+.mangaURLActions { display: flex; align-items: center; gap: .45rem; margin: .45rem 0; }
+.sourceDirectoryFilters .searchBox { flex: 1; }
+.sourceTagList { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.sourceTag { border: 1px solid rgba(164, 185, 219, .22); border-radius: 999px; padding: .15rem .45rem; background: rgba(145, 166, 196, .08); color: inherit; font: inherit; font-size: .76rem; }
+button.sourceTag { cursor: pointer; }
+button.sourceTag.selected { border-color: #8cb4ff; background: rgba(98, 157, 255, .22); color: #d9e8ff; }
+.sourceDirectoryList { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: .45rem; max-height: 24rem; margin-top: .5rem; overflow: auto; }
+.sourceDirectoryItem { display: grid; align-content: start; gap: .35rem; min-width: 0; padding: .55rem; border: 1px solid rgba(164, 185, 219, .16); border-radius: .6rem; background: rgba(255, 255, 255, .025); }
+.sourceDirectoryItem > div:first-child { display: flex; justify-content: space-between; gap: .45rem; }
+.sourceDirectoryItem > div:first-child span { color: #aab6c7; font-size: .78rem; }
+.sourceDirectoryItem > a { overflow: hidden; color: #a9c8ff; text-overflow: ellipsis; white-space: nowrap; }
+.sourceDirectoryItem > button { justify-self: start; }
+.mangaURLImport > label { display: block; margin: .45rem 0 .25rem; font-weight: 600; }
+.mangaURLImport textarea { display: block; box-sizing: border-box; width: 100%; min-height: 4.2rem; padding: .55rem .65rem; border: 1px solid rgba(164, 185, 219, .22); border-radius: .55rem; background: #111720; color: #edf2fa; font: inherit; resize: vertical; }
+.mangaURLActions { justify-content: flex-end; }
+.urlImportErrors { margin: .4rem 0 0; padding-left: 1.2rem; color: #f0b4b7; font-size: .82rem; }
+.urlImportErrors code { overflow-wrap: anywhere; }
+.catalogSearchForm { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: .5rem 0; }
+.catalogSearchForm .searchBox { flex: 1; min-width: min(100%, 240px); }
+.catalogResults { display: grid; gap: .4rem; max-height: 23rem; overflow: auto; }
+.catalogResults article { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem .6rem; border: 1px solid rgba(164, 185, 219, .16); border-radius: .5rem; background: rgba(255, 255, 255, .025); }
+.catalogResults article > div { display: grid; gap: .2rem; min-width: 0; }
+.catalogResults article a { color: #a9c8ff; font-size: .8rem; }
+
+@media (max-width: 620px) {
+  .sourceDirectoryFilters { align-items: stretch; flex-direction: column; }
+  .sourceDirectoryFilters .quietButton { align-self: flex-start; }
+  .catalogResults article { align-items: flex-start; flex-direction: column; }
+}

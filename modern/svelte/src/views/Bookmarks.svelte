@@ -8,6 +8,20 @@
   let connectorOutcomes = [];
   let query = '';
   let connector = '';
+  let availableSources = [];
+  let sourceQuery = '';
+  let selectedSourceTags = [];
+  let urlText = '';
+  let importingURLs = false;
+  let importReport = null;
+  let importError = '';
+  let catalogQuery = '';
+  let catalogItems = [];
+  let catalogSyncedAt = '';
+  let catalogLoading = false;
+  let catalogSyncing = false;
+  let catalogError = '';
+  let catalogMessage = '';
   let page = 1;
   let limit = 50;
   let total = 0;
@@ -22,6 +36,116 @@
       sources = status.bookmarks.byConnector || [];
       connectorOutcomes = status.connectorOutcomes || [];
     }
+  }
+
+  async function loadAvailableSources() {
+    const response = await fetch('/api/sources');
+    if (!response.ok) throw new Error(`Source list request failed (${response.status})`);
+    const result = await response.json();
+    availableSources = result.items || [];
+  }
+
+  async function loadCachedCatalog() {
+    catalogLoading = true;
+    catalogError = '';
+    catalogMessage = '';
+    try {
+      const params = new URLSearchParams({ connector: 'mangadex', q: catalogQuery.trim() });
+      const response = await fetch(`/api/catalog?${params}`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || `Catalog request failed (${response.status})`);
+      catalogItems = result.items || [];
+      catalogSyncedAt = result.syncedAt || '';
+      if (!catalogSyncedAt) catalogMessage = 'No cached search yet. Sync MangaDex to refresh this query.';
+    } catch (cause) {
+      catalogError = cause.message || String(cause);
+    } finally {
+      catalogLoading = false;
+    }
+  }
+
+  async function syncCatalog() {
+    catalogSyncing = true;
+    catalogError = '';
+    catalogMessage = '';
+    try {
+      const response = await fetch('/api/catalog/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connector: 'mangadex', query: catalogQuery.trim() }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || `MangaDex sync failed (${response.status})`);
+      catalogItems = result.items || [];
+      catalogSyncedAt = result.syncedAt || '';
+      catalogMessage = `Synced ${catalogItems.length} MangaDex titles.`;
+    } catch (cause) {
+      catalogError = cause.message || String(cause);
+    } finally {
+      catalogSyncing = false;
+    }
+  }
+
+  async function addCatalogManga(item) {
+    catalogError = '';
+    catalogMessage = '';
+    try {
+      const response = await fetch('/api/bookmarks/import-urls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: item.url }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || `Bookmark request failed (${response.status})`);
+      catalogMessage = result.added ? `${item.title} added; scan started.` : `${item.title} is already bookmarked.`;
+      if (result.added > 0) await Promise.all([loadSources(), load()]);
+    } catch (cause) {
+      catalogError = cause.message || String(cause);
+    }
+  }
+
+  async function pasteClipboard() {
+    importError = '';
+    try {
+      urlText = await navigator.clipboard.readText();
+    } catch {
+      importError = 'Clipboard access was blocked. Paste the manga URL into the text box.';
+    }
+  }
+
+  async function importMangaURLs() {
+    importingURLs = true;
+    importError = '';
+    importReport = null;
+    try {
+      const response = await fetch('/api/bookmarks/import-urls', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: urlText }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || `Manga URL import failed (${response.status})`);
+      importReport = result;
+      if (result.added > 0) {
+        page = 1;
+        await Promise.all([loadSources(), load()]);
+      }
+    } catch (cause) {
+      importError = cause.message || String(cause);
+    } finally {
+      importingURLs = false;
+    }
+  }
+
+  function toggleSourceTag(tag) {
+    selectedSourceTags = selectedSourceTags.includes(tag)
+      ? selectedSourceTags.filter((item) => item !== tag)
+      : [...selectedSourceTags, tag];
+  }
+
+  function filterBySource(source) {
+    connector = source.id;
+    filterChanged();
   }
 
   async function load() {
@@ -75,8 +199,13 @@
   }
 
   $: pageCount = Math.max(1, Math.ceil(total / limit));
+  $: sourceTags = [...new Set(availableSources.flatMap((source) => source.tags || []))].sort();
+  $: filteredSources = availableSources.filter((source) => {
+    const haystack = [source.name, source.id, source.url, source.language, ...(source.tags || [])].join(' ').toLowerCase();
+    return haystack.includes(sourceQuery.trim().toLowerCase()) && selectedSourceTags.every((tag) => (source.tags || []).includes(tag));
+  });
   onMount(async () => {
-    await loadSources();
+    await Promise.all([loadSources(), loadAvailableSources()]);
     await load();
   });
 </script>
@@ -95,6 +224,72 @@
     </div>
     <div class="resultCount">{total.toLocaleString()} manga</div>
   </section>
+
+  <details class="card sourceDirectory">
+    <summary>Browse {availableSources.length.toLocaleString()} supported manga sources</summary>
+    <p class="smallMuted">Filter the registered Go connectors, open a source, or narrow your bookmarked library to one source.</p>
+    <div class="sourceDirectoryFilters">
+      <label class="searchBox"><span>⌕</span><input bind:value={sourceQuery} placeholder="Filter source name, URL, or language" /></label>
+      <button class="quietButton" on:click={() => { sourceQuery = ''; selectedSourceTags = []; }}>Clear filters</button>
+    </div>
+    <div class="sourceTagList" aria-label="Filter sources by all selected tags">
+      {#each sourceTags as tag}
+        <button class:selected={selectedSourceTags.includes(tag)} class="sourceTag" aria-pressed={selectedSourceTags.includes(tag)} on:click={() => toggleSourceTag(tag)}>{tag}</button>
+      {/each}
+    </div>
+    <div class="sourceDirectoryList">
+      {#each filteredSources as source}
+        <article class="sourceDirectoryItem">
+          <div><strong>{source.name}</strong><span>{source.language || 'multi-language'}</span></div>
+          <a href={source.url} target="_blank" rel="noreferrer">{source.url || source.id}</a>
+          <div class="sourceTagList">{#each source.tags || [] as tag}<span class="sourceTag">{tag}</span>{/each}</div>
+          <button class="quietButton" on:click={() => filterBySource(source)}>Filter bookmarks</button>
+        </article>
+      {:else}
+        <p class="emptyState">No registered sources match these filters.</p>
+      {/each}
+    </div>
+  </details>
+
+  <details class="card mangaCatalog">
+    <summary>Search and sync the MangaDex title catalog</summary>
+    <p class="smallMuted">This Go app currently supports live catalog search for MangaDex. Search results are cached in SQLite by query, so you can reopen them without contacting the source.</p>
+    <form class="catalogSearchForm" on:submit|preventDefault={loadCachedCatalog}>
+      <label class="searchBox"><span>⌕</span><input bind:value={catalogQuery} placeholder="Search MangaDex titles" required /></label>
+      <button class="quietButton" type="submit" disabled={catalogLoading || !catalogQuery.trim()}>{catalogLoading ? 'Loading…' : 'Search cached'}</button>
+      <button class="primaryButton" type="button" on:click={syncCatalog} disabled={catalogSyncing || !catalogQuery.trim()}>{catalogSyncing ? 'Syncing…' : 'Sync MangaDex'}</button>
+    </form>
+    {#if catalogSyncedAt}<p class="smallMuted">Last synced {new Date(catalogSyncedAt).toISOString().slice(0, 10)}</p>{/if}
+    {#if catalogError}<div class="alert error inlineAlert">{catalogError}</div>{/if}
+    {#if catalogMessage}<p class="smallMuted" role="status">{catalogMessage}</p>{/if}
+    {#if catalogItems.length}
+      <div class="catalogResults">
+        {#each catalogItems as item}
+          <article><div><strong>{item.title}</strong><a href={item.url} target="_blank" rel="noreferrer">Open MangaDex</a></div><button class="quietButton" on:click={() => addCatalogManga(item)}>Add bookmark</button></article>
+        {/each}
+      </div>
+    {:else if catalogSyncedAt && !catalogLoading}
+      <p class="emptyState">No cached titles match this query.</p>
+    {/if}
+  </details>
+
+  <details class="card mangaURLImport">
+    <summary>Add manga links from clipboard or text</summary>
+    <p class="smallMuted">Paste one or more URLs from a registered Go source. Valid links are added to bookmarks and start an automatic scan.</p>
+    <label for="mangaURLText">Manga URLs</label>
+    <textarea id="mangaURLText" bind:value={urlText} rows="3" placeholder="https://mangadex.org/title/…&#10;https://asuracomic.net/series/…"></textarea>
+    <div class="mangaURLActions">
+      <button class="quietButton" on:click={pasteClipboard}>Paste clipboard</button>
+      <button class="primaryButton" on:click={importMangaURLs} disabled={importingURLs || !urlText.trim()}>{importingURLs ? 'Adding…' : 'Add bookmarks'}</button>
+    </div>
+    {#if importError}<div class="alert error inlineAlert">{importError}</div>{/if}
+    {#if importReport}
+      <p class="smallMuted" role="status">Added {importReport.added}; already bookmarked {importReport.skipped}; invalid {importReport.invalid?.length || 0}.{importReport.scanStarted ? ' Scan started.' : ''}</p>
+      {#if importReport.invalid?.length}
+        <ul class="urlImportErrors">{#each importReport.invalid as item}<li><code>{item.url || 'Scan'}</code> — {item.error}</li>{/each}</ul>
+      {/if}
+    {/if}
+  </details>
 
   <section class="card tableCard">
     <div class="filterBar">

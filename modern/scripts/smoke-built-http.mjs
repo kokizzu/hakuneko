@@ -78,6 +78,25 @@ try {
   const queueStates = await fetch(`${address}/api/manga/queue-status?connector=fixture&mangaId=missing`);
   assert.equal(queueStates.status, 200);
   assert.deepEqual((await queueStates.json()).items, {});
+  const sourcesResponse = await fetch(`${address}/api/sources`);
+  assert.equal(sourcesResponse.status, 200);
+  const sources = await sourcesResponse.json();
+  assert.ok(sources.items.length >= 50, 'the source directory exposes the registered Go manga connectors');
+  assert.ok(sources.items.some((source) => source.id === 'mangadex' && source.searchable), 'MangaDex advertises catalog search');
+  const catalogResponse = await fetch(`${address}/api/catalog?connector=mangadex&q=fixture`);
+  assert.equal(catalogResponse.status, 200);
+  const catalog = await catalogResponse.json();
+  assert.deepEqual(catalog.items, []);
+  assert.equal(catalog.syncedAt, '', 'an unsynced source catalog has no timestamp');
+  const importResponse = await fetch(`${address}/api/bookmarks/import-urls`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'https://unknown.example/title/fixture' }),
+  });
+  assert.equal(importResponse.status, 200);
+  const importReport = await importResponse.json();
+  assert.equal(importReport.added, 0);
+  assert.equal(importReport.invalid.length, 1);
   const bookmarkPage = await (await fetch(`${address}/api/bookmarks?limit=1`)).json();
   assert.equal(typeof bookmarkPage.items[0].downloadedBytes, 'number');
   assert.equal(typeof bookmarkPage.items[0].downloadedChapters, 'number');

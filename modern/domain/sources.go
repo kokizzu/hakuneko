@@ -1,0 +1,164 @@
+package domain
+
+import (
+	"errors"
+	"net/url"
+	"reflect"
+	"sort"
+	"strings"
+
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+type SourceDescriptor struct {
+	ID         string   `json:"id"`
+	Name       string   `json:"name"`
+	URL        string   `json:"url"`
+	Language   string   `json:"language"`
+	Tags       []string `json:"tags"`
+	Searchable bool     `json:"searchable"`
+}
+
+func AvailableSources() []SourceDescriptor {
+	connectors := NewConnectors()
+	sources := make([]SourceDescriptor, 0, len(connectors))
+	for id, connector := range connectors {
+		baseURL, language := connectorSourceMetadata(connector)
+		source := SourceDescriptor{
+			ID:         id,
+			Name:       sourceDisplayName(id),
+			URL:        baseURL,
+			Language:   language,
+			Tags:       []string{"website", "manga"},
+			Searchable: supportsCatalogSearch(connector),
+		}
+		if language != "" && language != "multi" {
+			source.Tags = append(source.Tags, language)
+		} else {
+			source.Tags = append(source.Tags, "multi-language")
+		}
+		sources = append(sources, source)
+	}
+	sort.Slice(sources, func(i, j int) bool { return sources[i].ID < sources[j].ID })
+	return sources
+}
+
+func connectorSourceMetadata(connector Connector) (baseURL, language string) {
+	language = "multi"
+	if source, ok := connector.(siteConnector); ok {
+		return source.base, normalizedLanguage(source.defaultLanguage)
+	}
+	if _, ok := connector.(mangaDexConnector); ok {
+		return "https://mangadex.org", "multi"
+	}
+	if _, ok := connector.(comicKConnector); ok {
+		return "https://comick.io", "multi"
+	}
+	if _, ok := connector.(mangaHubConnector); ok {
+		return "https://mangahub.io", "multi"
+	}
+	value := reflect.ValueOf(connector)
+	if value.Kind() == reflect.Pointer {
+		value = value.Elem()
+	}
+	if value.IsValid() && value.Kind() == reflect.Struct {
+		field := value.FieldByName("base")
+		if field.IsValid() && field.Kind() == reflect.String {
+			baseURL = field.String()
+		}
+	}
+	return baseURL, language
+}
+
+func normalizedLanguage(language string) string {
+	switch strings.ToLower(strings.TrimSpace(language)) {
+	case "en", "english":
+		return "en"
+	case "id", "indonesian":
+		return "id"
+	default:
+		return "multi"
+	}
+}
+
+func sourceDisplayName(id string) string {
+	switch id {
+	case "mangadex":
+		return "MangaDex"
+	case "mangafire":
+		return "MangaFire"
+	case "asurascans":
+		return "Asura Scans"
+	case "mangabuddy":
+		return "MangaBuddy"
+	case "mangahere":
+		return "MangaHere"
+	case "mangakakalot":
+		return "MangaKakalot"
+	case "mangakakalotfun":
+		return "MangaKakalot Fun"
+	case "comick":
+		return "Comick"
+	default:
+		if id == "" {
+			return "Unknown source"
+		}
+		return strings.ToUpper(id[:1]) + id[1:]
+	}
+}
+
+func BookmarkFromURL(raw string) (model.Bookmark, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return model.Bookmark{}, errors.New("manga URL is invalid")
+	}
+	if (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" || parsed.User != nil {
+		return model.Bookmark{}, errors.New("manga URL must be an HTTP or HTTPS page URL")
+	}
+	host := normalizeSourceHost(parsed.Hostname())
+	for _, source := range AvailableSources() {
+		base, err := url.Parse(source.URL)
+		if err != nil || base.Hostname() == "" || normalizeSourceHost(base.Hostname()) != host {
+			continue
+		}
+		if strings.Trim(parsed.Path, "/") == "" {
+			return model.Bookmark{}, errors.New("manga URL must point to a title page, not a source homepage")
+		}
+		title := titleFromMangaURL(parsed)
+		if title == "" {
+			return model.Bookmark{}, errors.New("manga URL does not contain a title")
+		}
+		parsed.Fragment = ""
+		return model.Bookmark{
+			Connector:     source.ID,
+			ConnectorName: source.Name,
+			MangaID:       parsed.String(),
+			Title:         title,
+		}, nil
+	}
+	return model.Bookmark{}, errors.New("no Go connector is registered for this manga URL")
+}
+
+func normalizeSourceHost(host string) string {
+	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(host)), "www.")
+}
+
+func titleFromMangaURL(parsed *url.URL) string {
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(segments) == 0 {
+		return ""
+	}
+	last := segments[len(segments)-1]
+	if parsed.Hostname() == "mangadex.org" && len(segments) >= 3 && segments[0] == "title" {
+		last = segments[len(segments)-1]
+	}
+	decoded, err := url.PathUnescape(last)
+	if err == nil {
+		last = decoded
+	}
+	last = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(last, "-", " "), "_", " "))
+	if strings.EqualFold(last, "series") || strings.EqualFold(last, "title") {
+		return ""
+	}
+	return strings.Join(strings.Fields(last), " ")
+}

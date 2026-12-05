@@ -11,3 +11,5 @@ for remote in $(git remote); do
 	default_ref=$(git ls-remote --symref "$remote" HEAD | awk '$1 == "ref:" { print $2; exit }')
 	printf '%s\t%s\t%s\n' "$remote" "$url" "${default_ref:-unknown}"
 done
+printf '\n--- verified fork sync plan ---\n'
+node "$(dirname "$0")/release-sync-plan.mjs"

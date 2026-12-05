@@ -1,0 +1,67 @@
+package presentation
+
+import (
+	"strings"
+	txt "unicode"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+func (s *Server) getSources(c *fiber.Ctx) error {
+	return c.JSON(fiber.Map{"items": domain.AvailableSources()})
+}
+
+type mangaURLImportFailure struct {
+	URL   string `json:"url"`
+	Error string `json:"error"`
+}
+
+func (s *Server) importMangaURLs(c *fiber.Ctx) error {
+	if len(c.Body()) > 1<<20 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "manga URL import exceeds the 1 MiB limit")
+	}
+	var request struct {
+		Text string `json:"text"`
+	}
+	if err := c.BodyParser(&request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid manga URL import request")
+	}
+	fields := strings.Fields(request.Text)
+	if len(fields) == 0 {
+		return fiber.NewError(fiber.StatusBadRequest, "paste at least one manga URL")
+	}
+	if len(fields) > 100 {
+		return fiber.NewError(fiber.StatusBadRequest, "at most 100 manga URLs can be imported at once")
+	}
+	bookmarks := make([]model.Bookmark, 0, len(fields))
+	failures := make([]mangaURLImportFailure, 0)
+	for _, field := range fields {
+		candidate := strings.TrimFunc(field, func(r rune) bool {
+			return txt.IsPunct(r) && r != ':' && r != '/' && r != '?' && r != '#' && r != '&' && r != '='
+		})
+		bookmark, err := domain.BookmarkFromURL(candidate)
+		if err != nil {
+			failures = append(failures, mangaURLImportFailure{URL: candidate, Error: err.Error()})
+			continue
+		}
+		bookmarks = append(bookmarks, bookmark)
+	}
+	added, err := s.store.AddBookmarks(c.Context(), bookmarks)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	scanStarted := false
+	if added > 0 {
+		started, startErr := s.scanner.Start()
+		scanStarted = started && startErr == nil
+		if startErr != nil {
+			failures = append(failures, mangaURLImportFailure{Error: "bookmark saved; automatic scan did not start: " + startErr.Error()})
+		}
+	}
+	return c.JSON(fiber.Map{
+		"requested": len(fields), "recognized": len(bookmarks), "added": added,
+		"skipped": len(bookmarks) - added, "invalid": failures, "scanStarted": scanStarted,
+	})
+}

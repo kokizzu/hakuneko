@@ -1,0 +1,81 @@
+package domain
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
+	sources := AvailableSources()
+	if len(sources) != len(NewConnectors()) || len(sources) == 0 {
+		t.Fatalf("sources = %d; registered connectors = %d", len(sources), len(NewConnectors()))
+	}
+	for index, source := range sources {
+		if source.ID == "" || source.Name == "" || source.URL == "" {
+			t.Fatalf("source %d is missing an ID, name, or URL: %+v", index, source)
+		}
+		if index > 0 && sources[index-1].ID >= source.ID {
+			t.Fatalf("sources are not sorted by ID: %q before %q", sources[index-1].ID, source.ID)
+		}
+	}
+	for id, wantURL := range map[string]string{
+		"mangadex":        "https://mangadex.org",
+		"asurascans":      "https://asuracomic.net",
+		"comick":          "https://comick.io",
+		"mangakakalotfun": "https://mangahub.io",
+	} {
+		var found bool
+		for _, source := range sources {
+			if source.ID == id {
+				found = true
+				if source.URL != wantURL {
+					t.Errorf("%s URL = %q, want %q", id, source.URL, wantURL)
+				}
+				if len(source.Tags) == 0 {
+					t.Errorf("%s has no source tags", id)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("source %q was not returned", id)
+		}
+	}
+}
+
+func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
+	cases := []struct {
+		url       string
+		connector string
+		title     string
+	}{
+		{"https://asuracomic.net/series/space-cheon-ma-3077", "asurascans", "space cheon ma 3077"},
+		{"https://www.mangahere.cc/manga/example_title/", "mangahere", "example title"},
+		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed"},
+		{"https://mangahub.io/manga/a-title", "mangakakalotfun", "a title"},
+	}
+	for _, test := range cases {
+		t.Run(test.connector, func(t *testing.T) {
+			bookmark, err := BookmarkFromURL(test.url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bookmark.Connector != test.connector || !strings.EqualFold(bookmark.Title, test.title) || bookmark.MangaID != test.url {
+				t.Fatalf("bookmark = %+v; want connector=%q title=%q url=%q", bookmark, test.connector, test.title, test.url)
+			}
+		})
+	}
+}
+
+func TestBookmarkFromURLRejectsUnsupportedAndUnsafeInputs(t *testing.T) {
+	for _, input := range []string{
+		"https://example.invalid/manga/title",
+		"https://asuracomic.net/",
+		"javascript:alert(1)",
+		"https://user@asuracomic.net/series/title",
+		"not a URL",
+	} {
+		if bookmark, err := BookmarkFromURL(input); err == nil {
+			t.Errorf("BookmarkFromURL(%q) = %+v, want error", input, bookmark)
+		}
+	}
+}
