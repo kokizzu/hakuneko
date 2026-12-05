@@ -1,12 +1,14 @@
 const listenAddress = process.env.HAKUNEKO_ADDR ?? '127.0.0.1:4077';
-const response = await fetch(`http://${listenAddress}/api/status`);
+const response = await fetch(`http://${listenAddress}/api/status`, { signal: AbortSignal.timeout(20000) });
 if (!response.ok) {
-  throw new Error(`HakuNeko returned HTTP ${response.status} from /api/status`);
+  const body = await response.text();
+  throw new Error(`HakuNeko returned HTTP ${response.status} from /api/status: ${body}`);
 }
 const status = await response.json();
-const queueResponse = await fetch(`http://${listenAddress}/api/queue?limit=100`);
+const queueResponse = await fetch(`http://${listenAddress}/api/queue?limit=100`, { signal: AbortSignal.timeout(20000) });
 if (!queueResponse.ok) {
-  throw new Error(`HakuNeko returned HTTP ${queueResponse.status} from /api/queue`);
+  const body = await queueResponse.text();
+  throw new Error(`HakuNeko returned HTTP ${queueResponse.status} from /api/queue: ${body}`);
 }
 const queue = await queueResponse.json();
 const activeQueueItems = (queue.items || []).filter((item) => item.state === 'downloading');

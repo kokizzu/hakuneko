@@ -1,11 +1,40 @@
 package presentation
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 )
+
+func TestDownloadUsageReturnsCachedSnapshotWhileRefreshIsInFlight(t *testing.T) {
+	server := &Server{}
+	cachedUsage := model.DownloadedUsage{Bytes: 512, Chapters: 2}
+	server.diskUsage.loaded = true
+	server.diskUsage.loadedAt = time.Now().Add(-time.Hour)
+	server.diskUsage.refreshing = true
+	server.diskUsage.report = diskUsageReport{DownloadedBytes: 512}
+	server.diskUsage.byTitle = map[string]model.DownloadedUsage{
+		downloadUsageKey("fixture", "title"): cachedUsage,
+	}
+
+	startedAt := time.Now()
+	report, byTitle, err := server.downloadUsage(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(startedAt); elapsed > 100*time.Millisecond {
+		t.Fatalf("downloadUsage blocked for %s while refresh was in flight", elapsed)
+	}
+	if !report.Refreshing {
+		t.Fatal("refreshing state is not exposed while a refresh is in flight")
+	}
+	if report.DownloadedBytes != 512 || byTitle[downloadUsageKey("fixture", "title")] != cachedUsage {
+		t.Fatalf("stale cached usage was not returned: report=%+v byTitle=%+v", report, byTitle)
+	}
+}
 
 func TestSummarizeDownloadedUsageByConnector(t *testing.T) {
 	usage := summarizeConnectorStorage(map[string]model.DownloadedUsage{

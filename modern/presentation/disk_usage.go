@@ -16,21 +16,27 @@ import (
 )
 
 type diskUsageCache struct {
-	mu       sync.Mutex
-	loadedAt time.Time
-	report   diskUsageReport
-	byTitle  map[string]model.DownloadedUsage
-	loaded   bool
+	mu         sync.Mutex
+	loadedAt   time.Time
+	retryAt    time.Time
+	report     diskUsageReport
+	byTitle    map[string]model.DownloadedUsage
+	loaded     bool
+	refreshing bool
 }
 
 type diskUsageReport struct {
 	DownloadedBytes      int64                   `json:"downloadedBytes"`
+	DownloadedReady      bool                    `json:"downloadedReady"`
 	FilesystemFreeBytes  int64                   `json:"filesystemFreeBytes"`
 	FilesystemTotalBytes int64                   `json:"filesystemTotalBytes"`
 	FilesystemUsedBytes  int64                   `json:"filesystemUsedBytes"`
+	FilesystemReady      bool                    `json:"filesystemReady"`
 	FilesystemPath       string                  `json:"filesystemPath,omitempty"`
 	ByConnector          []connectorStorageUsage `json:"byConnector"`
 	UpdatedAt            time.Time               `json:"updatedAt"`
+	Refreshing           bool                    `json:"refreshing"`
+	RefreshError         string                  `json:"refreshError,omitempty"`
 	Error                string                  `json:"error,omitempty"`
 	Warning              string                  `json:"warning,omitempty"`
 }
@@ -46,21 +52,79 @@ func downloadUsageKey(connector, mangaID string) string {
 	return connector + "\x00" + mangaID
 }
 
-func (s *Server) downloadUsage(ctx context.Context) (diskUsageReport, map[string]model.DownloadedUsage, error) {
+func (s *Server) downloadUsage(_ context.Context) (diskUsageReport, map[string]model.DownloadedUsage, error) {
 	s.diskUsage.mu.Lock()
-	defer s.diskUsage.mu.Unlock()
 	now := time.Now()
-	if s.diskUsage.loaded && now.Sub(s.diskUsage.loadedAt) < 20*time.Second {
-		return s.diskUsage.report, s.diskUsage.byTitle, nil
+	stale := !s.diskUsage.loaded || now.Sub(s.diskUsage.loadedAt) >= 60*time.Second
+	startRefresh := stale && !s.diskUsage.refreshing && !now.Before(s.diskUsage.retryAt)
+	if startRefresh {
+		s.diskUsage.refreshing = true
 	}
+	report := s.diskUsage.report
+	report.Refreshing = s.diskUsage.refreshing
+	if report.UpdatedAt.IsZero() {
+		report.UpdatedAt = now.UTC()
+	}
+	if report.Refreshing && report.Warning == "" {
+		report.Warning = "Downloaded file sizes are being calculated."
+	}
+	byTitle := s.diskUsage.byTitle
+	s.diskUsage.mu.Unlock()
+	if startRefresh {
+		go s.refreshDownloadUsage()
+	}
+	return report, byTitle, nil
+}
+
+func (s *Server) refreshDownloadUsage() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	report := diskUsageReport{UpdatedAt: time.Now().UTC(), ByConnector: []connectorStorageUsage{}}
+	filesystem, measuredPath, fallback, filesystemErr := statFilesystemForPath(s.downloadDir)
+	if filesystemErr != nil {
+		report.Error = filesystemErr.Error()
+	} else {
+		report.FilesystemReady = true
+		report.FilesystemPath = measuredPath
+		blockSize := int64(filesystem.Bsize)
+		report.FilesystemTotalBytes = int64(filesystem.Blocks) * blockSize
+		report.FilesystemFreeBytes = int64(filesystem.Bavail) * blockSize
+		report.FilesystemUsedBytes = int64(filesystem.Blocks-filesystem.Bfree) * blockSize
+		if fallback {
+			report.Warning = fmt.Sprintf("Download directory %q is missing; free space is for the nearest existing parent %q.", s.downloadDir, measuredPath)
+		}
+	}
+
+	s.diskUsage.mu.Lock()
+	cached := s.diskUsage.report
+	cached.FilesystemReady = report.FilesystemReady
+	cached.FilesystemPath = report.FilesystemPath
+	cached.FilesystemFreeBytes = report.FilesystemFreeBytes
+	cached.FilesystemTotalBytes = report.FilesystemTotalBytes
+	cached.FilesystemUsedBytes = report.FilesystemUsedBytes
+	cached.Error = report.Error
+	if report.Warning != "" {
+		cached.Warning = report.Warning
+	}
+	cached.Refreshing = true
+	s.diskUsage.report = cached
+	s.diskUsage.mu.Unlock()
+
 	files, err := s.store.ListDownloadedChapterFiles(ctx)
 	if err != nil {
-		return diskUsageReport{}, nil, err
+		s.failDownloadUsageRefresh(err)
+		return
 	}
-	report := diskUsageReport{UpdatedAt: now.UTC(), ByConnector: []connectorStorageUsage{}}
 	byTitle := make(map[string]model.DownloadedUsage)
 	seenPaths := make(map[string]struct{}, len(files))
-	for _, file := range files {
+	for index, file := range files {
+		if index%128 == 0 {
+			if err := ctx.Err(); err != nil {
+				s.failDownloadUsageRefresh(err)
+				return
+			}
+		}
 		if _, found := seenPaths[file.Path]; found {
 			continue
 		}
@@ -81,24 +145,29 @@ func (s *Server) downloadUsage(ctx context.Context) (diskUsageReport, map[string
 		byTitle[key] = usage
 	}
 	report.ByConnector = summarizeConnectorStorage(byTitle)
-	filesystem, measuredPath, fallback, err := statFilesystemForPath(s.downloadDir)
-	if err != nil {
-		report.Error = err.Error()
-	} else {
-		report.FilesystemPath = measuredPath
-		blockSize := int64(filesystem.Bsize)
-		report.FilesystemTotalBytes = int64(filesystem.Blocks) * blockSize
-		report.FilesystemFreeBytes = int64(filesystem.Bavail) * blockSize
-		report.FilesystemUsedBytes = int64(filesystem.Blocks-filesystem.Bfree) * blockSize
-		if fallback {
-			report.Warning = fmt.Sprintf("Download directory %q is missing; free space is for the nearest existing parent %q.", s.downloadDir, measuredPath)
-		}
-	}
-	s.diskUsage.loadedAt = now
+	report.DownloadedReady = true
+	report.UpdatedAt = time.Now().UTC()
+	s.diskUsage.mu.Lock()
+	s.diskUsage.loadedAt = report.UpdatedAt
+	report.Refreshing = false
+	report.RefreshError = ""
 	s.diskUsage.report = report
 	s.diskUsage.byTitle = byTitle
 	s.diskUsage.loaded = true
-	return report, byTitle, nil
+	s.diskUsage.refreshing = false
+	s.diskUsage.retryAt = time.Time{}
+	s.diskUsage.mu.Unlock()
+}
+
+func (s *Server) failDownloadUsageRefresh(refreshErr error) {
+	now := time.Now().UTC()
+	s.diskUsage.mu.Lock()
+	s.diskUsage.refreshing = false
+	s.diskUsage.retryAt = now.Add(15 * time.Second)
+	s.diskUsage.report.RefreshError = refreshErr.Error()
+	s.diskUsage.report.Refreshing = false
+	s.diskUsage.report.UpdatedAt = now
+	s.diskUsage.mu.Unlock()
 }
 
 func summarizeConnectorStorage(byTitle map[string]model.DownloadedUsage) []connectorStorageUsage {

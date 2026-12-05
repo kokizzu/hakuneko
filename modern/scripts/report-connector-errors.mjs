@@ -1,7 +1,8 @@
 const baseURL = process.env.HAKUNEKO_URL || 'http://127.0.0.1:4077';
-const response = await fetch(new URL('/api/status', baseURL));
+const response = await fetch(new URL('/api/status', baseURL), { signal: AbortSignal.timeout(10000) });
 if (!response.ok) {
-  throw new Error(`GET /api/status returned HTTP ${response.status}`);
+  const body = await response.text();
+  throw new Error(`GET /api/status returned HTTP ${response.status}: ${body}`);
 }
 
 const status = await response.json();

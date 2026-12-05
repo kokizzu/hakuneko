@@ -5,7 +5,10 @@
 
   let status = null;
   let error = '';
+  let statusError = '';
   let loading = true;
+  let statusRequestInFlight = false;
+  let statusSuccessesAfterError = 0;
   let scanStarting = false;
   let queueItems = [];
   let queueCounts = { pending: 0, downloading: 0, failed: 0 };
@@ -17,6 +20,7 @@
   let queueDebounce;
   let queueRequestID = 0;
   let queueController;
+  let queueSuccessesAfterError = 0;
   const queueLimit = 25;
 
   function summarizeConnectorHealth(sources, outcomes) {
@@ -49,6 +53,12 @@
       storedBytes: usage?.bytes || 0,
     };
   }).sort((left, right) => right.storedBytes - left.storedBytes || left.id.localeCompare(right.id));
+  $: storageTotals = storageByConnector.reduce((total, source) => ({
+    bookmarkedTitles: total.bookmarkedTitles + (source.count || 0),
+    storedTitles: total.storedTitles + source.storedTitles,
+    storedChapters: total.storedChapters + source.storedChapters,
+    storedBytes: total.storedBytes + source.storedBytes,
+  }), { bookmarkedTitles: 0, storedTitles: 0, storedChapters: 0, storedBytes: 0 });
 
   $: coverageTooltip = status
     ? [
@@ -60,15 +70,30 @@
     : '';
 
   async function refresh() {
-    error = '';
+    if (statusRequestInFlight) return;
+    statusRequestInFlight = true;
     try {
       const response = await fetch('/api/status', { signal: AbortSignal.timeout(15000) });
-      if (!response.ok) throw new Error(`Status request failed (${response.status})`);
+      if (!response.ok) {
+        const body = await response.text();
+        let message = body.trim();
+        try {
+          const result = JSON.parse(body);
+          message = result.message || result.error || message;
+        } catch {}
+        throw new Error(message || `Status request failed (${response.status})`);
+      }
       status = await response.json();
+      if (statusError) {
+        statusSuccessesAfterError++;
+        if (statusSuccessesAfterError >= 2) statusError = '';
+      }
     } catch (cause) {
-      error = cause.message || String(cause);
+      statusSuccessesAfterError = 0;
+      statusError = cause.message || String(cause);
     } finally {
       loading = false;
+      statusRequestInFlight = false;
     }
   }
 
@@ -78,7 +103,6 @@
     const requestID = ++queueRequestID;
     const controller = new AbortController();
     queueController = controller;
-    queueError = '';
     queueLoading = true;
     try {
       const params = new URLSearchParams({ q: queueQuery.trim(), page: String(queuePage), limit: String(queueLimit) });
@@ -95,8 +119,13 @@
       queueItems = result.items || [];
       queueTotal = result.total || 0;
       queueCounts = result.counts || queueCounts;
+      if (queueError) {
+        queueSuccessesAfterError++;
+        if (queueSuccessesAfterError >= 2) queueError = '';
+      }
     } catch (cause) {
       if (requestID !== queueRequestID) return;
+      queueSuccessesAfterError = 0;
       queueError = cause.name === 'AbortError' ? 'Queue request timed out or was cancelled before the latest search finished.' : cause.message || String(cause);
     } finally {
       if (requestID === queueRequestID) queueLoading = false;
@@ -120,6 +149,15 @@
       index++;
     }
     return `${amount.toFixed(index > 0 ? 1 : 0)} ${units[index]}`;
+  }
+
+  function formatMegabytes(value) {
+    return ((value || 0) / (1024 * 1024)).toFixed(1);
+  }
+
+  function storageShare(value) {
+    const totalBytes = status?.diskUsage?.downloadedBytes || 0;
+    return totalBytes > 0 ? `${((value / totalBytes) * 100).toFixed(1)}%` : '—';
   }
 
   function queueMangaURL(item) {
@@ -162,7 +200,7 @@
     const timer = setInterval(() => {
       refresh();
       if (!queueLoading) refreshQueue();
-    }, 1800);
+    }, 5000);
     return () => {
       clearInterval(timer);
       clearTimeout(queueDebounce);
@@ -189,16 +227,20 @@
       <p class="subheading">A clear view of bookmarks, source coverage, and scan activity.</p>
     </div>
     <div class="headingActions">
-      <button class="quietButton" on:click={refresh} disabled={loading}>Refresh</button>
+      <button class="quietButton" on:click={refresh} disabled={statusRequestInFlight}>{statusRequestInFlight ? 'Refreshing…' : 'Refresh'}</button>
       <button class="primaryButton" on:click={startScan} disabled={!status?.scannerAvailable || scanStarting || status?.scan.state === 'running'}>
         {status?.scan.state === 'running' ? 'Scan running' : scanStarting ? 'Starting…' : 'Scan bookmarks now'}
       </button>
     </div>
   </section>
 
+  {#if statusError}
+    <div class="alert error" role="alert">Status update failed: {statusError}</div>
+  {/if}
   {#if error}
-    <div class="alert error">{error}</div>
-  {:else if loading && !status}
+    <div class="alert error" role="alert">{error}</div>
+  {/if}
+  {#if loading && !status}
     <section class="card loadingCard">Loading the local library…</section>
   {:else if status}
     <section class="metricGrid">
@@ -220,11 +262,11 @@
       <article class="metricCard">
         <span class="metricLabel">Storage used and available</span>
         <div class="storageMetrics">
-          <div><span>Library files</span><strong>{formatBytes(status.diskUsage?.downloadedBytes || 0)}</strong></div>
-          <div><span>Filesystem used</span><strong>{status.diskUsage?.error ? 'Unavailable' : formatBytes(status.diskUsage?.filesystemUsedBytes || 0)}</strong></div>
-          <div><span>Filesystem free</span><strong>{status.diskUsage?.error ? 'Unavailable' : formatBytes(status.diskUsage?.filesystemFreeBytes || 0)}</strong></div>
+          <div><span>Library files</span><strong>{status.diskUsage?.downloadedReady ? formatBytes(status.diskUsage.downloadedBytes) : status.diskUsage?.refreshing ? 'Calculating…' : 'Unavailable'}</strong></div>
+          <div><span>Filesystem used</span><strong>{status.diskUsage?.filesystemReady ? formatBytes(status.diskUsage.filesystemUsedBytes) : status.diskUsage?.refreshing ? 'Calculating…' : 'Unavailable'}</strong></div>
+          <div><span>Filesystem free</span><strong>{status.diskUsage?.filesystemReady ? formatBytes(status.diskUsage.filesystemFreeBytes) : status.diskUsage?.refreshing ? 'Calculating…' : 'Unavailable'}</strong></div>
         </div>
-        <small title={status.diskUsage?.error || status.diskUsage?.warning || ''}>{status.diskUsage?.error || status.diskUsage?.warning || `${formatBytes(status.diskUsage?.filesystemTotalBytes || 0)} total filesystem capacity · library files cover ${status.bookmarks.downloadedChapters.toLocaleString()} chapters`}</small>
+        <small title={status.diskUsage?.refreshError || status.diskUsage?.error || status.diskUsage?.warning || ''}>{status.diskUsage?.refreshError || status.diskUsage?.error || (status.diskUsage?.refreshing ? 'Refreshing downloaded file sizes in the background.' : status.diskUsage?.warning) || `${formatBytes(status.diskUsage?.filesystemTotalBytes || 0)} total filesystem capacity · library files cover ${status.bookmarks.downloadedChapters.toLocaleString()} chapters`}</small>
       </article>
       <article class="metricCard">
         <span class="metricLabel">Chapter scan</span>
@@ -324,13 +366,20 @@
           <summary>Storage by connector ({storageByConnector.length})</summary>
           <div class="tableWrap connectorStorageWrap">
             <table class="connectorStorageTable" aria-label="Downloaded manga storage by connector">
-              <thead><tr><th>Connector</th><th>Titles</th><th>Chapters</th><th>Size</th></tr></thead>
+              <thead><tr><th>Connector</th><th>Bookmarked manga</th><th>On disk</th><th>Chapters</th><th>Size (MB)</th><th>Library share</th></tr></thead>
               <tbody>
-                {#each storageByConnector as source}
-                  <tr><td>{source.name || source.id}</td><td>{source.storedTitles.toLocaleString()}</td><td>{source.storedChapters.toLocaleString()}</td><td>{formatBytes(source.storedBytes)}</td></tr>
+                {#if !status.diskUsage?.downloadedReady && status.diskUsage?.refreshing}
+                  <tr><td class="emptyCell" colspan="6">Calculating downloaded file sizes…</td></tr>
                 {:else}
-                  <tr><td class="emptyCell" colspan="4">No connector totals available.</td></tr>
-                {/each}
+                  {#each storageByConnector as source}
+                    <tr><td>{source.name || source.id}</td><td>{source.count.toLocaleString()}</td><td>{source.storedTitles.toLocaleString()}</td><td>{source.storedChapters.toLocaleString()}</td><td>{formatMegabytes(source.storedBytes)}</td><td>{storageShare(source.storedBytes)}</td></tr>
+                  {:else}
+                    <tr><td class="emptyCell" colspan="6">{status.diskUsage?.refreshError || 'No connector totals available.'}</td></tr>
+                  {/each}
+                  {#if storageByConnector.length}
+                    <tr class="connectorStorageTotal"><th>All connectors</th><td>{storageTotals.bookmarkedTitles.toLocaleString()}</td><td>{storageTotals.storedTitles.toLocaleString()}</td><td>{storageTotals.storedChapters.toLocaleString()}</td><td>{formatMegabytes(status.diskUsage?.downloadedBytes || storageTotals.storedBytes)}</td><td>{status.diskUsage?.downloadedBytes ? '100.0%' : '—'}</td></tr>
+                  {/if}
+                {/if}
               </tbody>
             </table>
           </div>

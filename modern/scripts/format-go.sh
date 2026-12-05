@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 set -eu
-gofmt -w "$(dirname "$0")/../model/chapter_cache_test.go" "$(dirname "$0")/../model/settings_test.go" "$(dirname "$0")/../presentation/manga_cache_test.go" "$(dirname "$0")/../presentation/settings_test.go"
+gofmt -w "$(dirname "$0")/../model/chapter_cache_test.go" "$(dirname "$0")/../model/settings_test.go" "$(dirname "$0")/../presentation/manga_cache_test.go" "$(dirname "$0")/../presentation/settings_test.go" "$(dirname "$0")/../presentation/disk_usage_test.go"
 cd "$(dirname "$0")/.."
 
 gofmt -w \

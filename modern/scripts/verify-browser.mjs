@@ -301,6 +301,9 @@ try {
         ];
         window.fetch = async (...args) => {
           const requestURL = String(args[0]);
+          if (requestURL.includes('/api/status') && window.__statusErrorTest) {
+            return new Response('operation timed out', { status: 500 });
+          }
           if (requestURL.includes('/api/catalog/sync')) {
             const request = JSON.parse(args[1]?.body || '{}');
             const items = [{ id: 'catalog-1', title: request.query + ' source fixture', url: 'https://mangadex.org/title/catalog-1' }];
@@ -373,9 +376,11 @@ try {
           status.download = { active: true, connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', chapterTitle: 'Chapter 3', language: 'id', phase: 'downloading pages', pagesDone: 3, pagesTotal: 8, startedAt: '2026-12-05T01:01:00Z' };
           status.diskUsage = {
             downloadedBytes: 1024 * 1024 * 48,
+            downloadedReady: true,
             filesystemFreeBytes: 1024 * 1024 * 3600,
             filesystemTotalBytes: 1024 * 1024 * 8000,
             filesystemUsedBytes: 1024 * 1024 * 4400,
+            filesystemReady: true,
             byConnector: [{ connector: 'fixture', titles: 1, chapters: 1, bytes: 1024 * 1024 * 48 }],
           };
           status.connectorOutcomes = [
@@ -400,7 +405,8 @@ try {
       await browserSession.evaluate('document.querySelector(".storageByConnector").open = true');
       const connectorStorage = await browserSession.evaluate('document.querySelector(".connectorStorageTable tbody tr")?.innerText || ""');
       assert.match(connectorStorage, /Fixture/);
-      assert.match(connectorStorage, /48(?:\.0)? MB/);
+      assert.match(connectorStorage, /1\s+1\s+1\s+48\.0\s+100\.0%/);
+      assert.match(await browserSession.evaluate('document.querySelector(".connectorStorageTotal")?.innerText || ""'), /All connectors\s+1\s+1\s+1\s+48\.0\s+100\.0%/i);
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".queueTable tbody tr").length'), 3, 'overview lists persistent queue entries');
       await browserSession.evaluate(`(() => {
         const input = document.querySelector('[aria-label="Search download queue"]');
@@ -439,6 +445,15 @@ try {
       const screenshotPath = path.join(root, 'docs', 'screenshots', 'overview.png');
       mkdirSync(path.dirname(screenshotPath), { recursive: true });
       await writeFile(screenshotPath, Buffer.from(screenshot.data, 'base64'));
+      await browserSession.evaluate("window.__statusErrorTest = true; document.querySelector('.headingActions .quietButton').click()");
+      const statusFailure = await waitForBody(browserSession, (body) => body.includes('Status update failed: operation timed out') && body.includes('Download queue'), 'Persistent status timeout message');
+      assert.match(statusFailure, /Chapter scan/, 'the last good dashboard remains visible while status refresh fails');
+      await browserSession.evaluate("window.__statusErrorTest = false; document.querySelector('.headingActions .quietButton').click()");
+      await browserSession.evaluate("new Promise((resolve) => { const wait = () => { const button = document.querySelector('.headingActions .quietButton'); if (!button?.disabled) resolve(); else setTimeout(wait, 20); }; wait(); })");
+      assert.match(await browserSession.bodyText(), /Status update failed: operation timed out/, 'one successful refresh does not blink the error away');
+      await browserSession.evaluate('document.querySelector(".headingActions .quietButton").click()');
+      const recoveredStatus = await waitForBody(browserSession, (body) => !body.includes('Status update failed: operation timed out') && body.includes('Download queue'), 'Stable status recovery');
+      assert.match(recoveredStatus, /Chapter scan/);
 		await browserSession.evaluate('document.querySelector(".retryButton")?.click()');
 		await new Promise((resolve) => setTimeout(resolve, 250));
 		assert.equal(await browserSession.evaluate('document.querySelector(".queueTable tbody tr:last-child .queueState")?.textContent.trim()'), 'queued', 'failed queue item can be retried');
