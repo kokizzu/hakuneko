@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,14 +24,22 @@ type diskUsageCache struct {
 }
 
 type diskUsageReport struct {
-	DownloadedBytes      int64     `json:"downloadedBytes"`
-	FilesystemFreeBytes  int64     `json:"filesystemFreeBytes"`
-	FilesystemTotalBytes int64     `json:"filesystemTotalBytes"`
-	FilesystemUsedBytes  int64     `json:"filesystemUsedBytes"`
-	FilesystemPath       string    `json:"filesystemPath,omitempty"`
-	UpdatedAt            time.Time `json:"updatedAt"`
-	Error                string    `json:"error,omitempty"`
-	Warning              string    `json:"warning,omitempty"`
+	DownloadedBytes      int64                   `json:"downloadedBytes"`
+	FilesystemFreeBytes  int64                   `json:"filesystemFreeBytes"`
+	FilesystemTotalBytes int64                   `json:"filesystemTotalBytes"`
+	FilesystemUsedBytes  int64                   `json:"filesystemUsedBytes"`
+	FilesystemPath       string                  `json:"filesystemPath,omitempty"`
+	ByConnector          []connectorStorageUsage `json:"byConnector"`
+	UpdatedAt            time.Time               `json:"updatedAt"`
+	Error                string                  `json:"error,omitempty"`
+	Warning              string                  `json:"warning,omitempty"`
+}
+
+type connectorStorageUsage struct {
+	Connector string `json:"connector"`
+	Titles    int    `json:"titles"`
+	Chapters  int    `json:"chapters"`
+	Bytes     int64  `json:"bytes"`
 }
 
 func downloadUsageKey(connector, mangaID string) string {
@@ -47,7 +57,7 @@ func (s *Server) downloadUsage(ctx context.Context) (diskUsageReport, map[string
 	if err != nil {
 		return diskUsageReport{}, nil, err
 	}
-	report := diskUsageReport{UpdatedAt: now.UTC()}
+	report := diskUsageReport{UpdatedAt: now.UTC(), ByConnector: []connectorStorageUsage{}}
 	byTitle := make(map[string]model.DownloadedUsage)
 	seenPaths := make(map[string]struct{}, len(files))
 	for _, file := range files {
@@ -70,6 +80,7 @@ func (s *Server) downloadUsage(ctx context.Context) (diskUsageReport, map[string
 		usage.Chapters++
 		byTitle[key] = usage
 	}
+	report.ByConnector = summarizeConnectorStorage(byTitle)
 	filesystem, measuredPath, fallback, err := statFilesystemForPath(s.downloadDir)
 	if err != nil {
 		report.Error = err.Error()
@@ -88,6 +99,34 @@ func (s *Server) downloadUsage(ctx context.Context) (diskUsageReport, map[string
 	s.diskUsage.byTitle = byTitle
 	s.diskUsage.loaded = true
 	return report, byTitle, nil
+}
+
+func summarizeConnectorStorage(byTitle map[string]model.DownloadedUsage) []connectorStorageUsage {
+	byConnector := make(map[string]connectorStorageUsage)
+	for key, usage := range byTitle {
+		connector, _, ok := strings.Cut(key, "\x00")
+		if !ok || connector == "" {
+			continue
+		}
+		total := byConnector[connector]
+		total.Connector = connector
+		total.Titles++
+		total.Chapters += usage.Chapters
+		total.Bytes += usage.Bytes
+		byConnector[connector] = total
+	}
+
+	result := make([]connectorStorageUsage, 0, len(byConnector))
+	for _, usage := range byConnector {
+		result = append(result, usage)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].Bytes == result[j].Bytes {
+			return result[i].Connector < result[j].Connector
+		}
+		return result[i].Bytes > result[j].Bytes
+	})
+	return result
 }
 
 func statFilesystemForPath(path string) (syscall.Statfs_t, string, bool, error) {

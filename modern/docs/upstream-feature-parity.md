@@ -7,6 +7,7 @@ This Go/Svelte app is compared with the [upstream interface guide](https://hakun
 - Bookmarked manga library with scan status, source health history, and imported local chapter archives.
 - Automatic first-run backfill and recurring checks for English and Indonesian chapters.
 - Persistent queue with restart recovery, connector round-robin, live page progress, search, retry, and disk usage.
+- Library chapter-file size, whole-filesystem used/free capacity, and per-title/per-connector download storage totals.
 - Read-only SQLite and WAL size, per-table allocated size, and row-count reporting in Settings.
 - Manga chapter totals, title/language/regular-expression filters, sorting, queue-all-matching, and a browser-persisted last-read marker.
 - Live page preview for supported connectors and a downloaded-CBZ reader with page/chapter navigation, single-page or vertical reading, page sizing, and spacing controls.

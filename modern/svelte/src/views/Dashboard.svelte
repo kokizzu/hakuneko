@@ -40,6 +40,15 @@
   }
 
   $: sourceHealth = summarizeConnectorHealth(status?.bookmarks?.byConnector || [], status?.connectorOutcomes || []);
+  $: storageByConnector = (status?.bookmarks?.byConnector || []).map((source) => {
+    const usage = (status?.diskUsage?.byConnector || []).find((item) => item.connector === source.id);
+    return {
+      ...source,
+      storedTitles: usage?.titles || 0,
+      storedChapters: usage?.chapters || 0,
+      storedBytes: usage?.bytes || 0,
+    };
+  }).sort((left, right) => right.storedBytes - left.storedBytes || left.id.localeCompare(right.id));
 
   $: coverageTooltip = status
     ? [
@@ -209,9 +218,13 @@
         <small>Existing files protected from duplicate downloads</small>
       </article>
       <article class="metricCard">
-        <span class="metricLabel">Download space free</span>
-        <strong>{status.diskUsage?.error ? 'Unavailable' : formatBytes(status.diskUsage?.filesystemFreeBytes || 0)}</strong>
-        <small title={status.diskUsage?.error || status.diskUsage?.warning || ''}>{status.diskUsage?.error || status.diskUsage?.warning || `${formatBytes(status.diskUsage?.downloadedBytes || 0)} in ${status.bookmarks.downloadedChapters.toLocaleString()} indexed chapters`}</small>
+        <span class="metricLabel">Storage used and available</span>
+        <div class="storageMetrics">
+          <div><span>Library files</span><strong>{formatBytes(status.diskUsage?.downloadedBytes || 0)}</strong></div>
+          <div><span>Filesystem used</span><strong>{status.diskUsage?.error ? 'Unavailable' : formatBytes(status.diskUsage?.filesystemUsedBytes || 0)}</strong></div>
+          <div><span>Filesystem free</span><strong>{status.diskUsage?.error ? 'Unavailable' : formatBytes(status.diskUsage?.filesystemFreeBytes || 0)}</strong></div>
+        </div>
+        <small title={status.diskUsage?.error || status.diskUsage?.warning || ''}>{status.diskUsage?.error || status.diskUsage?.warning || `${formatBytes(status.diskUsage?.filesystemTotalBytes || 0)} total filesystem capacity · library files cover ${status.bookmarks.downloadedChapters.toLocaleString()} chapters`}</small>
       </article>
       <article class="metricCard">
         <span class="metricLabel">Chapter scan</span>
@@ -298,15 +311,30 @@
               <div class="sourceRow">
                 <div class="sourceDetails">
                   <div class="sourceName"><strong>{source.name || source.id}</strong><ConnectorHealth connector={source.id} outcomes={status.connectorOutcomes || []} /></div>
-                  <span>{source.id}</span>
+                  <span>{source.id} · {formatBytes(storageByConnector.find((item) => item.id === source.id)?.storedBytes || 0)} stored</span>
                 </div>
-                <div class="sourceCount">{source.count.toLocaleString()}</div>
+                <div class="sourceCount"><strong>{source.count.toLocaleString()}</strong><small>bookmarks</small></div>
               </div>
             {/each}
           </div>
         {:else}
           <p class="emptyState">No bookmarks are imported yet.</p>
         {/if}
+        <details class="storageByConnector">
+          <summary>Storage by connector ({storageByConnector.length})</summary>
+          <div class="tableWrap connectorStorageWrap">
+            <table class="connectorStorageTable" aria-label="Downloaded manga storage by connector">
+              <thead><tr><th>Connector</th><th>Titles</th><th>Chapters</th><th>Size</th></tr></thead>
+              <tbody>
+                {#each storageByConnector as source}
+                  <tr><td>{source.name || source.id}</td><td>{source.storedTitles.toLocaleString()}</td><td>{source.storedChapters.toLocaleString()}</td><td>{formatBytes(source.storedBytes)}</td></tr>
+                {:else}
+                  <tr><td class="emptyCell" colspan="4">No connector totals available.</td></tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        </details>
       </article>
 
       <aside class="card detailsCard">

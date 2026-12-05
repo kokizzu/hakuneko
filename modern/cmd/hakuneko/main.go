@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -51,14 +52,6 @@ func main() {
 	}
 
 	scanner := domain.NewScanner(store, cfg.DownloadDir, cfg.UseSubdirectory, cfg.ChapterFormat)
-	recoveryCtx, recoveryCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	requeued, requeueErr := store.RequeueInterruptedDownloads(recoveryCtx)
-	recoveryCancel()
-	if requeueErr != nil {
-		slog.Warn("restore interrupted chapter downloads to queue", "error", requeueErr)
-	} else if requeued > 0 {
-		slog.Info("interrupted chapter downloads restored to queue", "count", requeued)
-	}
 	if retryHours, found, settingErr := store.ConnectorRetryHours(context.Background()); settingErr != nil {
 		slog.Warn("read connector retry setting", "error", settingErr)
 	} else if found {
@@ -68,6 +61,12 @@ func main() {
 	}
 	scanner.SetConnectorRetryDelay(time.Duration(cfg.ConnectorRetryHours) * time.Hour)
 	server := presentation.New(store, library, scanner, cfg.WebDir, cfg.DatabasePath, cfg.DownloadDir)
+	listener, err := listenForUIAndRecover(cfg.Address, store)
+	if err != nil {
+		slog.Error("listen for local UI", "error", err)
+		os.Exit(1)
+	}
+	defer listener.Close()
 	slog.Info("local UI listening", "address", cfg.Address, "database", cfg.DatabasePath, "legacyBookmarksReadOnly", cfg.LegacyBookmark)
 	if !strings.EqualFold(os.Getenv("HAKUNEKO_AUTO_SCAN"), "false") {
 		if started, startErr := scanner.Start(); startErr != nil {
@@ -79,10 +78,28 @@ func main() {
 	} else {
 		scanner.StartQueueWorker()
 	}
-	if err := server.App().Listen(cfg.Address); err != nil {
+	if err := server.App().Listener(listener); err != nil {
 		slog.Error("serve local UI", "error", err)
 		os.Exit(1)
 	}
+}
+
+func listenForUIAndRecover(address string, store *model.Store) (net.Listener, error) {
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	recoveryCtx, recoveryCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	requeued, err := store.RequeueInterruptedDownloads(recoveryCtx)
+	recoveryCancel()
+	if err != nil {
+		_ = listener.Close()
+		return nil, err
+	}
+	if requeued > 0 {
+		slog.Info("interrupted chapter downloads restored to queue", "count", requeued)
+	}
+	return listener, nil
 }
 
 func scanInterval() time.Duration {

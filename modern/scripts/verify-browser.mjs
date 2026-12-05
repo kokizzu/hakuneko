@@ -371,7 +371,13 @@ try {
           status.queue = { pending: 1, downloading: 1, failed: 1 };
           status.scan.queued = 3;
           status.download = { active: true, connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', chapterTitle: 'Chapter 3', language: 'id', phase: 'downloading pages', pagesDone: 3, pagesTotal: 8, startedAt: '2026-12-05T01:01:00Z' };
-          status.diskUsage = { downloadedBytes: 1024 * 1024 * 48, filesystemFreeBytes: 1024 * 1024 * 3600, filesystemTotalBytes: 1024 * 1024 * 8000, filesystemUsedBytes: 1024 * 1024 * 4400 };
+          status.diskUsage = {
+            downloadedBytes: 1024 * 1024 * 48,
+            filesystemFreeBytes: 1024 * 1024 * 3600,
+            filesystemTotalBytes: 1024 * 1024 * 8000,
+            filesystemUsedBytes: 1024 * 1024 * 4400,
+            byConnector: [{ connector: 'fixture', titles: 1, chapters: 1, bytes: 1024 * 1024 * 48 }],
+          };
           status.connectorOutcomes = [
             { connector: 'fixture', outcome: 'error', category: '404', count: 2, lastAt: '2026-12-05T01:00:00Z' },
             { connector: 'fixture', outcome: 'ok', category: 'OK', count: 3, lastAt: '2026-12-05T01:05:00Z' },
@@ -385,7 +391,16 @@ try {
       assert.match(overview, /1 queued · 1 downloading · 1 failed/);
       assert.match(overview, /Download queue/);
       assert.match(overview, /3\/8 pages/);
-      assert.match(overview, /Download space free/);
+      assert.match(overview, /Storage used and available/);
+      assert.match(overview, /Library files/);
+      assert.match(overview, /Filesystem used/);
+      assert.match(overview, /Filesystem free/);
+      assert.match(overview, /Storage by connector \(1\)/);
+      assert.match(overview, /48(?:\.0)? MB stored/);
+      await browserSession.evaluate('document.querySelector(".storageByConnector").open = true');
+      const connectorStorage = await browserSession.evaluate('document.querySelector(".connectorStorageTable tbody tr")?.innerText || ""');
+      assert.match(connectorStorage, /Fixture/);
+      assert.match(connectorStorage, /48(?:\.0)? MB/);
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".queueTable tbody tr").length'), 3, 'overview lists persistent queue entries');
       await browserSession.evaluate(`(() => {
         const input = document.querySelector('[aria-label="Search download queue"]');
@@ -434,6 +449,8 @@ try {
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".pager").length'), 2, 'bookmarks have pagination controls above and below the table');
       assert.match(bookmarks, /20\d{2}-\d{2}-\d{2}/, 'bookmark dates use YYYY-MM-DD');
       assert.match(bookmarks, /DOWNLOADED|DISK USAGE/);
+      assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("table:not(.databaseTable) thead th")).some((cell) => cell.textContent.trim() === "Disk usage")'), true, 'bookmarks show per-title storage size');
+      assert.ok(await browserSession.evaluate('document.querySelectorAll("table:not(.databaseTable) tbody tr .usageCell").length >= 2'), 'bookmark rows show downloaded chapters and per-title storage');
       const bookmarkRowHeight = await browserSession.evaluate('document.querySelector("table:not(.databaseTable) tbody tr")?.getBoundingClientRect().height || 0');
       assert.ok(bookmarkRowHeight <= 30, `bookmark table rows remain compact (${bookmarkRowHeight}px)`);
       const bookmarkStripeColors = await browserSession.evaluate(`(() => {

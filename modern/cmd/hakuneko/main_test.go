@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net"
 	"path/filepath"
 	"testing"
 	"time"
@@ -9,6 +10,56 @@ import (
 	"github.com/kokizzu/hakuneko-modern/domain"
 	"github.com/kokizzu/hakuneko-modern/model"
 )
+
+func TestListenForUIOnlyRequeuesInterruptedDownloadsAfterBinding(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", []byte(`[{"title":{"connector":"Fixture","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, "fixture", "alpha", "chapter-1", "Chapter 1", "en", "downloading", "", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := occupied.Addr().String()
+	if _, err := listenForUIAndRecover(address, store); err == nil {
+		_ = occupied.Close()
+		t.Fatal("listenForUIAndRecover() succeeded while the address was occupied")
+	}
+	state, _, found, err := store.ChapterState(ctx, "fixture", "alpha", "chapter-1", "en")
+	if err != nil {
+		_ = occupied.Close()
+		t.Fatal(err)
+	}
+	if !found || state != "downloading" {
+		_ = occupied.Close()
+		t.Fatalf("chapter state after bind failure = %q, found=%v; want downloading", state, found)
+	}
+	if err := occupied.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	listener, err := listenForUIAndRecover(address, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	state, _, found, err = store.ChapterState(ctx, "fixture", "alpha", "chapter-1", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || state != "queued" {
+		t.Fatalf("chapter state after successful bind = %q, found=%v; want queued", state, found)
+	}
+}
 
 func TestRunScanScheduleStartsScansAndStopsWithContext(t *testing.T) {
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))

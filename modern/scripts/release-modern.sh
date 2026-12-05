@@ -9,6 +9,7 @@ approved_files='
 modern/README.md
 README.asciidoc
 modern/cmd/hakuneko/main.go
+modern/cmd/hakuneko/main_test.go
 modern/cmd/inspect-library/main.go
 modern/domain/asura.go
 modern/domain/asura_test.go
@@ -115,6 +116,7 @@ case "$mode" in
 			modern/README.md \
 			README.asciidoc \
 			modern/cmd/hakuneko/main.go \
+			modern/cmd/hakuneko/main_test.go \
 			modern/cmd/inspect-library/main.go \
 			modern/domain/asura.go \
 			modern/domain/asura_test.go \
