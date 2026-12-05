@@ -18,6 +18,7 @@ set -- \
 	domain/legacy_sources_test.go \
 	domain/mangafire.go \
 	domain/mangafire_test.go \
+	docs/screenshots/overview.png \
 	model/store.go \
 	model/store_test.go \
 	model/connector_health_test.go \
