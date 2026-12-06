@@ -663,7 +663,11 @@ VALUES(?,?,?,1,?) ON CONFLICT(connector,outcome,category) DO UPDATE SET count=co
 }
 
 func (s *Store) ConnectorOutcomes(ctx context.Context) ([]ConnectorOutcome, error) {
-	category := `CASE WHEN lower(category) LIKE 'no page images found%' THEN 'no page images found' ELSE category END`
+	category := `CASE
+WHEN lower(category) LIKE 'no page images found%' THEN 'no page images found'
+WHEN category GLOB '[1-5][0-9][0-9]' THEN 'legacy numeric error (pre-fix)'
+WHEN lower(category) LIKE 'http status %' THEN substr(category,13)
+ELSE category END`
 	rows, err := s.db.QueryContext(ctx, `SELECT connector,outcome,`+category+`,sum(count),max(last_at)
 FROM connector_outcomes
 GROUP BY connector,outcome,`+category+`

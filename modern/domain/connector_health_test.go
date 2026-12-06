@@ -169,7 +169,10 @@ func TestConnectorErrorCategoryNormalizesCommonFailures(t *testing.T) {
 		input string
 		want  string
 	}{
-		{input: "request failed with status 404", want: "404"},
+		{input: "request failed with status 404", want: "HTTP status 404"},
+		{input: "HTTP/1.1 502 Bad Gateway", want: "HTTP status 502"},
+		{input: "list pages for Chapter 100: MangaHere did not return image URL for page 1", want: "page image URL missing"},
+		{input: "list pages for Chapter 404: MangaHere did not return image URL for page 1", want: "page image URL missing"},
 		{input: "decode response: unexpected token", want: "decode response error"},
 		{input: "tls: failed to verify: x509: certificate signed by unknown authority", want: "tls: certificate signed by unknown authority"},
 		{input: "Get https://example.test: no such host", want: "no such host"},

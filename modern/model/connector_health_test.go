@@ -16,7 +16,12 @@ func TestConnectorOutcomesAggregateAndCooldownExpires(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	for range 2 {
-		if err := store.RecordConnectorOutcome(ctx, "fixture", "error", "404"); err != nil {
+		if err := store.RecordConnectorOutcome(ctx, "fixture", "error", "HTTP status 404"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, category := range []string{"100", "101"} {
+		if err := store.RecordConnectorOutcome(ctx, "fixture", "error", category); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -27,14 +32,28 @@ func TestConnectorOutcomesAggregateAndCooldownExpires(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(outcomes) != 2 {
-		t.Fatalf("outcome rows = %d, want 2: %+v", len(outcomes), outcomes)
+	if len(outcomes) != 3 {
+		t.Fatalf("outcome rows = %d, want 3: %+v", len(outcomes), outcomes)
 	}
-	if outcomes[0].Category != "404" || outcomes[0].Count != 2 || outcomes[0].LastAt.IsZero() {
-		t.Fatalf("aggregated error = %+v, want 404 x2", outcomes[0])
+	var httpError, legacyError, success *ConnectorOutcome
+	for index := range outcomes {
+		switch outcomes[index].Category {
+		case "404":
+			httpError = &outcomes[index]
+		case "legacy numeric error (pre-fix)":
+			legacyError = &outcomes[index]
+		case "OK":
+			success = &outcomes[index]
+		}
 	}
-	if outcomes[1].Outcome != "ok" || outcomes[1].Count != 1 {
-		t.Fatalf("success = %+v, want OK x1", outcomes[1])
+	if httpError == nil || httpError.Count != 2 || httpError.LastAt.IsZero() {
+		t.Fatalf("aggregated HTTP error = %+v, want 404 x2", httpError)
+	}
+	if legacyError == nil || legacyError.Count != 2 || legacyError.LastAt.IsZero() {
+		t.Fatalf("legacy numeric errors = %+v, want one merged legacy category with count 2", legacyError)
+	}
+	if success == nil || success.Outcome != "ok" || success.Count != 1 {
+		t.Fatalf("success = %+v, want OK x1", success)
 	}
 	for _, chapter := range []string{"ch.123", "Chapter 456"} {
 		if err := store.RecordConnectorOutcome(ctx, "fixture", "error", "no page images found for "+chapter); err != nil {

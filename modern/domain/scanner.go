@@ -137,7 +137,7 @@ type connectorScanSummary struct {
 	lastError string
 }
 
-var connectorHTTPStatus = regexp.MustCompile(`\b([1-5][0-9]{2})\b`)
+var connectorHTTPStatus = regexp.MustCompile(`(?i)\b(?:HTTP(?:/\d+(?:\.\d+)?)?\s+|status(?:\s+code)?\s*[:=]?\s*)([1-5][0-9]{2})\b`)
 
 func NewScanner(store *model.Store, downloadDir string, useSubdirectory bool, chapterFormat string) *Scanner {
 	if chapterFormat == "" {
@@ -913,11 +913,13 @@ func connectorErrorCategory(err error) string {
 		return "returned no chapters"
 	case strings.Contains(message, "no page images found"):
 		return "no page images found"
+	case strings.Contains(message, "did not return image url"):
+		return "page image URL missing"
 	case strings.Contains(message, "timeout"), strings.Contains(message, "timed out"):
 		return "timeout"
 	}
-	if code := connectorHTTPStatus.FindString(message); code != "" {
-		return code
+	if match := connectorHTTPStatus.FindStringSubmatch(message); len(match) == 2 {
+		return "HTTP status " + match[1]
 	}
 	category := strings.Join(strings.Fields(strings.TrimSpace(err.Error())), " ")
 	if len(category) > 120 {
