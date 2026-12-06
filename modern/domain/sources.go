@@ -45,6 +45,9 @@ func AvailableSources() []SourceDescriptor {
 
 func connectorSourceMetadata(connector Connector) (baseURL, language string) {
 	language = "multi"
+	if source, ok := connector.(sourceFallbackConnector); ok {
+		return connectorSourceMetadata(source.primary)
+	}
 	if source, ok := connector.(siteConnector); ok {
 		return source.base, normalizedLanguage(source.defaultLanguage)
 	}

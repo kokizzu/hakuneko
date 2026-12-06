@@ -20,10 +20,10 @@ import (
 )
 
 type Chapter struct {
-	ID        string   `json:"-"`
-	Title     string   `json:"-"`
-	Language  string   `json:"-"`
-	MangaTitle string  `json:"-"`
+	ID         string   `json:"-"`
+	Title      string   `json:"-"`
+	Language   string   `json:"-"`
+	MangaTitle string   `json:"-"`
 	MangaTags  []string `json:"-"`
 }
 
@@ -104,6 +104,17 @@ func NewConnectors() map[string]Connector {
 		"mangaraw":             siteConnector{id: "mangaraw", base: "https://www.mgeko.cc", kind: "mangaraw"},
 		"comick":               comicKConnector{apiURL: "https://api.comick.io", imageBase: "https://meo.comick.pictures"},
 	}
+	connectors["batoto"] = newSourceFallbackConnector("batoto", connectors["batoto"], connectors["mangadex"], map[string]string{
+		"/series/97336/bondage-play":          "4dd06513-2bbb-4e0c-8313-d9e619afdfd2",
+		"/series/33411/love-junkies":          "15e5a10e-f9f6-4e0f-b0fb-b14171b9054d",
+		"/series/26511/the-ruler-of-the-land": "8d522601-dd9c-4f12-8cee-b918c8ae0539",
+	})
+	connectors["mangakakalotfun"] = newSourceFallbackConnector("mangakakalotfun", connectors["mangakakalotfun"], connectors["mangadex"], map[string]string{
+		"astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem": "e5b86815-b2f6-4f3e-a5ac-374a9423235f",
+	})
+	connectors["mangant"] = newSourceFallbackConnector("mangant", connectors["mangant"], connectors["mangadex"], map[string]string{
+		"/manga/boys-abyss-32356": "5439fe65-5b3a-420e-9ef4-27c9bcc49c5a",
+	})
 	return connectors
 }
 
