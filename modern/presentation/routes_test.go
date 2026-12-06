@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -355,6 +356,85 @@ func TestBookmarkDownloadFiltersRequireMatchingCachedChapterFiles(t *testing.T) 
 	partial := request("/api/bookmarks?downloaded=some&sort=size&direction=desc")
 	if partial.Total != 2 || len(partial.Items) != 2 || partial.Items[0].MangaID != "alpha" || partial.Items[1].MangaID != "beta" {
 		t.Fatalf("downloaded results = %+v, want Alpha then Beta by measured bytes", partial)
+	}
+}
+
+func TestNHentaiLegacyDownloadIsOneShotForFilterAndLastRead(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "nhentai", MangaID: "https://nhentai.net/g/527316/", Title: "Example gallery title"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, bookmark.Connector, bookmark.MangaID, []model.CachedChapter{{ID: "527316", Title: "Oneshot", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	chapterPath := filepath.Join(t.TempDir(), "legacy.cbz")
+	if err := os.WriteFile(chapterPath, []byte("fixture archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyTitleKey := domain.ChapterTitleKey(bookmark.Title, "")
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: legacyTitleKey,
+		Title: bookmark.Title, Path: chapterPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgress(ctx, bookmark.Connector, bookmark.MangaID, "527316", legacyTitleKey, bookmark.Title); err != nil {
+		t.Fatal(err)
+	}
+
+	server := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, t.TempDir(), false, ".cbz"), t.TempDir(), "", t.TempDir())
+	server.diskUsage = diskUsageCache{
+		loaded: true,
+		report: diskUsageReport{DownloadedReady: true},
+		byTitle: map[string]model.DownloadedUsage{
+			downloadUsageKey(bookmark.Connector, bookmark.MangaID): {Chapters: 1},
+		},
+		byChapter: map[string]map[string]struct{}{
+			downloadUsageKey(bookmark.Connector, bookmark.MangaID): {legacyTitleKey: {}},
+		},
+	}
+	app := server.App()
+	fullResponse, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/bookmarks?connector=nhentai&downloaded=full", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fullResponse.Body.Close()
+	var full struct {
+		Items []model.Bookmark `json:"items"`
+		Total int              `json:"total"`
+	}
+	if err := json.NewDecoder(fullResponse.Body).Decode(&full); err != nil {
+		t.Fatal(err)
+	}
+	if full.Total != 1 || len(full.Items) != 1 || !full.Items[0].FullyDownloaded {
+		t.Fatalf("nHentai fully-downloaded filter = %+v; want the legacy saved gallery", full)
+	}
+
+	chapterURL := "/api/manga/chapters?connector=nhentai&mangaId=" + url.QueryEscape(bookmark.MangaID)
+	chapterResponse, err := app.Test(httptest.NewRequest(http.MethodGet, chapterURL, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer chapterResponse.Body.Close()
+	var result struct {
+		Chapters []mangaChapterResponse `json:"chapters"`
+		LastRead *model.ReadingProgress `json:"lastRead"`
+	}
+	if err := json.NewDecoder(chapterResponse.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	canonicalTitleKey := domain.ChapterTitleKey("Oneshot", "en")
+	if len(result.Chapters) != 1 || result.Chapters[0].Title != "Oneshot" || !result.Chapters[0].Downloaded || result.Chapters[0].TitleKey != canonicalTitleKey {
+		t.Fatalf("nHentai chapter rows = %+v; want one downloaded Oneshot", result.Chapters)
+	}
+	if result.LastRead == nil || result.LastRead.ChapterTitle != "Oneshot" || result.LastRead.TitleKey != canonicalTitleKey || result.LastRead.ChapterID != "527316" {
+		t.Fatalf("nHentai last-read marker = %+v; want canonical Oneshot marker", result.LastRead)
 	}
 }
 

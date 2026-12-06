@@ -19,19 +19,32 @@ import (
 )
 
 type refreshReport struct {
-	Bookmarks int            `json:"bookmarks"`
-	Stale     int            `json:"staleBefore"`
-	Updated   int            `json:"updated"`
-	Skipped   int            `json:"alreadyCurrent"`
-	Failed    int            `json:"failed"`
-	Backup    string         `json:"backup,omitempty"`
-	Errors    []refreshError `json:"errors,omitempty"`
+	Bookmarks               int            `json:"bookmarks"`
+	Stale                   int            `json:"staleBefore"`
+	MetadataRefreshNeeded   int            `json:"metadataRefreshNeeded"`
+	MetadataRowsToNormalize int            `json:"metadataRowsToNormalize"`
+	QueueRowsToNormalize    int            `json:"queueRowsToNormalize"`
+	ProgressRowsToNormalize int            `json:"progressRowsToNormalize"`
+	PathConflicts           int            `json:"distinctPathConflicts"`
+	Updated                 int            `json:"updated"`
+	Skipped                 int            `json:"alreadyCurrent"`
+	Failed                  int            `json:"failed"`
+	Backup                  string         `json:"backup,omitempty"`
+	Errors                  []refreshError `json:"errors,omitempty"`
 }
 
 type refreshError struct {
 	Title string `json:"title"`
 	ID    string `json:"mangaId"`
 	Error string `json:"error"`
+}
+
+type repairPlan struct {
+	bookmark  model.Bookmark
+	refresh   bool
+	normalize bool
+	chapterID string
+	language  string
 }
 
 func main() {
@@ -60,17 +73,36 @@ func run(apply bool) error {
 		return err
 	}
 	report := refreshReport{Bookmarks: len(bookmarks), Errors: make([]refreshError, 0)}
-	needsRefresh := make([]model.Bookmark, 0, len(bookmarks))
+	plans := make([]repairPlan, 0, len(bookmarks))
 	for _, bookmark := range bookmarks {
 		chapters, listErr := store.ListCachedChapters(ctx, bookmark.Connector, bookmark.MangaID)
 		if listErr != nil {
 			return fmt.Errorf("inspect cached chapters for %s (%s): %w", bookmark.Title, bookmark.MangaID, listErr)
 		}
-		if bookmarkNeedsRefresh(bookmark, chapters) {
-			needsRefresh = append(needsRefresh, bookmark)
+		plan := repairPlan{bookmark: bookmark, refresh: bookmarkNeedsRefresh(bookmark, chapters)}
+		if !plan.refresh {
+			plan.chapterID, plan.language = chapters[0].ID, chapters[0].Language
+			titleKey := domain.ChapterTitleKey("Oneshot", plan.language)
+			state, auditErr := store.AuditNHentaiOneShotMetadata(ctx, bookmark.MangaID, plan.chapterID, titleKey)
+			if auditErr != nil {
+				return fmt.Errorf("inspect local nHentai metadata for %s (%s): %w", bookmark.Title, bookmark.MangaID, auditErr)
+			}
+			plan.normalize = state.NeedsNormalization()
+			report.MetadataRowsToNormalize += state.StaleDownloadedRows
+			report.QueueRowsToNormalize += state.StaleQueueRows
+			if state.ReadingProgressStale {
+				report.ProgressRowsToNormalize++
+			}
+			if state.DistinctDownloadPaths > 1 {
+				report.PathConflicts++
+			}
+		}
+		if plan.refresh || plan.normalize {
+			plans = append(plans, plan)
 		}
 	}
-	report.Stale = len(needsRefresh)
+	report.MetadataRefreshNeeded = countRefreshPlans(plans)
+	report.Stale = len(plans)
 	report.Skipped = countAlreadyCurrent(report.Bookmarks, report.Stale)
 	if !apply || report.Stale == 0 {
 		return json.NewEncoder(os.Stdout).Encode(report)
@@ -82,35 +114,44 @@ func run(apply bool) error {
 	}
 	report.Backup = backup
 	scanner := domain.NewScanner(store, cfg.DownloadDir, cfg.UseSubdirectory, cfg.ChapterFormat)
-	for index, bookmark := range needsRefresh {
-		requestCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		chapters, refreshErr := scanner.ListMangaChapters(requestCtx, bookmark)
-		cancel()
-		if refreshErr != nil {
-			report.Failed++
-			report.Errors = append(report.Errors, refreshError{Title: bookmark.Title, ID: bookmark.MangaID, Error: refreshErr.Error()})
-		} else if refreshErr = validateRefreshResult(chapters); refreshErr != nil {
-			report.Failed++
-			report.Errors = append(report.Errors, refreshError{Title: bookmark.Title, ID: bookmark.MangaID, Error: refreshErr.Error()})
-		} else {
-			saved, verifyErr := store.GetBookmark(ctx, bookmark.Connector, bookmark.MangaID)
-			cached, cacheErr := store.ListCachedChapters(ctx, bookmark.Connector, bookmark.MangaID)
-			if verifyErr != nil {
-				refreshErr = verifyErr
-			} else if cacheErr != nil {
-				refreshErr = cacheErr
-			} else if saved.Title != chapters[0].MangaTitle || len(cached) != 1 || cached[0].Title != "Oneshot" {
-				refreshErr = errors.New("database did not persist the proper gallery title and Oneshot chapter")
+	for index, plan := range plans {
+		bookmark := plan.bookmark
+		chapterID, language := plan.chapterID, plan.language
+		var repairErr error
+		if plan.refresh {
+			requestCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			chapters, refreshErr := scanner.ListMangaChapters(requestCtx, bookmark)
+			cancel()
+			if refreshErr == nil {
+				refreshErr = validateRefreshResult(chapters)
 			}
-			if refreshErr != nil {
-				report.Failed++
-				report.Errors = append(report.Errors, refreshError{Title: bookmark.Title, ID: bookmark.MangaID, Error: refreshErr.Error()})
-			} else {
-				report.Updated++
+			if refreshErr == nil {
+				saved, verifyErr := store.GetBookmark(ctx, bookmark.Connector, bookmark.MangaID)
+				cached, cacheErr := store.ListCachedChapters(ctx, bookmark.Connector, bookmark.MangaID)
+				if verifyErr != nil {
+					refreshErr = verifyErr
+				} else if cacheErr != nil {
+					refreshErr = cacheErr
+				} else if saved.Title != chapters[0].MangaTitle || len(cached) != 1 || cached[0].Title != "Oneshot" {
+					refreshErr = errors.New("database did not persist the proper gallery title and Oneshot chapter")
+				} else {
+					chapterID, language = cached[0].ID, cached[0].Language
+				}
 			}
+			repairErr = refreshErr
 		}
-		if (index+1)%20 == 0 || index+1 == len(needsRefresh) {
-			fmt.Fprintf(os.Stderr, "nHentai metadata refreshed: %d/%d (%d failed)\n", index+1, len(needsRefresh), report.Failed)
+		if repairErr == nil {
+			titleKey := domain.ChapterTitleKey("Oneshot", language)
+			repairErr = store.NormalizeNHentaiOneShotMetadata(ctx, bookmark.MangaID, chapterID, titleKey)
+		}
+		if repairErr != nil {
+			report.Failed++
+			report.Errors = append(report.Errors, refreshError{Title: bookmark.Title, ID: bookmark.MangaID, Error: repairErr.Error()})
+		} else {
+			report.Updated++
+		}
+		if (index+1)%20 == 0 || index+1 == len(plans) {
+			fmt.Fprintf(os.Stderr, "nHentai metadata repaired: %d/%d (%d failed)\n", index+1, len(plans), report.Failed)
 		}
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
@@ -120,6 +161,16 @@ func run(apply bool) error {
 		return fmt.Errorf("%d of %d stale nHentai bookmarks could not be refreshed; rollback copy is %s", report.Failed, report.Stale, report.Backup)
 	}
 	return nil
+}
+
+func countRefreshPlans(plans []repairPlan) int {
+	count := 0
+	for _, plan := range plans {
+		if plan.refresh {
+			count++
+		}
+	}
+	return count
 }
 
 func countAlreadyCurrent(bookmarks, stale int) int {

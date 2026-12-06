@@ -322,7 +322,14 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 		key := downloadUsageKey(entry.Connector, entry.MangaID)
 		knownCounts[key]++
 		chapterKey := domain.ChapterTitleKey(entry.Chapter.Title, entry.Chapter.Language)
-		if _, found := downloadedKeys[key][chapterKey]; found {
+		_, found := downloadedKeys[key][chapterKey]
+		if entry.Connector == "nhentai" {
+			// Older imports used the gallery title as the downloaded chapter title.
+			// nHentai galleries have exactly one chapter, so any existing downloaded
+			// file for that gallery represents its canonical Oneshot chapter.
+			found = len(downloadedKeys[key]) > 0
+		}
+		if found {
 			matchedCounts[key]++
 		}
 	}
@@ -340,6 +347,9 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 		key := downloadUsageKey(item.Connector, item.MangaID)
 		item.KnownChapters = knownCounts[key]
 		item.FullyDownloaded = isFullyDownloaded(item.KnownChapters, matchedCounts[key], diskUsage.DownloadedReady)
+		if item.Connector == "nhentai" && item.LastReadChapter != "" {
+			item.LastReadChapter = "Oneshot"
+		}
 		if downloadedFilter == "some" && item.DownloadedChapters == 0 {
 			continue
 		}
@@ -479,16 +489,47 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
-	localByKey := make(map[string]model.DownloadedChapter, len(downloaded))
-	for _, chapter := range downloaded {
-		localByKey[chapter.TitleKey] = chapter
-	}
-	chapters := make([]mangaChapterResponse, 0, len(cached)+len(downloaded))
-	seen := make(map[string]bool, len(downloaded))
 	sourceError := ""
 	remote, sourceErr := s.scanner.ListMangaChapters(ctx, bookmark)
 	if sourceErr != nil {
 		sourceError = sourceErr.Error()
+	}
+	canonicalTitleKey, canonicalChapterID := "", ""
+	if connector == "nhentai" {
+		candidates := remote
+		if sourceErr != nil || len(candidates) == 0 {
+			candidates = make([]domain.Chapter, 0, len(cached))
+			for _, chapter := range cached {
+				candidates = append(candidates, domain.Chapter{ID: chapter.ID, Title: chapter.Title, Language: chapter.Language})
+			}
+		}
+		for _, chapter := range candidates {
+			if strings.EqualFold(strings.TrimSpace(chapter.Title), "Oneshot") {
+				canonicalTitleKey = domain.ChapterTitleKey("Oneshot", chapter.Language)
+				canonicalChapterID = chapter.ID
+				break
+			}
+		}
+	}
+	localByKey := make(map[string]model.DownloadedChapter, len(downloaded))
+	for _, chapter := range downloaded {
+		if connector == "nhentai" && canonicalTitleKey != "" {
+			chapter.Title = "Oneshot"
+			chapter.TitleKey = canonicalTitleKey
+		}
+		localByKey[chapter.TitleKey] = chapter
+	}
+	chapters := make([]mangaChapterResponse, 0, len(cached)+len(downloaded))
+	seen := make(map[string]bool, len(downloaded))
+	if hasLastRead && connector == "nhentai" && canonicalTitleKey != "" {
+		lastReadValue.ChapterTitle = "Oneshot"
+		lastReadValue.TitleKey = canonicalTitleKey
+		if canonicalChapterID != "" {
+			lastReadValue.ChapterID = canonicalChapterID
+		}
+		lastRead = &lastReadValue
+	}
+	if sourceErr != nil {
 		for _, chapter := range cached {
 			titleKey := domain.ChapterTitleKey(chapter.Title, chapter.Language)
 			if titleKey == "" {
@@ -527,6 +568,10 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 		}
 	}
 	for _, chapter := range downloaded {
+		if connector == "nhentai" && canonicalTitleKey != "" {
+			chapter.Title = "Oneshot"
+			chapter.TitleKey = canonicalTitleKey
+		}
 		if !seen[chapter.TitleKey] {
 			chapters = append(chapters, mangaChapterResponse{Title: chapter.Title, TitleKey: chapter.TitleKey, Downloaded: true})
 		}
