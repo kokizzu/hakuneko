@@ -21,9 +21,10 @@ inspect-running-status:
 .PHONY: retry-failed-plan retry-failed-apply
 RETRY_CONNECTOR ?=
 RETRY_ERROR_PREFIX ?= no page images found
+RETRY_ERROR_CONTAINS ?=
 RETRY_PLAN ?=
 retry-failed-plan:
-	node ./scripts/retry-verified-failures.mjs plan "$(RETRY_CONNECTOR)" "$(RETRY_ERROR_PREFIX)" "$(RETRY_PLAN)"
+	node ./scripts/retry-verified-failures.mjs plan "$(RETRY_CONNECTOR)" "$(RETRY_ERROR_PREFIX)" "$(RETRY_ERROR_CONTAINS)" "$(RETRY_PLAN)"
 
 retry-failed-apply:
 	node ./scripts/retry-verified-failures.mjs apply "$(RETRY_PLAN)"

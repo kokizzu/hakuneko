@@ -60,6 +60,32 @@ test('retry plan paginates complete matching snapshots beyond one API page', asy
   assert.equal(plan.candidates[500].chapterId, '/chapter/501');
 });
 
+test('retry plan narrows a connector group by text contained in the error', async () => {
+  const fetchImpl = async (url) => {
+    assert.equal(new URL(String(url)).searchParams.get('q'), 'context deadline exceeded');
+    return new Response(JSON.stringify({
+      total: 3,
+      items: [
+        { connector: 'asurascans', mangaId: '/a', mangaTitle: 'Alpha', chapterId: '/a/1', title: 'Chapter 1', state: 'error', error: 'download page 10: timeout: context deadline exceeded' },
+        { connector: 'asurascans', mangaId: '/a', mangaTitle: 'Alpha', chapterId: '/a/2', title: 'Chapter 2', state: 'error', error: 'download page 1: HTTP 403' },
+        { connector: 'mangatown', mangaId: '/b', mangaTitle: 'Beta', chapterId: '/b/1', title: 'Chapter 1', state: 'error', error: 'download page 1: context deadline exceeded' },
+      ],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  const plan = await buildRetryPlan({
+    baseURL: 'http://127.0.0.1:4077',
+    connector: 'asurascans',
+    errorPrefix: 'download page',
+    errorContains: 'context deadline exceeded',
+    fetchImpl,
+  });
+
+  assert.equal(plan.candidates.length, 1);
+  assert.equal(plan.errorContains, 'context deadline exceeded');
+  assert.equal(plan.candidates[0].chapterId, '/a/1');
+});
+
 test('retry plan stops when the queue changes between pages', async () => {
   let calls = 0;
   const fetchImpl = async (url) => {

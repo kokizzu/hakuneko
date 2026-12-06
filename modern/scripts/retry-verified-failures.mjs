@@ -51,15 +51,17 @@ function queueKey(item) {
   return `${item.connector}\0${item.mangaId}\0${item.chapterId}`;
 }
 
-export async function buildRetryPlan({ baseURL, connector, errorPrefix, fetchImpl = fetch }) {
+export async function buildRetryPlan({ baseURL, connector, errorPrefix, errorContains = '', fetchImpl = fetch }) {
   baseURL = normalizeBaseURL(baseURL);
   connector = String(connector || '').trim();
   errorPrefix = String(errorPrefix || '').trim();
+  errorContains = String(errorContains || '').trim();
   if (!connector || !errorPrefix) throw new Error('connector and error prefix are required');
 
-  const items = await getQueue(baseURL, errorPrefix, fetchImpl);
+  const query = errorContains || errorPrefix;
+  const items = await getQueue(baseURL, query, fetchImpl);
   const candidates = items
-    .filter((item) => item.connector === connector && item.state === 'error' && String(item.error || '').startsWith(errorPrefix))
+    .filter((item) => item.connector === connector && item.state === 'error' && String(item.error || '').startsWith(errorPrefix) && (!errorContains || String(item.error || '').includes(errorContains)))
     .map(({ connector: itemConnector, mangaId, mangaTitle, chapterId, title, language, error, updatedAt }) => ({
       connector: itemConnector, mangaId, mangaTitle, chapterId, title, language, error, updatedAt,
     }))
@@ -76,6 +78,7 @@ export async function buildRetryPlan({ baseURL, connector, errorPrefix, fetchImp
     baseURL,
     connector,
     errorPrefix,
+    errorContains,
     queryRows: items.length,
     candidates,
   };
@@ -91,7 +94,8 @@ export async function applyRetryPlan({ baseURL, plan, fetchImpl = fetch }) {
 
   const seen = new Set();
   for (const item of plan.candidates) {
-    if (item.connector !== plan.connector || !item.mangaId || !item.chapterId || !String(item.error || '').startsWith(plan.errorPrefix)) {
+    if (item.connector !== plan.connector || !item.mangaId || !item.chapterId || !String(item.error || '').startsWith(plan.errorPrefix) ||
+      (plan.errorContains && !String(item.error || '').includes(plan.errorContains))) {
       throw new Error('retry plan contains an item outside its connector/error selection');
     }
     const key = queueKey(item);
@@ -123,12 +127,14 @@ export async function applyRetryPlan({ baseURL, plan, fetchImpl = fetch }) {
     }
   }
 
-  const currentItems = await getQueue(baseURL, plan.errorPrefix, fetchImpl);
+  const query = plan.errorContains || plan.errorPrefix;
+  const currentItems = await getQueue(baseURL, query, fetchImpl);
   const currentByKey = new Map(currentItems.map((item) => [queueKey(item), item]));
   let stillFailed = 0;
   for (const candidate of plan.candidates) {
     const current = currentByKey.get(queueKey(candidate));
-    if (current?.state === 'error' && String(current.error || '').startsWith(plan.errorPrefix)) stillFailed++;
+    const error = String(current?.error || '');
+    if (current?.state === 'error' && error.startsWith(plan.errorPrefix) && (!plan.errorContains || error.includes(plan.errorContains))) stillFailed++;
   }
   return { selected: plan.candidates.length, retried, alreadyMoved, stillFailed, noLongerFailed: plan.candidates.length - stillFailed };
 }
@@ -136,11 +142,11 @@ export async function applyRetryPlan({ baseURL, plan, fetchImpl = fetch }) {
 async function main(args) {
   const [mode, ...values] = args;
   if (mode === 'plan') {
-    const [connector, errorPrefix, rawPath] = values;
+    const [connector, errorPrefix, errorContains, rawPath] = values;
     const path = privatePlanPath(rawPath);
-    const plan = await buildRetryPlan({ baseURL: defaultBaseURL, connector, errorPrefix });
+    const plan = await buildRetryPlan({ baseURL: defaultBaseURL, connector, errorPrefix, errorContains });
     await writeFile(path, `${JSON.stringify(plan, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
-    process.stdout.write(`${JSON.stringify({ planPath: path, connector: plan.connector, errorPrefix: plan.errorPrefix, queryRows: plan.queryRows, selected: plan.candidates.length, sample: plan.candidates.slice(0, 5) }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ planPath: path, connector: plan.connector, errorPrefix: plan.errorPrefix, errorContains: plan.errorContains, queryRows: plan.queryRows, selected: plan.candidates.length, sample: plan.candidates.slice(0, 5) }, null, 2)}\n`);
     return;
   }
   if (mode === 'apply') {
@@ -151,7 +157,7 @@ async function main(args) {
     process.stdout.write(`${JSON.stringify({ planPath: path, connector: plan.connector, errorPrefix: plan.errorPrefix, ...result }, null, 2)}\n`);
     return;
   }
-  throw new Error('usage: retry-verified-failures.mjs plan <connector> <error-prefix> <plan-path> | apply <plan-path>');
+  throw new Error('usage: retry-verified-failures.mjs plan <connector> <error-prefix> <error-contains> <plan-path> | apply <plan-path>');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
