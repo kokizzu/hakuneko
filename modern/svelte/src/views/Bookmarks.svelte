@@ -499,7 +499,7 @@
             <tr>
               <td class="titleCell">
                 <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
-                {#if row.lastReadChapter}<small class="smallMuted"><a class="readingProgressLink" href={lastReadURL(row)}>{row.lastReadStatus === 'read' ? 'Finished' : row.lastReadPage > 0 ? `Started · page ${row.lastReadPage}` : 'Started'}: {row.lastReadChapter} · {formatDate(row.lastReadAt)}</a></small>{/if}
+                {#if row.lastReadChapter}<small class="smallMuted"><a class="readingProgressLink" class:finished={row.lastReadStatus === 'read'} class:started={row.lastReadStatus !== 'read'} href={lastReadURL(row)}>{row.lastReadStatus === 'read' ? 'Finished' : row.lastReadPage > 0 ? `Started · page ${row.lastReadPage}` : 'Started'}: {row.lastReadChapter} · {formatDate(row.lastReadAt)}</a></small>{/if}
                 {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
               </td>
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>

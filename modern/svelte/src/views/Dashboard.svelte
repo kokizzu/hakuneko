@@ -228,7 +228,7 @@
   $: queueActiveConnectors = queueByConnector.filter((source) => source.downloading > 0).length;
   $: queueActiveDownloads = queueByConnector.reduce((total, source) => total + source.downloading, 0);
   $: queueEligibleConnectors = queueByConnector.filter((source) => source.queuedChapters > 0 && source.downloading === 0).length;
-  $: queueAvailableSlots = Math.min(queueEligibleConnectors, Math.max(0, maxConcurrentDownloads - queueActiveDownloads));
+  $: queueFreeSlots = Math.max(0, maxConcurrentDownloads - queueActiveDownloads);
   $: activeDownload = status?.download?.active ? status.download : null;
   $: activeDownloads = status?.downloads?.length ? status.downloads : activeDownload ? [activeDownload] : [];
 </script>
@@ -317,8 +317,8 @@
       {#if queueByConnector.length}
         <div class="queueConnectorSummary" data-testid="queue-connector-summary">
           <div class="queueCapacity">
-            <strong>{queueAvailableSlots.toLocaleString()} of {maxConcurrentDownloads.toLocaleString()} download slots available now</strong>
-            <span>{queueEligibleConnectors.toLocaleString()} idle sources with queued work · {queueActiveDownloads.toLocaleString()} downloads active across {queueActiveConnectors.toLocaleString()} sources</span>
+            <strong>{queueFreeSlots.toLocaleString()} of {maxConcurrentDownloads.toLocaleString()} download slots free</strong>
+            <span>{queueEligibleConnectors.toLocaleString()} idle connectors can start now · {queueActiveDownloads.toLocaleString()} downloads active across {queueActiveConnectors.toLocaleString()} sources</span>
           </div>
           <div class="queueConnectorList" aria-label="Queued chapters by connector">
             {#each queueByConnector.filter((source) => source.queuedChapters > 0) as source (source.connector)}

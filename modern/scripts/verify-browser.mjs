@@ -519,6 +519,7 @@ try {
       assert.match(overview, /Filesystem free/);
       assert.match(overview, /Storage by connector \(1\)/);
       assert.match(overview, /48(?:\.0)? MB stored/);
+      assert.equal(await browserSession.evaluate('getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()'), '#a896ff', 'the main accent uses a high-contrast violet instead of pale green');
       await browserSession.evaluate('document.querySelector(".storageByConnector").open = true');
       const connectorStorage = await browserSession.evaluate('document.querySelector(".connectorStorageTable tbody tr")?.innerText || ""');
       assert.match(connectorStorage, /Fixture/);
@@ -526,8 +527,8 @@ try {
       assert.match(await browserSession.evaluate('document.querySelector(".connectorStorageTotal")?.innerText || ""'), /All connectors\s+1\s+1\s+1\s+48\.0\s+100\.0%/i);
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".queueTable tbody tr").length'), 6, 'overview lists persistent queue entries');
       const connectorSummary = await browserSession.evaluate('document.querySelector("[data-testid=queue-connector-summary]")?.innerText');
-      assert.match(connectorSummary, /0 of 16 download slots available now/);
-      assert.match(connectorSummary, /0 idle sources with queued work · 4 downloads active across 4 sources/);
+      assert.match(connectorSummary, /12 of 16 download slots free/);
+      assert.match(connectorSummary, /0 idle connectors can start now · 4 downloads active across 4 sources/);
       assert.match(connectorSummary, /fixture · 1 title · 1 chapter · 1 active/);
       await browserSession.evaluate(`(() => {
         const input = document.querySelector('[aria-label="Search download queue"]');
@@ -803,6 +804,7 @@ try {
        const savedLibraryProgress = await waitForBody(browserSession, (body) => body.includes('Finished: Chapter 2 live preview'), 'Completed library chapter');
        assert.match(savedLibraryProgress, /Finished: Chapter 2 live preview/);
        assert.match(await browserSession.evaluate('document.querySelector(".readingProgressLink")?.getAttribute("href") || ""'), /page=1/, 'finished label links to the saved last page');
+       assert.equal(await browserSession.evaluate('document.querySelector(".readingProgressLink")?.classList.contains("finished")'), true, 'finished reading progress has a distinct status style');
         assert.match(savedLibraryProgress, /Fully downloaded/);
         assert.ok(await browserSession.evaluate('document.querySelectorAll(".sortHeader").length === 6'), 'bookmark columns expose sortable headers');
         await browserSession.evaluate(`document.querySelector('thead th:nth-child(2) .sortHeader').click()`);
