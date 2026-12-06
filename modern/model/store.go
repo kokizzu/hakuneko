@@ -66,6 +66,7 @@ type ScanStatus struct {
 	Unsupported      int       `json:"unsupported"`
 	Deferred         int       `json:"deferred"`
 	RateLimitSkipped int       `json:"rateLimitSkipped"`
+	OneshotSkipped   int       `json:"oneshotSkipped"`
 	StartedAt        time.Time `json:"startedAt,omitempty"`
 	UpdatedAt        time.Time `json:"updatedAt,omitempty"`
 	LastError        string    `json:"lastError,omitempty"`
@@ -301,6 +302,7 @@ CREATE TABLE IF NOT EXISTS scan_status (
   unsupported INTEGER NOT NULL DEFAULT 0,
   deferred INTEGER NOT NULL DEFAULT 0,
   rate_limit_skipped INTEGER NOT NULL DEFAULT 0,
+  oneshot_skipped INTEGER NOT NULL DEFAULT 0,
   started_at INTEGER,
   updated_at INTEGER,
   last_error TEXT NOT NULL DEFAULT ''
@@ -400,7 +402,7 @@ CREATE INDEX IF NOT EXISTS idx_chapters_bookmark_state ON chapters(connector,man
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE deleted_titles ADD COLUMN reason TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("add deleted-title reason: %w", err)
 	}
-	for _, column := range []string{"supported", "unsupported", "deferred", "rate_limit_skipped"} {
+	for _, column := range []string{"supported", "unsupported", "deferred", "rate_limit_skipped", "oneshot_skipped"} {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE scan_status ADD COLUMN `+column+` INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return fmt.Errorf("add scan %s counter: %w", column, err)
 		}
@@ -705,8 +707,8 @@ func (s *Store) ClearReadingProgress(ctx context.Context, connector, mangaID str
 func (s *Store) ScanStatus(ctx context.Context) (ScanStatus, error) {
 	var status ScanStatus
 	var started, updated sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT state,checked,total,supported,queued,errors,unsupported,deferred,rate_limit_skipped,started_at,updated_at,last_error FROM scan_status WHERE singleton=1`).
-		Scan(&status.State, &status.Checked, &status.Total, &status.Supported, &status.Queued, &status.Errors, &status.Unsupported, &status.Deferred, &status.RateLimitSkipped, &started, &updated, &status.LastError)
+	err := s.db.QueryRowContext(ctx, `SELECT state,checked,total,supported,queued,errors,unsupported,deferred,rate_limit_skipped,oneshot_skipped,started_at,updated_at,last_error FROM scan_status WHERE singleton=1`).
+		Scan(&status.State, &status.Checked, &status.Total, &status.Supported, &status.Queued, &status.Errors, &status.Unsupported, &status.Deferred, &status.RateLimitSkipped, &status.OneshotSkipped, &started, &updated, &status.LastError)
 	if err != nil {
 		return status, err
 	}
@@ -725,8 +727,8 @@ func (s *Store) SaveScanStatus(ctx context.Context, status ScanStatus) error {
 	if !status.StartedAt.IsZero() {
 		started = status.StartedAt.UTC().Unix()
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE scan_status SET state=?,checked=?,total=?,supported=?,queued=?,errors=?,unsupported=?,deferred=?,rate_limit_skipped=?,started_at=?,updated_at=?,last_error=? WHERE singleton=1`,
-		status.State, status.Checked, status.Total, status.Supported, status.Queued, status.Errors, status.Unsupported, status.Deferred, status.RateLimitSkipped, started, now, status.LastError)
+	_, err := s.db.ExecContext(ctx, `UPDATE scan_status SET state=?,checked=?,total=?,supported=?,queued=?,errors=?,unsupported=?,deferred=?,rate_limit_skipped=?,oneshot_skipped=?,started_at=?,updated_at=?,last_error=? WHERE singleton=1`,
+		status.State, status.Checked, status.Total, status.Supported, status.Queued, status.Errors, status.Unsupported, status.Deferred, status.RateLimitSkipped, status.OneshotSkipped, started, now, status.LastError)
 	return err
 }
 

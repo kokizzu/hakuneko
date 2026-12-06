@@ -251,7 +251,7 @@ func TestBookmarkScanAttemptsAndRateLimitStatusPersist(t *testing.T) {
 		t.Fatalf("recent attempts = %+v, want only the recent Alpha attempt", attempts)
 	}
 
-	if err := store.SaveScanStatus(ctx, ScanStatus{State: "complete", RateLimitSkipped: 2}); err != nil {
+	if err := store.SaveScanStatus(ctx, ScanStatus{State: "complete", RateLimitSkipped: 2, OneshotSkipped: 3}); err != nil {
 		t.Fatal(err)
 	}
 	status, err := store.ScanStatus(ctx)
@@ -260,5 +260,51 @@ func TestBookmarkScanAttemptsAndRateLimitStatusPersist(t *testing.T) {
 	}
 	if status.RateLimitSkipped != 2 {
 		t.Fatalf("rate-limit skips = %d, want 2", status.RateLimitSkipped)
+	}
+	if status.OneshotSkipped != 3 {
+		t.Fatalf("nHentai one-shot skips = %d, want 3", status.OneshotSkipped)
+	}
+}
+
+func TestScanStatusMigrationAddsOneShotSkipCounter(t *testing.T) {
+	ctx := context.Background()
+	databasePath := filepath.Join(t.TempDir(), "legacy-library.sqlite")
+	legacyDB, err := sql.Open("sqlite", databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = legacyDB.Exec(`CREATE TABLE scan_status (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  state TEXT NOT NULL DEFAULT 'idle',
+  checked INTEGER NOT NULL DEFAULT 0,
+  total INTEGER NOT NULL DEFAULT 0,
+  queued INTEGER NOT NULL DEFAULT 0,
+  errors INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER,
+  updated_at INTEGER,
+  last_error TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO scan_status(singleton) VALUES (1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.SaveScanStatus(ctx, ScanStatus{State: "complete", OneshotSkipped: 4}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := store.ScanStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.OneshotSkipped != 4 {
+		t.Fatalf("migrated one-shot skip count = %d, want 4", status.OneshotSkipped)
 	}
 }

@@ -594,7 +594,18 @@ func (s *Scanner) run(ctx context.Context, drainQueue bool) error {
 				return err
 			}
 			connector := s.connectors[bookmark.Connector]
-			if connector != nil {
+			skipNHentaiRecheck := false
+			if connector != nil && strings.EqualFold(bookmark.Connector, "nhentai") {
+				downloaded, checkErr := s.hasDownloadedNHentaiOneshot(ctx, bookmark.MangaID)
+				if checkErr != nil {
+					status.Errors++
+					status.LastError = shortError(fmt.Errorf("check downloaded nHentai one-shot for %s: %w", bookmark.Title, checkErr))
+				} else if downloaded {
+					status.OneshotSkipped++
+					skipNHentaiRecheck = true
+				}
+			}
+			if connector != nil && !skipNHentaiRecheck {
 				if until, coolingDown := cooldowns[bookmark.Connector]; coolingDown && time.Now().Before(until) {
 					status.Deferred++
 				} else if _, recentlyChecked := recentAttempts[bookmark.Connector+"\x00"+bookmark.MangaID]; rateLimitSkipDelay > 0 && recentlyChecked {
@@ -835,6 +846,17 @@ func (s *Scanner) recordQueueIssue(ctx context.Context, status *model.ScanStatus
 	status.Errors++
 	status.LastError = shortError(failure)
 	return s.persist(ctx, *status)
+}
+
+func (s *Scanner) hasDownloadedNHentaiOneshot(ctx context.Context, mangaID string) (bool, error) {
+	// A downloaded chapter record only counts when its archive still exists.
+	// nHentai galleries have exactly one chapter, so any verified local chapter
+	// for this gallery means its Oneshot is complete and needs no source recheck.
+	chapters, err := s.store.ListDownloadedChapters(ctx, "nhentai", mangaID)
+	if err != nil {
+		return false, err
+	}
+	return len(chapters) > 0, nil
 }
 
 func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmark model.Bookmark, status *model.ScanStatus) (bool, error) {

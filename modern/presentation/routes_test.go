@@ -56,6 +56,10 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 	if status["scannerAvailable"] != false {
 		t.Fatalf("scannerAvailable = %v for a bookmark with no installed adapter", status["scannerAvailable"])
 	}
+	scanStatus, ok := status["scan"].(map[string]any)
+	if !ok || scanStatus["oneshotSkipped"] != float64(0) {
+		t.Fatalf("scan one-shot skip metric = %v, want JSON field oneshotSkipped initialized to zero", status["scan"])
+	}
 	download, ok := status["download"].(map[string]any)
 	if !ok || download["active"] != true || download["chapterTitle"] != "Needle Chapter 1" {
 		t.Fatalf("active download summary = %v, want the persisted chapter title", status["download"])

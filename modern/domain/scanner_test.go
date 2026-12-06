@@ -24,6 +24,21 @@ type rateLimitFixtureConnector struct {
 	calls int
 }
 
+type countingNHentaiConnector struct {
+	calls int
+}
+
+func (*countingNHentaiConnector) ID() string { return "nhentai" }
+
+func (c *countingNHentaiConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
+	c.calls++
+	return []Chapter{{ID: "12345", Title: "Oneshot", Language: "en"}}, nil
+}
+
+func (*countingNHentaiConnector) ListPages(context.Context, *http.Client, Chapter) ([]Page, error) {
+	return nil, nil
+}
+
 type parallelQueueFixtureConnector struct {
 	id       string
 	imageURL string
@@ -472,6 +487,56 @@ func TestScannerRateLimitSkipIsSeparateFromConnectorRetryDeferral(t *testing.T) 
 	}
 	if connector.calls != 2 || status.RateLimitSkipped != 0 || status.Deferred != 0 {
 		t.Fatalf("expired rate-limit window scan: calls=%d, rateLimitSkipped=%d, deferred=%d; want 2, 0, 0", connector.calls, status.RateLimitSkipped, status.Deferred)
+	}
+}
+
+func TestScannerSkipsDownloadedNHentaiOneshotWithoutRechecking(t *testing.T) {
+	for _, fileExists := range []bool{true, false} {
+		name := "missing local archive is checked again"
+		if fileExists {
+			name = "existing local archive skips upstream check"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			bookmark := model.Bookmark{Connector: "nhentai", MangaID: "https://nhentai.net/g/12345/", Title: "Example gallery"}
+			if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+				t.Fatalf("AddBookmarks() = %d, %v", added, err)
+			}
+			archivePath := filepath.Join(t.TempDir(), "Oneshot.cbz")
+			if fileExists {
+				if err := os.WriteFile(archivePath, []byte("verified local archive"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+				Connector: "nhentai", MangaID: bookmark.MangaID, TitleKey: "oneshot lang en", Title: "Oneshot", Path: archivePath,
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			connector := &countingNHentaiConnector{}
+			scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+			scanner.connectors = map[string]Connector{"nhentai": connector}
+			if err := scanner.run(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			status, err := store.ScanStatus(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantCalls, wantSkips := 1, 0
+			if fileExists {
+				wantCalls, wantSkips = 0, 1
+			}
+			if connector.calls != wantCalls || status.OneshotSkipped != wantSkips {
+				t.Fatalf("connector calls=%d, oneshotSkipped=%d; want %d and %d", connector.calls, status.OneshotSkipped, wantCalls, wantSkips)
+			}
+		})
 	}
 }
 

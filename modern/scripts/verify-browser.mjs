@@ -480,6 +480,7 @@ try {
           const status = await response.clone().json();
           status.queue = { pending: 1, downloading: 1, failed: 1 };
           status.scan.queued = 3;
+          status.scan.oneshotSkipped = 2;
           status.scan.rateLimitSkipped = 2;
           status.scan.deferred = 3;
           status.downloads = [
@@ -508,6 +509,7 @@ try {
       await browserSession.command('Page.navigate', { url: `${url}/` });
       const overview = await waitForBody(browserSession, (body) => body.includes('Both 1'), 'Overview connector health');
       assert.match(overview, /Broken only 0 · Both 1 · Successful only 0 · Never checked 0/);
+      assert.match(overview, /2 oneshot skip/, 'dashboard reports completed nHentai one-shots skipped by the scanner');
       assert.match(overview, /1 queued · 4 downloading · 1 failed/);
       assert.match(overview, /2 rate-limit skips · 3 retry deferred/);
       assert.match(overview, /Download queue/);
