@@ -100,7 +100,7 @@ func TestExistingNHentaiBookmarkGetsProperGalleryTitleAndOneshotChapter(t *testi
 		t.Fatalf("AddBookmarks() = %d, %v", added, err)
 	}
 	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
-	scanner.client = server.Client()
+	scanner.clients["nhentai"] = server.Client()
 	scanner.connectors = map[string]Connector{"nhentai": &nhentaiConnector{base: server.URL}}
 	chapters, err := scanner.ListMangaChapters(ctx, bookmark)
 	if err != nil {

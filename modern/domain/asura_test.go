@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -68,7 +69,7 @@ func TestFetchPreviewPageSendsOriginalChapterReferer(t *testing.T) {
 
 	scanner := NewScanner(nil, t.TempDir(), false, ".cbz")
 	chapterURL := "https://asurascans.com/comics/example-ce13e3a9/chapter/1"
-	data, contentType, err := scanner.FetchPreviewPage(context.Background(), Page{URL: server.URL, Referer: chapterURL})
+	data, contentType, err := scanner.FetchPreviewPage(context.Background(), "asurascans", Page{URL: server.URL, Referer: chapterURL})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,5 +78,51 @@ func TestFetchPreviewPageSendsOriginalChapterReferer(t *testing.T) {
 	}
 	if string(data) != "preview image bytes" || contentType != "image/webp" {
 		t.Fatalf("preview response = (%q, %q)", data, contentType)
+	}
+}
+
+func TestScannerCookieJarIsIsolatedPerConnector(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/set" {
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: r.URL.Query().Get("value"), Path: "/"})
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		cookie, err := r.Cookie("session")
+		if err != nil {
+			http.Error(w, "missing session cookie", http.StatusUnauthorized)
+			return
+		}
+		_, _ = fmt.Fprint(w, cookie.Value)
+	}))
+	defer server.Close()
+
+	scanner := NewScanner(nil, t.TempDir(), false, ".cbz")
+	request := func(connector, address string) string {
+		t.Helper()
+		response, err := scanner.clientFor(connector).Get(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode < 200 || response.StatusCode >= 300 {
+			t.Fatalf("request %s returned HTTP %d: %s", address, response.StatusCode, body)
+		}
+		return string(body)
+	}
+	request("nhentai", server.URL+"/set?value=nhentai-session")
+	request("asurascans", server.URL+"/set?value=asura-session")
+	if request("nhentai", server.URL+"/read") != "nhentai-session" {
+		t.Fatal("nHentai did not retain its own session cookie")
+	}
+	if request("asurascans", server.URL+"/read") != "asura-session" {
+		t.Fatal("Asura did not retain its own session cookie")
+	}
+	if scanner.clientFor("nhentai") != scanner.clientFor("nhentai") || scanner.clientFor("nhentai") == scanner.clientFor("asurascans") {
+		t.Fatal("HTTP clients are not reused within a connector and isolated between connectors")
 	}
 }

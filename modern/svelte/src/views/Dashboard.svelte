@@ -13,6 +13,8 @@
   let scanStarting = false;
   let queueItems = [];
   let queueCounts = { pending: 0, downloading: 0, failed: 0 };
+  let queueByConnector = [];
+  let maxConcurrentDownloads = 16;
   let queueQuery = '';
   let queuePage = 1;
   let queueTotal = 0;
@@ -132,6 +134,8 @@
       queueItems = result.items || [];
       queueTotal = result.total || 0;
       queueCounts = result.counts || queueCounts;
+      queueByConnector = result.byConnector || [];
+      maxConcurrentDownloads = result.maxConcurrentDownloads || 16;
       if (queueError) {
         queueSuccessesAfterError++;
         if (queueSuccessesAfterError >= 2) queueError = '';
@@ -221,6 +225,10 @@
   });
 
   $: queuePageCount = Math.max(1, Math.ceil(queueTotal / queueLimit));
+  $: queueActiveConnectors = queueByConnector.filter((source) => source.downloading > 0).length;
+  $: queueActiveDownloads = queueByConnector.reduce((total, source) => total + source.downloading, 0);
+  $: queueEligibleConnectors = queueByConnector.filter((source) => source.queuedChapters > 0 && source.downloading === 0).length;
+  $: queueAvailableSlots = Math.min(queueEligibleConnectors, Math.max(0, maxConcurrentDownloads - queueActiveDownloads));
   $: activeDownload = status?.download?.active ? status.download : null;
   $: activeDownloads = status?.downloads?.length ? status.downloads : activeDownload ? [activeDownload] : [];
 </script>
@@ -306,6 +314,19 @@
         <div><p class="eyebrow">PERSISTED IN SQLITE</p><h2>Download queue</h2></div>
         <span class="queueCounts">{queueCounts.pending.toLocaleString()} queued · {queueCounts.downloading.toLocaleString()} downloading · {queueCounts.failed.toLocaleString()} failed</span>
       </div>
+      {#if queueByConnector.length}
+        <div class="queueConnectorSummary" data-testid="queue-connector-summary">
+          <div class="queueCapacity">
+            <strong>{queueAvailableSlots.toLocaleString()} of {maxConcurrentDownloads.toLocaleString()} download slots available now</strong>
+            <span>{queueEligibleConnectors.toLocaleString()} idle sources with queued work · {queueActiveDownloads.toLocaleString()} downloads active across {queueActiveConnectors.toLocaleString()} sources</span>
+          </div>
+          <div class="queueConnectorList" aria-label="Queued chapters by connector">
+            {#each queueByConnector.filter((source) => source.queuedChapters > 0) as source (source.connector)}
+              <span><strong>{source.connector}</strong> · {source.queuedTitles.toLocaleString()} {source.queuedTitles === 1 ? 'title' : 'titles'} · {source.queuedChapters.toLocaleString()} {source.queuedChapters === 1 ? 'chapter' : 'chapters'}{source.downloading ? ` · ${source.downloading} active` : ' · idle'}</span>
+            {/each}
+          </div>
+        </div>
+      {/if}
       {#if activeDownloads.length}
         <div class="currentDownloads" data-testid="current-downloads" aria-label={`${activeDownloads.length} chapters currently downloading`}>
           {#each activeDownloads as download (`${download.connector}\u0000${download.mangaId}\u0000${download.chapterId}`)}

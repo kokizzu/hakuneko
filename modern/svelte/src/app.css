@@ -245,6 +245,12 @@ td code { color: #8391a2; font-size: 10px; }
 .queueCard { padding: 8px 10px; margin-bottom: 10px; }
 .queueCard .sectionTitle { margin-bottom: 6px; }
 .queueCounts { color: #98a6b6; font-size: 10px; white-space: nowrap; }
+.queueConnectorSummary { display: grid; grid-template-columns: minmax(190px, 0.7fr) minmax(0, 2fr); gap: 6px 12px; margin: 0 0 7px; padding: 6px 8px; border: 1px solid #2c3946; border-radius: 7px; background: #151b22; color: #98a6b6; font-size: 10px; }
+.queueCapacity { display: grid; align-content: center; gap: 3px; }
+.queueCapacity strong { color: #c8d5e4; font-size: 11px; }
+.queueConnectorList { display: flex; flex-wrap: wrap; align-content: center; gap: 3px 10px; }
+.queueConnectorList > span { white-space: nowrap; }
+.queueConnectorList strong { color: #b9cadd; }
 .queueIdle { margin: 0 0 10px; color: #8592a2; font-size: 11px; }
 .currentDownloads { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 6px; margin-bottom: 8px; }
 .currentDownload { padding: 6px 9px; border: 1px solid #33483c; border-radius: 7px; background: #1a2720; }
@@ -281,6 +287,8 @@ td code { color: #8391a2; font-size: 10px; }
 @media (max-width: 700px) {
   .queueCard { padding: 7px; }
   .queueCounts { max-width: 45%; white-space: normal; text-align: right; }
+  .queueConnectorSummary { grid-template-columns: 1fr; }
+  .queueConnectorList > span { white-space: normal; }
   .queueToolbar { align-items: stretch; flex-direction: column; }
   .queueToolbar .searchBox { flex-basis: auto; }
 }

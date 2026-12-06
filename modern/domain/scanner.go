@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,7 +25,8 @@ import (
 type Scanner struct {
 	store               *model.Store
 	connectors          map[string]Connector
-	client              *http.Client
+	clients             map[string]*http.Client
+	clientMu            sync.Mutex
 	downloadDir         string
 	useSubdirectory     bool
 	chapterFormat       string
@@ -149,7 +151,7 @@ func NewScanner(store *model.Store, downloadDir string, useSubdirectory bool, ch
 	return &Scanner{
 		store:               store,
 		connectors:          NewConnectors(),
-		client:              &http.Client{Timeout: 90 * time.Second},
+		clients:             make(map[string]*http.Client),
 		downloadDir:         downloadDir,
 		useSubdirectory:     useSubdirectory,
 		chapterFormat:       chapterFormat,
@@ -160,6 +162,25 @@ func NewScanner(store *model.Store, downloadDir string, useSubdirectory bool, ch
 		queueWake:           make(chan struct{}, 1),
 		maxConcurrent:       model.DefaultMaxConcurrentDownloads,
 	}
+}
+
+// clientFor returns a reusable HTTP client with a cookie jar isolated to one
+// connector. Connector cookies persist across that connector's requests but
+// are never shared with a different source.
+func (s *Scanner) clientFor(connector string) *http.Client {
+	connector = strings.TrimSpace(connector)
+	if connector == "" {
+		connector = "unknown"
+	}
+	s.clientMu.Lock()
+	defer s.clientMu.Unlock()
+	if client := s.clients[connector]; client != nil {
+		return client
+	}
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Timeout: 90 * time.Second, Jar: jar}
+	s.clients[connector] = client
+	return client
 }
 
 func (s *Scanner) SetConnectorRetryDelay(delay time.Duration) {
@@ -232,7 +253,7 @@ func (s *Scanner) ListMangaChapters(ctx context.Context, bookmark model.Bookmark
 	if connector == nil {
 		return nil, fmt.Errorf("connector %q is not supported by the Go app", bookmark.Connector)
 	}
-	chapters, err := connector.ListChapters(ctx, s.client, bookmark)
+	chapters, err := connector.ListChapters(ctx, s.clientFor(bookmark.Connector), bookmark)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +411,7 @@ func (s *Scanner) PreviewMangaChapter(ctx context.Context, bookmark model.Bookma
 		if chapter.ID != chapterID {
 			continue
 		}
-		pages, err := connector.ListPages(ctx, s.client, chapter)
+		pages, err := connector.ListPages(ctx, s.clientFor(bookmark.Connector), chapter)
 		if err != nil {
 			return Chapter{}, nil, fmt.Errorf("list pages for %s: %w", chapter.Title, err)
 		}
@@ -405,7 +426,7 @@ func (s *Scanner) PreviewMangaChapter(ctx context.Context, bookmark model.Bookma
 	return Chapter{}, nil, errors.New("chapter is no longer available from the connector")
 }
 
-func (s *Scanner) FetchPreviewPage(ctx context.Context, page Page) ([]byte, string, error) {
+func (s *Scanner) FetchPreviewPage(ctx context.Context, connector string, page Page) ([]byte, string, error) {
 	if strings.TrimSpace(page.URL) == "" {
 		return nil, "", errors.New("preview page URL is empty")
 	}
@@ -418,10 +439,7 @@ func (s *Scanner) FetchPreviewPage(ctx context.Context, page Page) ([]byte, stri
 	if page.Referer != "" {
 		request.Header.Set("Referer", page.Referer)
 	}
-	client := s.client
-	if client == nil {
-		client = &http.Client{Timeout: 90 * time.Second}
-	}
+	client := s.clientFor(connector)
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, "", fmt.Errorf("request preview page from %s: %w", request.URL.Host, err)
@@ -827,7 +845,7 @@ func (s *Scanner) scanBookmark(ctx context.Context, connector Connector, bookmar
 		}
 		return false, err
 	}
-	chapters, err := connector.ListChapters(ctx, s.client, bookmark)
+	chapters, err := connector.ListChapters(ctx, s.clientFor(bookmark.Connector), bookmark)
 	if err != nil {
 		category := connectorErrorCategory(err)
 		recordErr := s.store.RecordConnectorOutcome(ctx, bookmark.Connector, "error", category)
@@ -986,7 +1004,8 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 	}
 	s.setDownloadProgress(progress)
 	defer s.clearDownloadProgress(progress)
-	pages, err := connector.ListPages(ctx, s.client, chapter)
+	client := s.clientFor(bookmark.Connector)
+	pages, err := connector.ListPages(ctx, client, chapter)
 	if err != nil {
 		return fmt.Errorf("list pages for %s: %w", chapter.Title, err)
 	}
@@ -1024,7 +1043,7 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 		}
 		return s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", output, "")
 	}
-	if err := writeCBZ(ctx, s.client, output, pages, func(done, total int) {
+	if err := writeCBZ(ctx, client, output, pages, func(done, total int) {
 		progress.PagesDone = done
 		progress.PagesTotal = total
 		s.setDownloadProgress(progress)

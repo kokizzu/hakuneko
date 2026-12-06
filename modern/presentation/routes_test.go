@@ -35,6 +35,12 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 	if err := store.SaveChapter(ctx, "fixture", "alpha", "chapter-1", "Needle Chapter 1", "en", "downloading", "", ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.SaveChapter(ctx, "fixture", "alpha", "chapter-2", "Needle Chapter 2", "en", "queued", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, "fixture", "alpha", "chapter-3", "Other Chapter 3", "en", "queued", "", ""); err != nil {
+		t.Fatal(err)
+	}
 
 	statusResponse, err := app.Test(httptest.NewRequest("GET", "/api/status", nil))
 	if err != nil {
@@ -87,14 +93,22 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 		t.Fatalf("queue response = %d", queueResponse.StatusCode)
 	}
 	var queueResult struct {
-		Items []model.ChapterQueueItem `json:"items"`
-		Total int                      `json:"total"`
+		Items                  []model.ChapterQueueItem             `json:"items"`
+		Total                  int                                  `json:"total"`
+		ByConnector            []model.ChapterQueueConnectorSummary `json:"byConnector"`
+		MaxConcurrentDownloads int                                  `json:"maxConcurrentDownloads"`
 	}
 	if err := json.NewDecoder(queueResponse.Body).Decode(&queueResult); err != nil {
 		t.Fatal(err)
 	}
-	if queueResult.Total != 1 || len(queueResult.Items) != 1 || queueResult.Items[0].Title != "Needle Chapter 1" {
-		t.Fatalf("queue search = %+v, want the active chapter matching Needle", queueResult)
+	if queueResult.Total != 2 || len(queueResult.Items) != 2 {
+		t.Fatalf("queue search = %+v, want two chapters matching Needle", queueResult)
+	}
+	if len(queueResult.ByConnector) != 1 || queueResult.ByConnector[0] != (model.ChapterQueueConnectorSummary{Connector: "fixture", QueuedChapters: 2, QueuedTitles: 1, Downloading: 1}) {
+		t.Fatalf("queue connector summary = %+v, want fixture with two queued chapters, one queued title, and one active", queueResult.ByConnector)
+	}
+	if queueResult.MaxConcurrentDownloads != model.DefaultMaxConcurrentDownloads {
+		t.Fatalf("queue max concurrency = %d, want %d", queueResult.MaxConcurrentDownloads, model.DefaultMaxConcurrentDownloads)
 	}
 	databaseUsageResponse, err := app.Test(httptest.NewRequest("GET", "/api/database/usage", nil))
 	if err != nil {

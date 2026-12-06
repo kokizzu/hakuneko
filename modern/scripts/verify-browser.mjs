@@ -375,6 +375,20 @@ try {
           { connector: 'gamma', mangaId: 'gamma-title', mangaTitle: 'Gamma Title', chapterId: 'chapter-9', title: 'Chapter 9', language: 'id', state: 'downloading', updatedAt: '2026-12-05T01:01:03Z' },
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-4', title: 'Chapter 4', language: 'en', state: 'error', error: 'HTTP 404: page not found', updatedAt: '2026-12-05T01:02:00Z' },
         ];
+        function queueConnectorSummary() {
+          const grouped = new Map();
+          for (const item of queueItems.filter((entry) => ['queued', 'downloading'].includes(entry.state))) {
+            const source = grouped.get(item.connector) || { connector: item.connector, queuedChapters: 0, queuedTitles: 0, downloading: 0, titles: new Set() };
+            if (item.state === 'queued') {
+              source.queuedChapters++;
+              source.titles.add(item.mangaId);
+            } else source.downloading++;
+            grouped.set(item.connector, source);
+          }
+          return [...grouped.values()]
+            .map(({ titles, ...source }) => ({ ...source, queuedTitles: titles.size }))
+            .sort((left, right) => right.queuedChapters - left.queuedChapters || left.connector.localeCompare(right.connector));
+        }
         window.fetch = async (...args) => {
           const requestURL = String(args[0]);
           if (requestURL.includes('/api/status') && window.__statusErrorTest) {
@@ -420,6 +434,8 @@ try {
                 downloading: queueItems.filter((item) => item.state === 'downloading').length,
                 failed: queueItems.filter((item) => item.state === 'error').length,
               },
+              byConnector: queueConnectorSummary(),
+              maxConcurrentDownloads: 16,
             }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/manga/queue-status')) {
@@ -503,6 +519,10 @@ try {
       assert.match(connectorStorage, /1\s+1\s+1\s+48\.0\s+100\.0%/);
       assert.match(await browserSession.evaluate('document.querySelector(".connectorStorageTotal")?.innerText || ""'), /All connectors\s+1\s+1\s+1\s+48\.0\s+100\.0%/i);
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".queueTable tbody tr").length'), 6, 'overview lists persistent queue entries');
+      const connectorSummary = await browserSession.evaluate('document.querySelector("[data-testid=queue-connector-summary]")?.innerText');
+      assert.match(connectorSummary, /0 of 16 download slots available now/);
+      assert.match(connectorSummary, /0 idle sources with queued work · 4 downloads active across 4 sources/);
+      assert.match(connectorSummary, /fixture · 1 title · 1 chapter · 1 active/);
       await browserSession.evaluate(`(() => {
         const input = document.querySelector('[aria-label="Search download queue"]');
         input.value = '404';
@@ -901,8 +921,11 @@ try {
       })()`);
       assert.notEqual(stripeColors[0], stripeColors[1], 'chapter rows alternate dark backgrounds');
       const mangaClip = await browserSession.evaluate(`(() => {
+        const screenshotStyle = document.createElement('style');
+        screenshotStyle.textContent = '.topbar{display:none!important}.pageShell{padding-top:6px!important;padding-bottom:8px!important}';
+        document.head.append(screenshotStyle);
         const content = document.querySelector('.mangaChapterTable').getBoundingClientRect();
-        return { width: document.documentElement.clientWidth, height: Math.ceil(content.bottom + 20) };
+        return { x: 0, y: 0, width: document.documentElement.clientWidth, height: Math.min(700, Math.ceil(content.bottom + 10)) };
       })()`);
       const mangaScreenshot = await browserSession.command('Page.captureScreenshot', {
         format: 'png',

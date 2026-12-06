@@ -147,6 +147,118 @@ func TestClaimQueuedChapterRoundRobinSkipsActiveSources(t *testing.T) {
 	}
 }
 
+func TestClaimQueuedChapterStartsLargestSourceAndUsesNaturalChapterOrder(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, bookmark := range []Bookmark{
+		{Connector: "big", MangaID: "manga-big", Title: "Big queue"},
+		{Connector: "middle", MangaID: "manga-middle", Title: "Middle queue"},
+		{Connector: "small", MangaID: "manga-small", Title: "Small queue"},
+	} {
+		if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, chapter := range []struct{ connector, mangaID, id, title string }{
+		{"big", "manga-big", "chapter-1", "Chapter 1"},
+		{"big", "manga-big", "chapter-10", "Chapter 10"},
+		{"big", "manga-big", "chapter-11", "Chapter 11"},
+		{"big", "manga-big", "chapter-2", "Chapter 2"},
+		{"middle", "manga-middle", "chapter-1", "Chapter 1"},
+		{"middle", "manga-middle", "chapter-2", "Chapter 2"},
+		{"small", "manga-small", "chapter-1", "Chapter 1"},
+	} {
+		if err := store.SaveChapter(ctx, chapter.connector, chapter.mangaID, chapter.id, chapter.title, "en", "queued", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	complete := func(item ChapterQueueItem) {
+		t.Helper()
+		if err := store.SaveChapter(ctx, item.Connector, item.MangaID, item.ChapterID, item.Title, item.Language, "downloaded", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func(last string, active []string, wantConnector, wantTitle string) ChapterQueueItem {
+		t.Helper()
+		item, found, err := store.ClaimNextQueuedChapterAfter(ctx, last, active)
+		if err != nil || !found {
+			t.Fatalf("ClaimNextQueuedChapterAfter(%q) = found %v, err %v", last, found, err)
+		}
+		if item.Connector != wantConnector || item.Title != wantTitle {
+			t.Fatalf("claimed %s/%s, want %s/%s", item.Connector, item.Title, wantConnector, wantTitle)
+		}
+		return item
+	}
+
+	first := claim("", nil, "big", "Chapter 1")
+	second := claim(first.Connector, []string{first.Connector}, "middle", "Chapter 1")
+	third := claim(second.Connector, []string{first.Connector, second.Connector}, "small", "Chapter 1")
+	if third.State != "downloading" {
+		t.Fatalf("third item state = %q, want downloading", third.State)
+	}
+	if _, found, err := store.ClaimNextQueuedChapterAfter(ctx, third.Connector, []string{first.Connector, second.Connector, third.Connector}); err != nil || found {
+		t.Fatalf("claim while all three connectors are active = found %v, err %v; want no claim", found, err)
+	}
+	complete(first)
+	fourth := claim(third.Connector, []string{second.Connector, third.Connector}, "big", "Chapter 2")
+	if fourth.State != "downloading" {
+		t.Fatalf("fourth item state = %q, want downloading", fourth.State)
+	}
+}
+
+func TestQueueByConnectorCountsQueuedChaptersAndUniqueTitles(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, bookmark := range []Bookmark{
+		{Connector: "nhentai", MangaID: "gallery-1", Title: "Gallery 1"},
+		{Connector: "nhentai", MangaID: "gallery-2", Title: "Gallery 2"},
+		{Connector: "mangahere", MangaID: "manga-1", Title: "Manga 1"},
+		{Connector: "mangahere", MangaID: "manga-2", Title: "Manga 2"},
+	} {
+		if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, chapter := range []struct{ connector, mangaID, id, state string }{
+		{"nhentai", "gallery-1", "oneshot", "queued"},
+		{"nhentai", "gallery-2", "oneshot", "queued"},
+		{"nhentai", "gallery-2", "another-language", "queued"},
+		{"nhentai", "gallery-2", "active", "downloading"},
+		{"mangahere", "manga-1", "chapter-1", "queued"},
+		{"mangahere", "manga-2", "chapter-1", "queued"},
+		{"mangahere", "manga-2", "chapter-2", "error"},
+	} {
+		if err := store.SaveChapter(ctx, chapter.connector, chapter.mangaID, chapter.id, chapter.id, "en", chapter.state, "", "failed"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got, err := store.QueueByConnector(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ChapterQueueConnectorSummary{
+		{Connector: "nhentai", QueuedChapters: 3, QueuedTitles: 2, Downloading: 1},
+		{Connector: "mangahere", QueuedChapters: 2, QueuedTitles: 2},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("QueueByConnector() = %+v, want %+v", got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("QueueByConnector()[%d] = %+v, want %+v", index, got[index], want[index])
+		}
+	}
+}
+
 func TestFailedQueueErrorsGroupByConnectorAndMessage(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))

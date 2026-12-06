@@ -24,6 +24,11 @@ if (!settingsResponse.ok) {
 }
 const settings = await settingsResponse.json();
 const activeQueueItems = (queue.items || []).filter((item) => item.state === 'downloading');
+const queueByConnector = queue.byConnector || [];
+const activeSources = queueByConnector.filter((source) => source.downloading > 0).length;
+const activeDownloads = queueByConnector.reduce((total, source) => total + source.downloading, 0);
+const eligibleSources = queueByConnector.filter((source) => source.queuedChapters > 0 && source.downloading === 0).length;
+const maxConcurrentDownloads = queue.maxConcurrentDownloads ?? settings.maxConcurrentDownloads ?? 16;
 console.log(JSON.stringify({
   app: status.app,
   database: status.database,
@@ -40,6 +45,11 @@ console.log(JSON.stringify({
     downloading: queue.downloading ?? queue.counts?.downloading ?? status.queue?.downloading,
     failed: queue.failed ?? queue.counts?.failed ?? status.queue?.failed,
     active: status.download?.active ? status.download : activeQueueItems[0] || null,
+    byConnector: queueByConnector,
+    eligibleSources,
+    activeSources,
+    availableSlots: Math.min(eligibleSources, Math.max(0, maxConcurrentDownloads - activeDownloads)),
+    maxConcurrentDownloads,
   },
   noImageFailures: {
     total: noImageFailures.total,

@@ -174,7 +174,14 @@ func (s *Server) getQueue(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
-	return c.JSON(fiber.Map{"items": items, "total": total, "page": page, "limit": limit, "counts": counts})
+	byConnector, err := s.store.QueueByConnector(c.Context())
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(fiber.Map{
+		"items": items, "total": total, "page": page, "limit": limit, "counts": counts,
+		"byConnector": byConnector, "maxConcurrentDownloads": s.scanner.MaxConcurrentDownloads(),
+	})
 }
 
 func (s *Server) getDatabaseUsage(c *fiber.Ctx) error {
@@ -766,7 +773,7 @@ func (s *Server) getReaderPreviewPage(c *fiber.Ctx) error {
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), 90*time.Second)
 	defer cancel()
-	data, contentType, err := s.scanner.FetchPreviewPage(ctx, page)
+	data, contentType, err := s.scanner.FetchPreviewPage(ctx, connector, page)
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadGateway, fmt.Sprintf("load preview page %d: %v", pageIndex+1, err))
 	}

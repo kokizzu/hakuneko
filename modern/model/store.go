@@ -112,6 +112,13 @@ type ChapterQueueCounts struct {
 	Failed      int `json:"failed"`
 }
 
+type ChapterQueueConnectorSummary struct {
+	Connector      string `json:"connector"`
+	QueuedChapters int    `json:"queuedChapters"`
+	QueuedTitles   int    `json:"queuedTitles"`
+	Downloading    int    `json:"downloading"`
+}
+
 type ChapterQueueFailureGroup struct {
 	Connector string `json:"connector"`
 	Error     string `json:"error"`
@@ -967,12 +974,18 @@ LIMIT 1`, lastConnector, lastConnector).
 	return item, true, nil
 }
 
-// ClaimNextQueuedChapterAfter atomically marks the next round-robin queue row
-// as downloading, skipping sources that already have an active chapter.
+// ClaimNextQueuedChapterAfter atomically claims work from the connector with
+// the largest pending backlog, then advances the connector cursor on ties.
+// A source with another active chapter is skipped so concurrency stays spread
+// across distinct connectors.
 func (s *Store) ClaimNextQueuedChapterAfter(ctx context.Context, lastConnector string, activeConnectors []string) (ChapterQueueItem, bool, error) {
 	var item ChapterQueueItem
-	query := `SELECT c.connector,c.manga_id,b.title,c.chapter_id,c.title,c.language,c.state,c.error,c.updated_at
+	query := `WITH backlog AS (
+SELECT connector,count(*) AS queued_count FROM chapters WHERE state='queued' GROUP BY connector
+)
+SELECT c.connector,c.manga_id,b.title,c.chapter_id,c.title,c.language,c.state,c.error,c.updated_at
 FROM chapters c JOIN bookmarks b ON b.connector=c.connector AND b.manga_id=c.manga_id
+JOIN backlog q ON q.connector=c.connector
 WHERE c.state='queued'`
 	args := make([]any, 0, len(activeConnectors)+2)
 	if len(activeConnectors) > 0 {
@@ -983,7 +996,8 @@ WHERE c.state='queued'`
 		}
 		query += ` AND c.connector NOT IN (` + strings.Join(placeholders, ",") + `)`
 	}
-	query += ` ORDER BY CASE WHEN ?='' OR c.connector>? THEN 0 ELSE 1 END,c.connector,c.updated_at,c.manga_id,c.chapter_id LIMIT 1`
+	query += ` ORDER BY q.queued_count DESC,
+CASE WHEN ?='' OR c.connector>? THEN 0 ELSE 1 END,c.connector,c.manga_id COLLATE NOCASE,c.title COLLATE NATURALNOCASE,c.language,c.updated_at,c.chapter_id LIMIT 1`
 	args = append(args, lastConnector, lastConnector)
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1115,6 +1129,29 @@ coalesce(sum(CASE WHEN state='downloading' THEN 1 ELSE 0 END),0),
 coalesce(sum(CASE WHEN state='error' THEN 1 ELSE 0 END),0)
 FROM chapters`).Scan(&counts.Pending, &counts.Downloading, &counts.Failed)
 	return counts, err
+}
+
+func (s *Store) QueueByConnector(ctx context.Context) ([]ChapterQueueConnectorSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT connector,
+sum(CASE WHEN state='queued' THEN 1 ELSE 0 END),
+count(DISTINCT CASE WHEN state='queued' THEN manga_id END),
+sum(CASE WHEN state='downloading' THEN 1 ELSE 0 END)
+FROM chapters WHERE state IN ('queued','downloading')
+GROUP BY connector
+ORDER BY sum(CASE WHEN state='queued' THEN 1 ELSE 0 END) DESC,connector`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]ChapterQueueConnectorSummary, 0)
+	for rows.Next() {
+		var item ChapterQueueConnectorSummary
+		if err := rows.Scan(&item.Connector, &item.QueuedChapters, &item.QueuedTitles, &item.Downloading); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func (s *Store) FailedQueueErrors(ctx context.Context) ([]ChapterQueueFailureGroup, error) {
