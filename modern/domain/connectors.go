@@ -862,6 +862,7 @@ func wordpressChapterList(ctx context.Context, client *http.Client, mangaURL str
 		return nil, err
 	}
 	newEndpoint := mangaURI.ResolveReference(&url.URL{Path: strings.TrimRight(mangaURI.Path, "/") + "/ajax/chapters/"})
+	newEndpoint.RawQuery = "t=1"
 	if ajaxDoc, requestErr := postHTML(ctx, client, newEndpoint.String(), mangaURL, "", ""); requestErr == nil {
 		if chapters := parseWordPressChapters(ajaxDoc, mangaURL, bookmark.Title, language); len(chapters) > 0 {
 			return chapters, nil
