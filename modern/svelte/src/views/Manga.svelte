@@ -217,18 +217,15 @@
 
 <Navigation active="bookmarks" />
 <main class="pageShell">
-  <section class="pageHeading">
-    <div>
+<section class="pageHeading mangaPageHeading">
+    <div class="mangaHeadingIntro">
       <p class="eyebrow"><a class="textLink" href="/bookmarks.html">YOUR LIBRARY</a> / MANGA</p>
-      <h1>{bookmark?.title || 'Manga chapters'}</h1>
-      <p class="subheading">Browse source chapters, download a chapter, or continue reading a local copy.</p>
-      {#if bookmark?.tags?.length}
-        <div class="mangaTagList" aria-label="Manga tags">{#each bookmark.tags as tag}<span class="mangaTagPill">{tag}</span>{/each}</div>
-      {/if}
+      <h1 class="mangaHeadingTitle">{bookmark?.title || 'Manga chapters'}</h1>
     </div>
-    <div class="chapterTotals" aria-label="Chapter totals">
-      <span>Downloaded <strong>{chapterCounts.downloaded.toLocaleString()}/{chapterCounts.total.toLocaleString()}</strong> chapters · {#if chapterCounts.pagesReady}<strong>{chapterCounts.pages.toLocaleString()}</strong> pages{:else}page counts pending{/if}</span>
-      <span><strong>{chapterCounts.available.toLocaleString()}</strong> not downloaded</span>
+    {#if bookmark?.tags?.length}
+      <div class="mangaTagList" aria-label="Manga tags">{#each bookmark.tags as tag}<span class="mangaTagPill">{tag}</span>{/each}</div>
+    {/if}
+    <div class="mangaHeadingActions">
       {#if firstChapter}
         <a class="primaryButton actionLink" href={chapterReaderURL(firstChapter)}>Read first chapter · {firstChapter.title}</a>
         <a class="quietButton actionLink" href={continueReaderURL()}>Continue reading · {lastReadMarker?.chapterTitle || firstChapter.title}</a>
@@ -236,6 +233,13 @@
         <button class="primaryButton" disabled>Read first chapter</button>
         <button class="quietButton" disabled>Continue reading</button>
       {/if}
+    </div>
+    <p class="subheading">Browse source chapters, download a chapter, or continue reading a local copy.</p>
+    <div class="chapterTotals" aria-label="Chapter totals">
+      <div class="mangaChapterSummary">
+        <span>Downloaded <strong>{chapterCounts.downloaded.toLocaleString()}/{chapterCounts.total.toLocaleString()}</strong> chapters · {#if chapterCounts.pagesReady}<strong>{chapterCounts.pages.toLocaleString()}</strong> pages{:else}page counts pending{/if}</span>
+        <span><strong>{chapterCounts.available.toLocaleString()}</strong> not downloaded</span>
+      </div>
     </div>
   </section>
 

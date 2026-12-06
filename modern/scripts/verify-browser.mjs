@@ -408,7 +408,12 @@ try {
               id: 'chapter-6', title: 'Chapter 6', language: 'id', titleKey: 'chapter 6 lang id',
               downloaded: false, downloadable: true, queueState: '',
             }];
-            return new Response(JSON.stringify({ ...result, chapters, total: chapters.length, downloadedCount: 1, availableCount: 3, downloadedPageCount: 42, pageCountsReady: true, sourceError: '', cacheUsed: false }), { status: response.status, headers: { 'Content-Type': 'application/json' } });
+            const bookmark = {
+              ...result.bookmark,
+              title: 'The Adventurer Returns to Fulfill the Promise He Made to the Kingdom Years Ago',
+              tags: ['Adventure and exploration', 'Fantasy', 'Action and mystery', 'Completed series'],
+            };
+            return new Response(JSON.stringify({ ...result, bookmark, chapters, total: chapters.length, downloadedCount: 1, availableCount: 3, downloadedPageCount: 42, pageCountsReady: true, sourceError: '', cacheUsed: false }), { status: response.status, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/reader/pages') && new URL(requestURL, location.origin).searchParams.get('chapterId')) {
             const chapterId = new URL(requestURL, location.origin).searchParams.get('chapterId');
@@ -526,8 +531,18 @@ try {
       assert.match(bookmarks, /DOWNLOADED|DISK USAGE/);
       assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("table:not(.databaseTable) thead th")).some((cell) => cell.textContent.trim() === "Disk usage")'), true, 'bookmarks show per-title storage size');
       assert.ok(await browserSession.evaluate('document.querySelectorAll("table:not(.databaseTable) tbody tr .usageCell").length >= 2'), 'bookmark rows show downloaded chapters and per-title storage');
+      const sourceIDLayout = await browserSession.evaluate(`(() => {
+        const shell = document.querySelector('.pageShell');
+        shell.style.width = '860px';
+        const code = document.querySelector('table:not(.databaseTable) tbody tr td:nth-child(3) code');
+        if (code) code.textContent = 'source-id-segment-'.repeat(7);
+        const wrap = document.querySelector('.tableWrap');
+        return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth, overflowWrap: code ? getComputedStyle(code).overflowWrap : '' };
+      })()`);
+      assert.ok(sourceIDLayout.scrollWidth <= sourceIDLayout.clientWidth + 1, `long source IDs wrap without widening the bookmarks table (${sourceIDLayout.scrollWidth}px > ${sourceIDLayout.clientWidth}px)`);
+      assert.equal(sourceIDLayout.overflowWrap, 'anywhere', 'source IDs break at arbitrary boundaries');
       const bookmarkRowHeight = await browserSession.evaluate('document.querySelector("table:not(.databaseTable) tbody tr")?.getBoundingClientRect().height || 0');
-      assert.ok(bookmarkRowHeight <= 30, `bookmark table rows remain compact (${bookmarkRowHeight}px)`);
+      assert.ok(bookmarkRowHeight <= 90, `bookmark table rows remain compact with a long source ID (${bookmarkRowHeight}px)`);
       const bookmarkStripeColors = await browserSession.evaluate(`(() => {
         const body = document.querySelector('table:not(.databaseTable) tbody');
         const duplicate = body.firstElementChild.cloneNode(true);
@@ -607,6 +622,19 @@ try {
       assert.match(manga, /Read/, 'downloaded chapters have a reader link');
       const downloadedSummary = await browserSession.evaluate('document.querySelector(".chapterTotals")?.innerText.replace(/\\s+/g, " ").trim() || ""');
       assert.match(downloadedSummary, /Downloaded 1\/4 chapters · 42 pages/, 'manga list shows downloaded chapter progress and total pages');
+      const mangaHeaderLayout = await browserSession.evaluate(`(() => {
+        const rect = (selector) => {
+          const box = document.querySelector(selector)?.getBoundingClientRect();
+          return box ? { top: box.top, bottom: box.bottom, width: box.width } : null;
+        };
+        const title = rect('.mangaHeadingTitle');
+        const tags = rect('.mangaTagList');
+        const actions = rect('.mangaHeadingActions');
+        return { width: document.querySelector('.pageShell')?.getBoundingClientRect().width || 0, title, tags, actions };
+      })()`);
+      assert.ok(mangaHeaderLayout.title && mangaHeaderLayout.title.width >= mangaHeaderLayout.width * 0.95, `long manga title spans the header width (${mangaHeaderLayout.title?.width}px of ${mangaHeaderLayout.width}px)`);
+      assert.ok(mangaHeaderLayout.tags && mangaHeaderLayout.tags.top >= mangaHeaderLayout.title.bottom - 1, 'tags occupy a separate full-width row below the title');
+      assert.ok(mangaHeaderLayout.actions && mangaHeaderLayout.actions.top >= mangaHeaderLayout.tags.bottom - 1, 'action buttons occupy a separate row below the tags');
       assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.pageCount")?.textContent || ""'), /42 pages/, 'downloaded chapter row shows its page count');
       assert.match(manga, /Queue matching/, 'manga list can queue all chapters matching its filters');
       assert.match(manga, /Filter chapters/, 'manga list can filter chapter titles');
@@ -627,7 +655,7 @@ try {
       await browserSession.evaluate(`document.querySelector('.markerButton').click()`);
        const markedChapter = await waitForBody(browserSession, (body) => body.includes('Last read'), 'Saved last-read marker');
        assert.match(markedChapter, /Chapter 5/);
-       assert.match(await browserSession.evaluate('Array.from(document.querySelectorAll(".chapterTotals a")).find((link) => link.textContent.includes("Continue reading"))?.textContent || ""'), /Continue reading · Chapter 5/);
+       assert.match(await browserSession.evaluate('Array.from(document.querySelectorAll(".mangaHeadingActions a")).find((link) => link.textContent.includes("Continue reading"))?.textContent || ""'), /Continue reading · Chapter 5/);
       const livePreviewURL = await browserSession.evaluate('document.querySelector(".chapterActions a")?.getAttribute("href") || ""');
       assert.match(livePreviewURL, /chapterId=chapter-5/, 'un-downloaded chapters can be previewed online');
       await browserSession.command('Page.navigate', { url: `${url}${livePreviewURL}` });
