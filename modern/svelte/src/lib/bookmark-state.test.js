@@ -35,7 +35,7 @@ test('bookmark state rejects invalid options and omits default filters', () => {
   assert.equal(writeBookmarkViewState('', { query: '', connector: '', downloaded: 'all', sortKey: 'title', sortDirection: 'asc', page: 1 }), '');
 });
 
-test('plain library links restore durable filters from local storage and include them in the URL', () => {
+test('plain library links restore durable filters from local storage without URL parameters', () => {
   const storage = memoryStorage();
   const state = {
     query: 'alpha', connector: 'nhentai', downloaded: 'full',
@@ -45,7 +45,7 @@ test('plain library links restore durable filters from local storage and include
 
   assert.ok(storage.getItem(bookmarkViewStateKey));
   assert.deepEqual(readBookmarkViewState('', storage), state);
-  assert.equal(bookmarkViewHref(storage), '/bookmarks.html?q=alpha&connector=nhentai&downloaded=full&sort=lastDownloaded&direction=desc&page=3');
+  assert.equal(bookmarkViewHref(storage), '/bookmarks.html');
 });
 
 test('bookmark preferences migrate from the previous tab-only storage', () => {
@@ -60,5 +60,5 @@ test('bookmark preferences migrate from the previous tab-only storage', () => {
   assert.equal(migrateBookmarkViewState(local, session), true);
   assert.deepEqual(readBookmarkViewState('', local), state);
   assert.deepEqual(readBookmarkViewState('?connector=fixture', local), { ...state, connector: 'fixture' });
-  assert.equal(bookmarkViewHref(local), '/bookmarks.html?q=alpha&connector=nhentai&downloaded=full&sort=lastDownloaded&direction=desc&page=3');
+  assert.equal(bookmarkViewHref(local), '/bookmarks.html');
 });

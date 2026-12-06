@@ -79,6 +79,5 @@ export function migrateBookmarkViewState(storage = null, legacyStorage = null) {
 
 export function bookmarkViewHref(storage = null, legacyStorage = null) {
   migrateBookmarkViewState(storage, legacyStorage);
-  const query = writeBookmarkViewState('', readBookmarkViewState('', storage));
-  return `/bookmarks.html${query ? `?${query}` : ''}`;
+  return '/bookmarks.html';
 }

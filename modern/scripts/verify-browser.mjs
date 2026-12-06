@@ -801,12 +801,13 @@ try {
         await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
         await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Manga return-navigation fixture');
         const yourLibraryHref = await browserSession.evaluate('document.querySelector(".eyebrow .textLink")?.getAttribute("href") || ""');
-        const yourLibraryState = new URLSearchParams(yourLibraryHref.split('?')[1] || '');
-        assert.equal(yourLibraryState.get('q'), 'Manga Alpha', 'Your library link carries the saved search');
-        assert.equal(yourLibraryState.get('connector'), 'fixture', 'Your library link carries the selected source');
-        assert.equal(yourLibraryState.get('downloaded'), 'some', 'Your library link carries the download filter');
-        assert.equal(yourLibraryState.get('sort'), 'source', 'Your library link carries the selected sort');
-        assert.equal(yourLibraryState.get('direction'), 'desc', 'Your library link carries sort direction');
+        assert.equal(yourLibraryHref, '/bookmarks.html', 'Your library link stays clean and view state is stored locally');
+        const yourLibraryState = JSON.parse(await browserSession.evaluate('localStorage.getItem("hakuneko:bookmark-view:v1") || "{}"'));
+        assert.equal(yourLibraryState.query, 'Manga Alpha', 'Your library state restores the saved search');
+        assert.equal(yourLibraryState.connector, 'fixture', 'Your library state restores the selected source');
+        assert.equal(yourLibraryState.downloaded, 'some', 'Your library state restores the download filter');
+        assert.equal(yourLibraryState.sortKey, 'source', 'Your library state restores the selected sort');
+        assert.equal(yourLibraryState.sortDirection, 'desc', 'Your library state restores sort direction');
         await browserSession.evaluate(`document.querySelector('.eyebrow .textLink').click()`);
         await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Your library return');
 
