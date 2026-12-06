@@ -670,6 +670,46 @@ func TestIndonesianKomikuAdapterMarksChaptersAsIndonesian(t *testing.T) {
 	}
 }
 
+func TestKomikuAdapterReadsLazyLoadedImageTags(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chapter/1" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<div id="Baca_Komik"><img data-src="/img/1.webp"><img src="/img/2.webp"></div>`)
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "komiku", base: server.URL, kind: "komiku", defaultLanguage: "id"}
+	pages, err := connector.ListPages(context.Background(), server.Client(), Chapter{ID: server.URL + "/chapter/1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0].URL != server.URL+"/img/1.webp" || pages[1].URL != server.URL+"/img/2.webp" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
+func TestMangaFreakAdapterReadsLazyLoadedImageTags(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chapter/1" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<div class="read_image"><img class="mySlides" data-src="/img/1.webp"><img class="mySlides" src="/img/2.webp"></div>`)
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "mangafreak", base: server.URL, kind: "mangafreak", defaultLanguage: "en"}
+	pages, err := connector.ListPages(context.Background(), server.Client(), Chapter{ID: server.URL + "/chapter/1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0].URL != server.URL+"/img/1.webp" || pages[1].URL != server.URL+"/img/2.webp" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
 func TestMangaStreamAdapterReadsEmbeddedPageList(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/chapter/1" {

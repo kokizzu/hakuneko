@@ -246,7 +246,7 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		return mangaHasuPages(ctx, client, c.base, chapter.ID)
 	case "komiku":
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
-			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasAncestorID(node, "Baca_Komik")
+			return node.Type == html.ElementNode && (node.DataAtom == atom.Img || node.DataAtom == atom.Source) && hasAncestorID(node, "Baca_Komik")
 		})
 	case "wordpress":
 		return wordpressPages(ctx, client, chapter.ID)
@@ -266,7 +266,7 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		})
 	case "mangafreak":
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
-			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasAncestorClass(node, "read_image") && hasClass(node, "mySlides")
+			return node.Type == html.ElementNode && (node.DataAtom == atom.Img || node.DataAtom == atom.Source) && hasAncestorClass(node, "read_image") && hasClass(node, "mySlides")
 		})
 	case "mangareader":
 		return mangaReaderPages(ctx, client, chapter.ID)
