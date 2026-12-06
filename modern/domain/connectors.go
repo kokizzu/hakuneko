@@ -542,7 +542,7 @@ func mangaRawChapters(ctx context.Context, client *http.Client, base string, boo
 		match := languagePattern.FindStringSubmatch(title)
 		language := "raw"
 		if len(match) == 2 {
-			language = strings.ToLower(match[1])
+			language = normalizeMangaRawLanguage(match[1])
 			title = languagePattern.ReplaceAllString(title, " ("+language+")")
 		}
 		if href != "" && title != "" {
@@ -555,6 +555,17 @@ func mangaRawChapters(ctx context.Context, client *http.Client, base string, boo
 	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
 	attachMangaMetadata(result, title, tags)
 	return result, nil
+}
+
+func normalizeMangaRawLanguage(language string) string {
+	switch strings.ToLower(strings.TrimSpace(language)) {
+	case "eng":
+		return "en"
+	case "ind":
+		return "id"
+	default:
+		return strings.ToLower(strings.TrimSpace(language))
+	}
 }
 
 func mangaReaderPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {

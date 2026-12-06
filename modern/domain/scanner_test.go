@@ -846,7 +846,7 @@ func TestMangaRawAdapterDetectsChapterLanguage(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = fmt.Fprint(w, `<ul class="chapter-list"><li><a href="/chapter/en"><strong class="chapter-title">Chapter 1-en-li</strong></a></li><li><a href="/chapter/id"><strong class="chapter-title">Chapter 1-id-li</strong></a></li><li><a href="/chapter/ja"><strong class="chapter-title">Chapter 1-ja-li</strong></a></li></ul>`)
+		_, _ = fmt.Fprint(w, `<ul class="chapter-list"><li><a href="/chapter/en"><strong class="chapter-title">Chapter 1-en-li</strong></a></li><li><a href="/chapter/eng"><strong class="chapter-title">Chapter 2-eng-li</strong></a></li><li><a href="/chapter/id"><strong class="chapter-title">Chapter 1-id-li</strong></a></li><li><a href="/chapter/ind"><strong class="chapter-title">Chapter 3-ind-li</strong></a></li><li><a href="/chapter/ja"><strong class="chapter-title">Chapter 1-ja-li</strong></a></li></ul>`)
 	}))
 	defer server.Close()
 	bookmark := model.Bookmark{Connector: "mangaraw", MangaID: "/manga/alpha", Title: "Alpha"}
@@ -854,7 +854,7 @@ func TestMangaRawAdapterDetectsChapterLanguage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(chapters) != 3 || chapters[0].Language != "en" || chapters[1].Language != "id" || chapters[2].Language != "ja" {
+	if len(chapters) != 5 || chapters[0].Language != "en" || chapters[1].Language != "en" || chapters[1].Title != "Chapter 2 (en)" || chapters[2].Language != "id" || chapters[3].Language != "id" || chapters[3].Title != "Chapter 3 (id)" || chapters[4].Language != "ja" {
 		t.Fatalf("chapters = %+v", chapters)
 	}
 }
