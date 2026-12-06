@@ -442,6 +442,42 @@ func TestScannerRateLimitSkipIsSeparateFromConnectorRetryDeferral(t *testing.T) 
 	}
 }
 
+func TestScannerRequeuesCachedChaptersWhenRateLimited(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "nhentai", MangaID: "https://nhentai.net/g/529925/", Title: "Example gallery"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	if err := store.ReplaceChapterCache(ctx, bookmark.Connector, bookmark.MangaID, []model.CachedChapter{{ID: "529925", Title: "Oneshot", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordBookmarkScanAttempt(ctx, bookmark.Connector, bookmark.MangaID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	connector := &rateLimitFixtureConnector{}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.connectors = map[string]Connector{"nhentai": connector}
+
+	if err := scanner.run(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if connector.calls != 0 {
+		t.Fatalf("recently checked connector was called %d times, want 0", connector.calls)
+	}
+	state, _, found, err := store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, "529925", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || state != "queued" {
+		t.Fatalf("cached OneShot state = %q, found %v; want queued", state, found)
+	}
+}
+
 func TestMangaNelAdapterParsesChapterAndImageSource(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

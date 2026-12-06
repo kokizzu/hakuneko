@@ -272,6 +272,20 @@ func (s *Scanner) cacheChapterList(ctx context.Context, bookmark model.Bookmark,
 	return s.store.ReplaceChapterCache(ctx, bookmark.Connector, bookmark.MangaID, entries)
 }
 
+func (s *Scanner) queueCachedChapters(ctx context.Context, bookmark model.Bookmark, status *model.ScanStatus) error {
+	chapters, err := s.store.ListCachedChapters(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		return fmt.Errorf("read cached chapter list: %w", err)
+	}
+	for _, cached := range chapters {
+		chapter := Chapter{ID: cached.ID, Title: cached.Title, Language: cached.Language}
+		if err := s.queueChapter(ctx, bookmark, chapter, status); err != nil {
+			return fmt.Errorf("queue cached chapter %s: %w", cached.ID, err)
+		}
+	}
+	return nil
+}
+
 // QueueMangaChapters adds selected live English or Indonesian chapters to the
 // persistent download queue without downloading them in the request handler.
 func (s *Scanner) QueueMangaChapters(ctx context.Context, bookmark model.Bookmark, chapterIDs []string) (int, error) {
@@ -567,6 +581,10 @@ func (s *Scanner) run(ctx context.Context, drainQueue bool) error {
 					status.Deferred++
 				} else if _, recentlyChecked := recentAttempts[bookmark.Connector+"\x00"+bookmark.MangaID]; rateLimitSkipDelay > 0 && recentlyChecked {
 					status.RateLimitSkipped++
+					if err := s.queueCachedChapters(ctx, bookmark, &status); err != nil {
+						status.Errors++
+						status.LastError = shortError(fmt.Errorf("queue cached chapters for %s: %w", bookmark.Title, err))
+					}
 				} else {
 					result := connectorResults[bookmark.Connector]
 					if result == nil {
