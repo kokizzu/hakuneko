@@ -68,35 +68,44 @@ function crc32(data) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function singleFileZip(name, data) {
-  const filename = Buffer.from(name);
-  const checksum = crc32(data);
-  const local = Buffer.alloc(30 + filename.length);
-  local.writeUInt32LE(0x04034b50, 0);
-  local.writeUInt16LE(20, 4);
-  local.writeUInt32LE(checksum, 14);
-  local.writeUInt32LE(data.length, 18);
-  local.writeUInt32LE(data.length, 22);
-  local.writeUInt16LE(filename.length, 26);
-  filename.copy(local, 30);
+function zipFiles(files) {
+  const localParts = [];
+  const centralParts = [];
+  let localOffset = 0;
+  for (const { name, data } of files) {
+    const filename = Buffer.from(name);
+    const checksum = crc32(data);
+    const local = Buffer.alloc(30 + filename.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(filename.length, 26);
+    filename.copy(local, 30);
+    localParts.push(local, data);
 
-  const central = Buffer.alloc(46 + filename.length);
-  central.writeUInt32LE(0x02014b50, 0);
-  central.writeUInt16LE(20, 4);
-  central.writeUInt16LE(20, 6);
-  central.writeUInt32LE(checksum, 16);
-  central.writeUInt32LE(data.length, 20);
-  central.writeUInt32LE(data.length, 24);
-  central.writeUInt16LE(filename.length, 28);
-  filename.copy(central, 46);
-
+    const central = Buffer.alloc(46 + filename.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(checksum, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(filename.length, 28);
+    filename.copy(central, 46);
+    central.writeUInt32LE(localOffset, 42);
+    centralParts.push(central);
+    localOffset += local.length + data.length;
+  }
+  const centralDirectory = Buffer.concat(centralParts);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(1, 8);
-  end.writeUInt16LE(1, 10);
-  end.writeUInt32LE(central.length, 12);
-  end.writeUInt32LE(local.length + data.length, 16);
-  return Buffer.concat([local, data, central, end]);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(centralDirectory.length, 12);
+  end.writeUInt32LE(localOffset, 16);
+  return Buffer.concat([...localParts, centralDirectory, end]);
 }
 
 async function waitForApp(url) {
@@ -213,6 +222,17 @@ async function waitForBody(browserSession, predicate, label) {
   throw new Error(`${label} did not render before timeout. Current page text:\n${body}\nBrowser fetch diagnostic: ${JSON.stringify(api)}\nBrowser events: ${browserSession.browserEvents.join(' | ')}`);
 }
 
+async function waitForProgressStatus(browserSession, status) {
+  const deadline = Date.now() + 10000;
+  let current = '';
+  while (Date.now() < deadline) {
+    current = await browserSession.evaluate(`fetch('/api/manga/chapters?connector=fixture&mangaId=alpha').then((response) => response.json()).then((result) => result.lastRead?.status || '')`);
+    if (current === status) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`reading progress status remained ${current || 'empty'}; wanted ${status}`);
+}
+
 try {
   const browser = browserCommand();
   const port = await freePort();
@@ -228,7 +248,10 @@ try {
     key: { connector: 'fixture', manga: 'alpha' },
   }]));
   const onePixelPNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p4sAAAAASUVORK5CYII=', 'base64');
-  await writeFile(path.join(mangaDirectory, 'Chapter 1.cbz'), singleFileZip('0001.png', onePixelPNG));
+  await writeFile(path.join(mangaDirectory, 'Chapter 1.cbz'), zipFiles([
+    { name: '0001.png', data: onePixelPNG },
+    { name: '0002.png', data: onePixelPNG },
+  ]));
 
   const env = {
     ...process.env,
@@ -417,8 +440,7 @@ try {
           }
           if (requestURL.includes('/api/reader/pages') && new URL(requestURL, location.origin).searchParams.get('chapterId')) {
             const chapterId = new URL(requestURL, location.origin).searchParams.get('chapterId');
-            const query = new URLSearchParams({ connector: 'fixture', mangaId: 'alpha', chapterId, index: '0' });
-            return new Response(JSON.stringify({ title: (chapterId === 'chapter-2' ? 'Chapter 2' : 'Chapter 5') + ' live preview', live: true, pages: [{ index: 0, url: '/api/reader/preview-page?' + query }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            return new Response(JSON.stringify({ title: (chapterId === 'chapter-2' ? 'Chapter 2' : 'Chapter 5') + ' live preview', live: true, pages: [{ index: 0, url: 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/reader/preview-page')) {
             const image = Uint8Array.from(atob('R0lGODlhAQABAAAAACwAAAAAAQABAAA='), (character) => character.charCodeAt(0));
@@ -662,8 +684,9 @@ try {
       assert.match(filteredChapters, /Chapter 5/);
       assert.doesNotMatch(filteredChapters, /Chapter 2|Chapter 1/);
       await browserSession.evaluate(`document.querySelector('.markerButton').click()`);
-       const markedChapter = await waitForBody(browserSession, (body) => body.includes('Last read'), 'Saved last-read marker');
+       const markedChapter = await waitForBody(browserSession, (body) => body.includes('Started'), 'Saved started marker');
        assert.match(markedChapter, /Chapter 5/);
+       assert.doesNotMatch(markedChapter, /Mark read/, 'the chapter list does not mark a chapter read manually');
        assert.match(await browserSession.evaluate('Array.from(document.querySelectorAll(".mangaHeadingActions a")).find((link) => link.textContent.includes("Continue reading"))?.textContent || ""'), /Continue reading · Chapter 5/);
       const livePreviewURL = await browserSession.evaluate('document.querySelector(".chapterActions a")?.getAttribute("href") || ""');
       assert.match(livePreviewURL, /chapterId=chapter-5/, 'un-downloaded chapters can be previewed online');
@@ -691,8 +714,8 @@ try {
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Reader page layout\\"]").value'), 'scroll');
 
        await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html` });
-       const savedLibraryProgress = await waitForBody(browserSession, (body) => body.includes('Last read: Chapter 2 live preview'), 'Library last-read chapter');
-       assert.match(savedLibraryProgress, /Last read: Chapter 2 live preview/);
+       const savedLibraryProgress = await waitForBody(browserSession, (body) => body.includes('Read: Chapter 2 live preview'), 'Completed library chapter');
+       assert.match(savedLibraryProgress, /Read: Chapter 2 live preview/);
         assert.match(savedLibraryProgress, /Fully downloaded/);
         assert.ok(await browserSession.evaluate('document.querySelectorAll(".sortHeader").length === 6'), 'bookmark columns expose sortable headers');
         await browserSession.evaluate(`document.querySelector('thead th:nth-child(2) .sortHeader').click()`);
@@ -749,10 +772,23 @@ try {
       mkdirSync(path.dirname(mangaScreenshotPath), { recursive: true });
       await writeFile(mangaScreenshotPath, Buffer.from(mangaScreenshot.data, 'base64'));
 
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 800, height: 1200, deviceScaleFactor: 1, mobile: false });
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'single' }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
+      const reader = await waitForBody(browserSession, (body) => body.includes('Page 1 of 2'), 'Manga reader');
+      assert.match(reader, /Chapter 1/, 'reader shows the selected chapter title');
+      assert.match(reader, /Previous page/, 'reader exposes page navigation');
+      await waitForProgressStatus(browserSession, 'started');
+      const progressLayout = await browserSession.evaluate('document.querySelector("select[aria-label=\\\"Reader page layout\\\"]")?.value || "missing"');
+      assert.equal(progressLayout, 'single', `progress test reads one page at a time (found ${progressLayout})`);
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Page 2 of 2'), 'Final manga page');
+      await waitForProgressStatus(browserSession, 'read');
+
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 430, deviceScaleFactor: 1, mobile: false });
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
-      const reader = await waitForBody(browserSession, (body) => body.includes('Page 1 of 1'), 'Manga reader');
-      assert.match(reader, /Chapter 1/, 'reader shows the selected chapter title');
+      const compactReader = await waitForBody(browserSession, (body) => body.includes('of 2'), 'Manga reader');
+      assert.match(compactReader, /Chapter 1/, 'reader shows the selected chapter title');
       const toolbarRows = await browserSession.evaluate(`(() => {
         const primary = document.querySelector('.readerToolbarPrimary');
         const secondary = document.querySelector('.readerToolbarSecondary');

@@ -154,26 +154,46 @@
     return Boolean(lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey)));
   }
 
-  async function toggleLastRead(chapter) {
+  async function markChapterStarted(chapter) {
     if (progressSaving) return;
     progressSaving = true;
     progressError = '';
-    const clearing = isLastRead(chapter);
     try {
       const response = await fetch('/api/reader/progress', {
-        method: clearing ? 'DELETE' : 'POST',
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(clearing ? { connector, mangaId } : {
+        body: JSON.stringify({
           connector,
           mangaId,
           chapterId: chapter.id || '',
           titleKey: chapter.titleKey || '',
           title: chapter.title,
+          status: 'started',
         }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.message || `Reading progress request failed (${response.status})`);
-      lastReadMarker = clearing ? null : result.progress;
+      lastReadMarker = result.progress;
+    } catch (cause) {
+      progressError = cause.message || String(cause);
+    } finally {
+      progressSaving = false;
+    }
+  }
+
+  async function clearLastRead() {
+    if (progressSaving) return;
+    progressSaving = true;
+    progressError = '';
+    try {
+      const response = await fetch('/api/reader/progress', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connector, mangaId }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Reading progress request failed (${response.status})`);
+      lastReadMarker = null;
     } catch (cause) {
       progressError = cause.message || String(cause);
     } finally {
@@ -228,7 +248,7 @@
     <div class="mangaHeadingActions">
       {#if firstChapter}
         <a class="primaryButton actionLink" href={chapterReaderURL(firstChapter)}>Read first chapter · {firstChapter.title}</a>
-        <a class="quietButton actionLink" href={continueReaderURL()}>Continue reading · {lastReadMarker?.chapterTitle || firstChapter.title}</a>
+        <a class="quietButton actionLink" href={continueReaderURL()}>{lastReadMarker?.status === 'read' ? 'Read again' : 'Continue reading'} · {lastReadMarker?.chapterTitle || firstChapter.title}</a>
       {:else}
         <button class="primaryButton" disabled>Read first chapter</button>
         <button class="quietButton" disabled>Continue reading</button>
@@ -290,7 +310,7 @@
                       {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.downloadable ? 'Available' : 'Cached'}
                     </span>
                     {#if chapter.downloaded && chapter.pageCount}<span class="chapterAvailability pageCount">{chapter.pageCount.toLocaleString()} pages</span>{/if}
-                    {#if isLastRead(chapter)}<span class="chapterAvailability lastRead">Last read</span>{/if}
+                    {#if isLastRead(chapter)}<span class="chapterAvailability lastRead">{lastReadMarker.status === 'read' ? 'Read' : 'Started'}</span>{/if}
                     {#if chapter.queueError}<small class="queueInlineError" title={chapter.queueError}>{chapter.queueError}</small>{/if}
                   </div>
                 </td>
@@ -310,9 +330,11 @@
                   {:else}
                     <span class="mutedLabel">Unavailable</span>
                   {/if}
-                  <button class="quietButton markerButton" aria-pressed={isLastRead(chapter)} on:click={() => toggleLastRead(chapter)} disabled={progressSaving}>
-                    {#if isLastRead(chapter)}Clear marker{:else}Mark read{/if}
-                  </button>
+                  {#if isLastRead(chapter)}
+                    <button class="quietButton markerButton" on:click={clearLastRead} disabled={progressSaving}>Clear marker</button>
+                  {:else}
+                    <button class="quietButton markerButton" on:click={() => markChapterStarted(chapter)} disabled={progressSaving}>Mark started</button>
+                  {/if}
                 </td>
               </tr>
             {/each}

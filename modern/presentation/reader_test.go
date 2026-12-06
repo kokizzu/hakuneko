@@ -181,3 +181,79 @@ func TestReaderRejectsDownloadedArchiveOutsideConfiguredDirectory(t *testing.T) 
 		t.Fatalf("outside archive status = %d, want 403", response.StatusCode)
 	}
 }
+
+func TestNHentaiReaderResolvesOneshotAliasToDownloadedChapter(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	downloadDir := filepath.Join(root, "downloads")
+	archivePath := filepath.Join(downloadDir, "nHentai", "Oneshot.cbz")
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archiveFile, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(archiveFile)
+	page, err := archive.Create("001.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := page.Write([]byte("page")); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	const mangaID = "https://nhentai.net/g/100602/"
+	legacy := []byte(`[{"title":{"connector":"nHentai","manga":"Sample gallery"},"key":{"connector":"nhentai","manga":"https://nhentai.net/g/100602/"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "nhentai", MangaID: mangaID, TitleKey: "oneshot lang en", Title: "Oneshot", Path: archivePath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, downloadDir, false, ".cbz"), t.TempDir(), filepath.Join(root, "library.sqlite"), downloadDir).App()
+	query := url.Values{"connector": {"nhentai"}, "mangaId": {mangaID}, "titleKey": {"oneshot"}}
+	queryString := query.Encode()
+
+	pagesResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/pages?"+queryString, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pagesResponse.StatusCode != 200 {
+		t.Fatalf("nHentai reader pages status = %d, want 200", pagesResponse.StatusCode)
+	}
+	var result struct {
+		Title    string `json:"title"`
+		TitleKey string `json:"titleKey"`
+		Pages    []struct {
+			Index int `json:"index"`
+		} `json:"pages"`
+	}
+	if err := json.NewDecoder(pagesResponse.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Title != "Oneshot" || result.TitleKey != "oneshot lang en" || len(result.Pages) != 1 || result.Pages[0].Index != 0 {
+		t.Fatalf("nHentai reader result = %+v", result)
+	}
+
+	pageResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/page?"+queryString+"&index=0", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pageResponse.StatusCode != 200 {
+		t.Fatalf("nHentai reader image status = %d, want 200", pageResponse.StatusCode)
+	}
+}

@@ -27,6 +27,9 @@ func TestRemoveBookmarkDeletesPreviewedFilesAndBlocksFutureQueue(t *testing.T) {
 	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "ch-7", "chapter-7", "Chapter 7"); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.CompleteReadingProgress(ctx, "fixture", "alpha", "ch-7", "chapter-7", "Chapter 7"); err != nil {
+		t.Fatal(err)
+	}
 	downloadDir := filepath.Join(root, "downloads")
 	chapterPath := filepath.Join(downloadDir, "Manga Alpha", "Chapter 7.cbz")
 	if err := os.MkdirAll(filepath.Dir(chapterPath), 0o700); err != nil {

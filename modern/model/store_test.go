@@ -62,6 +62,50 @@ func TestImportLegacyIsNormalizedAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestReadingProgressKeepsStartedAndReadDistinct(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(t.TempDir() + "/library.sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteReadingProgress(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1"); err == nil {
+		t.Fatal("unstarted chapter was marked read")
+	}
+	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus := func(want string) {
+		t.Helper()
+		progress, found, err := store.GetReadingProgress(ctx, "fixture", "alpha")
+		if err != nil || !found || progress.Status != want {
+			t.Fatalf("reading progress = %+v, found %v, error %v; want status %q", progress, found, err, want)
+		}
+		bookmarks, _, err := store.ListBookmarks(ctx, "", "fixture", 10, 0)
+		if err != nil || len(bookmarks) != 1 || bookmarks[0].LastReadStatus != want {
+			t.Fatalf("bookmark last-read status = %+v, error %v; want %q", bookmarks, err, want)
+		}
+	}
+	assertStatus(ReadingStatusStarted)
+
+	if err := store.CompleteReadingProgress(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(ReadingStatusRead)
+	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(ReadingStatusRead)
+	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-2", "chapter 2 lang en", "Chapter 2"); err != nil {
+		t.Fatal(err)
+	}
+	assertStatus(ReadingStatusStarted)
+}
+
 func TestBookmarkScanAttemptsAndRateLimitStatusPersist(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(t.TempDir() + "/library.sqlite")

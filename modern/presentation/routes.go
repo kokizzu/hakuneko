@@ -770,6 +770,7 @@ type readerProgressRequest struct {
 	ChapterID string `json:"chapterId"`
 	TitleKey  string `json:"titleKey"`
 	Title     string `json:"title"`
+	Status    string `json:"status"`
 }
 
 func (s *Server) recordReadingProgress(c *fiber.Ctx) error {
@@ -782,16 +783,29 @@ func (s *Server) recordReadingProgress(c *fiber.Ctx) error {
 	request.ChapterID = strings.TrimSpace(request.ChapterID)
 	request.TitleKey = strings.TrimSpace(request.TitleKey)
 	request.Title = strings.TrimSpace(request.Title)
+	request.Status = strings.TrimSpace(request.Status)
 	if request.Connector == "" || request.MangaID == "" || (request.ChapterID == "" && request.TitleKey == "") || request.Title == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "connector, mangaId, chapterId or titleKey, and title are required")
+	}
+	if request.Status == "" {
+		request.Status = model.ReadingStatusStarted
+	}
+	if request.Status != model.ReadingStatusStarted && request.Status != model.ReadingStatusRead {
+		return fiber.NewError(fiber.StatusBadRequest, "status must be started or read")
 	}
 	if _, err := s.store.GetBookmark(c.Context(), request.Connector, request.MangaID); errors.Is(err, sql.ErrNoRows) {
 		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
 	} else if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
-	if err := s.store.RecordReadingProgress(c.Context(), request.Connector, request.MangaID, request.ChapterID, request.TitleKey, request.Title); err != nil {
-		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	var saveErr error
+	if request.Status == model.ReadingStatusRead {
+		saveErr = s.store.CompleteReadingProgress(c.Context(), request.Connector, request.MangaID, request.ChapterID, request.TitleKey, request.Title)
+	} else {
+		saveErr = s.store.RecordReadingProgress(c.Context(), request.Connector, request.MangaID, request.ChapterID, request.TitleKey, request.Title)
+	}
+	if saveErr != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, saveErr.Error())
 	}
 	progress, found, err := s.store.GetReadingProgress(c.Context(), request.Connector, request.MangaID)
 	if err != nil {
@@ -854,7 +868,7 @@ func (s *Server) getReaderPages(c *fiber.Ctx) error {
 			query.Set("index", strconv.Itoa(index))
 			pages = append(pages, fiber.Map{"index": index, "url": "/api/reader/preview-page?" + query.Encode()})
 		}
-		return c.JSON(fiber.Map{"title": chapter.Title, "pages": pages, "live": true})
+		return c.JSON(fiber.Map{"title": chapter.Title, "titleKey": domain.ChapterTitleKey(chapter.Title, chapter.Language), "pages": pages, "live": true})
 	}
 	chapter, archive, err := s.readerArchive(c)
 	if err != nil {
@@ -871,7 +885,7 @@ func (s *Server) getReaderPages(c *fiber.Ctx) error {
 	if len(pages) == 0 {
 		return fiber.NewError(fiber.StatusUnsupportedMediaType, "downloaded chapter archive contains no readable images")
 	}
-	return c.JSON(fiber.Map{"title": chapter.Title, "pages": pages})
+	return c.JSON(fiber.Map{"title": chapter.Title, "titleKey": chapter.TitleKey, "pages": pages})
 }
 
 func (s *Server) getReaderPage(c *fiber.Ctx) error {
@@ -913,8 +927,15 @@ func (s *Server) readerArchive(c *fiber.Ctx) (model.DownloadedChapter, *zip.Read
 		return model.DownloadedChapter{}, nil, fiber.NewError(fiber.StatusBadRequest, "connector, mangaId, and titleKey are required")
 	}
 	chapter, err := s.store.GetDownloadedChapter(c.Context(), connector, mangaID, titleKey)
+	if (errors.Is(err, sql.ErrNoRows) || errors.Is(err, os.ErrNotExist)) && strings.EqualFold(connector, "nhentai") && strings.EqualFold(strings.TrimSpace(titleKey), "oneshot") {
+		chapter, err = s.resolveNHentaiOneshotArchive(c, mangaID)
+	}
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, os.ErrNotExist) {
 		return model.DownloadedChapter{}, nil, fiber.NewError(fiber.StatusNotFound, "downloaded chapter not found")
+	}
+	var fiberErr *fiber.Error
+	if errors.As(err, &fiberErr) {
+		return model.DownloadedChapter{}, nil, fiberErr
 	}
 	if err != nil {
 		return model.DownloadedChapter{}, nil, fiber.NewError(fiber.StatusInternalServerError, err.Error())
@@ -928,6 +949,42 @@ func (s *Server) readerArchive(c *fiber.Ctx) (model.DownloadedChapter, *zip.Read
 		return model.DownloadedChapter{}, nil, fiber.NewError(fiber.StatusUnsupportedMediaType, "downloaded chapter is not a readable CBZ archive")
 	}
 	return chapter, archive, nil
+}
+
+func (s *Server) resolveNHentaiOneshotArchive(c *fiber.Ctx, mangaID string) (model.DownloadedChapter, error) {
+	cached, err := s.store.ListCachedChapters(c.Context(), "nhentai", mangaID)
+	if err != nil {
+		return model.DownloadedChapter{}, err
+	}
+	preferredKeys := make(map[string]bool, 1)
+	for _, chapter := range cached {
+		if strings.EqualFold(strings.TrimSpace(chapter.Title), "oneshot") {
+			preferredKeys[domain.ChapterTitleKey("Oneshot", chapter.Language)] = true
+		}
+	}
+	chapters, err := s.store.ListDownloadedChapters(c.Context(), "nhentai", mangaID)
+	if err != nil {
+		return model.DownloadedChapter{}, err
+	}
+	var match model.DownloadedChapter
+	for _, chapter := range chapters {
+		if !strings.HasPrefix(strings.ToLower(chapter.TitleKey), "oneshot lang ") {
+			continue
+		}
+		if preferredKeys[chapter.TitleKey] {
+			chapter.Title = "Oneshot"
+			return chapter, nil
+		}
+		if match.TitleKey != "" {
+			return model.DownloadedChapter{}, fiber.NewError(fiber.StatusConflict, "multiple downloaded nHentai language variants match this Oneshot link")
+		}
+		match = chapter
+	}
+	if match.TitleKey == "" {
+		return model.DownloadedChapter{}, sql.ErrNoRows
+	}
+	match.Title = "Oneshot"
+	return match, nil
 }
 
 func (s *Server) safeDownloadedPath(path string) (string, error) {

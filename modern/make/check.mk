@@ -7,9 +7,12 @@ verify-http: verify-built-http
 verify-built-http: build
 	node ./scripts/smoke-built-http.mjs
 
-.PHONY: verify-running-http
+.PHONY: verify-running-http verify-running-reader
 verify-running-http:
 	node ./scripts/smoke-http.mjs
+
+verify-running-reader:
+	node ./scripts/verify-reader-cases.mjs
 
 .PHONY: inspect-running-status
 inspect-running-status:

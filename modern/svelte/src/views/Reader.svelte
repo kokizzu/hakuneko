@@ -5,7 +5,7 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
   const mangaId = params.get('mangaId') || '';
-  const titleKey = params.get('titleKey') || '';
+  let titleKey = params.get('titleKey') || '';
   const chapterId = params.get('chapterId') || '';
   let title = 'Manga reader';
   let pages = [];
@@ -23,6 +23,8 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   let progressError = '';
   let pageError = '';
   let loading = true;
+  let completionSaved = false;
+  let completionRequestInFlight = false;
 
   function savePreferences() {
     saveReaderPreferences(window.localStorage, { pageWidth, pageGap, layout });
@@ -41,6 +43,7 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   function setLayout(event) {
     layout = event.currentTarget.value;
     savePreferences();
+    requestAnimationFrame(checkLastPageReached);
   }
 
   function measurePage(event) {
@@ -55,20 +58,46 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
     viewportHeight = window.innerHeight;
   }
 
-  async function saveReadingProgress(chapterTitle) {
+  async function saveReadingProgress(chapterTitle, status = 'started') {
     try {
       const response = await fetch('/api/reader/progress', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connector, mangaId, chapterId, titleKey, title: chapterTitle }),
+        body: JSON.stringify({ connector, mangaId, chapterId, titleKey, title: chapterTitle, status }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
         throw new Error(result.message || `Reading progress request failed (${response.status})`);
       }
+      const result = await response.json().catch(() => ({}));
+      return result.progress || null;
     } catch (cause) {
       progressError = cause.message || String(cause);
+      return null;
     }
+  }
+
+  function handlePageLoad(pageIndex, event) {
+    if (pageIndex === 0) measurePage(event);
+    requestAnimationFrame(checkLastPageReached);
+  }
+
+  async function checkLastPageReached() {
+    if (loading || completionSaved || completionRequestInFlight || pages.length === 0) return;
+    const lastPage = pages[pages.length - 1];
+    const image = resolvedLayout === 'scroll'
+      ? document.querySelector('.readerStack .readerImage:last-of-type')
+      : document.querySelector(`[data-page-index="${lastPage.index}"]`);
+    if (!image?.complete || image.naturalWidth <= 0) return;
+    if (resolvedLayout === 'scroll') {
+      const bounds = image.getBoundingClientRect();
+      if (bounds.top >= window.innerHeight || bounds.bottom <= 0) return;
+    }
+
+    completionRequestInFlight = true;
+    const progress = await saveReadingProgress(title, 'read');
+    completionSaved = progress?.status === 'read';
+    completionRequestInFlight = false;
   }
 
   function reportPageError() {
@@ -85,10 +114,13 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
       }
       const result = await response.json();
       title = result.title || title;
+      titleKey = result.titleKey || titleKey;
       pages = result.pages || [];
       livePreview = Boolean(result.live);
       index = Math.min(Math.max(0, Number(params.get('page') || 1) - 1), Math.max(0, pages.length - 1));
-      await saveReadingProgress(title);
+      const progress = await saveReadingProgress(title, 'started');
+      completionSaved = progress?.status === 'read';
+      requestAnimationFrame(checkLastPageReached);
     } catch (cause) {
       error = cause.message || String(cause);
     } finally {
@@ -130,6 +162,7 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
     if (target < 0 || target >= pages.length) return;
     index = target;
     if (resolvedLayout === 'scroll') requestAnimationFrame(() => document.querySelector(`[data-page-index="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+    requestAnimationFrame(checkLastPageReached);
   }
 
   function onKey(event) {
@@ -152,11 +185,12 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
     layout = preferences.layout;
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', updateViewport);
-    load();
-    loadChapterNeighbors();
+    window.addEventListener('scroll', checkLastPageReached, { passive: true });
+    load().then(loadChapterNeighbors);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', updateViewport);
+      window.removeEventListener('scroll', checkLastPageReached);
     };
   });
 </script>
@@ -211,13 +245,13 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
       {#if resolvedLayout === 'scroll'}
         <section class="readerStack" aria-label="Manga pages" style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px`}>
           {#each pages as page, pageIndex}
-            <img class="readerImage" data-page-index={pageIndex} src={imageURL(page)} alt={`${title}, page ${pageIndex + 1}`} loading="lazy" on:load={pageIndex === 0 ? measurePage : undefined} on:error={reportPageError} />
+            <img class="readerImage" data-page-index={pageIndex} src={imageURL(page)} alt={`${title}, page ${pageIndex + 1}`} loading="lazy" on:load={(event) => handlePageLoad(pageIndex, event)} on:error={reportPageError} />
           {/each}
         </section>
       {:else}
         <section class:readerSpread={isDouble} class="readerStage" aria-label={isDouble ? 'Manga page spread' : 'Manga page'} style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px`}>
           {#each spreadPages as page (page.index)}
-            <img class="readerImage" data-page-index={page.index} src={imageURL(page)} alt={`${title}, page ${page.index + 1}`} on:load={page.index === 0 ? measurePage : undefined} on:error={reportPageError} />
+            <img class="readerImage" data-page-index={page.index} src={imageURL(page)} alt={`${title}, page ${page.index + 1}`} on:load={(event) => handlePageLoad(page.index, event)} on:error={reportPageError} />
           {/each}
         </section>
       {/if}

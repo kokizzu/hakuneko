@@ -24,6 +24,7 @@ type Bookmark struct {
 	LastReadChapter    string    `json:"lastReadChapter,omitempty"`
 	LastReadChapterID  string    `json:"lastReadChapterId,omitempty"`
 	LastReadTitleKey   string    `json:"lastReadTitleKey,omitempty"`
+	LastReadStatus     string    `json:"lastReadStatus,omitempty"`
 	LastReadAt         time.Time `json:"lastReadAt,omitempty"`
 }
 
@@ -33,8 +34,14 @@ type ReadingProgress struct {
 	ChapterID    string    `json:"chapterId,omitempty"`
 	TitleKey     string    `json:"titleKey,omitempty"`
 	ChapterTitle string    `json:"chapterTitle"`
+	Status       string    `json:"status"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
+
+const (
+	ReadingStatusStarted = "started"
+	ReadingStatusRead    = "read"
+)
 
 type ExistingChapter struct {
 	Connector string

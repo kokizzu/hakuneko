@@ -149,6 +149,9 @@ func TestDeletedTitleImportAndQueueShowDatedReadWarning(t *testing.T) {
 	if err := store.RecordReadingProgress(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", "chapter-1", "Chapter 1"); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.CompleteReadingProgress(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", "chapter-1", "Chapter 1"); err != nil {
+		t.Fatal(err)
+	}
 	deleted, _, err := store.RemoveBookmark(ctx, bookmark.Connector, bookmark.MangaID)
 	if err != nil {
 		t.Fatal(err)
@@ -534,7 +537,16 @@ func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
 	if response.StatusCode != 200 {
 		t.Fatalf("record reading progress response = %d", response.StatusCode)
 	}
+	var startedProgress struct {
+		Progress model.ReadingProgress `json:"progress"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&startedProgress); err != nil {
+		t.Fatal(err)
+	}
 	_ = response.Body.Close()
+	if startedProgress.Progress.Status != model.ReadingStatusStarted {
+		t.Fatalf("opening a chapter status = %q; want started", startedProgress.Progress.Status)
+	}
 
 	bookmarkResponse, err := app.Test(httptest.NewRequest("GET", "/api/bookmarks?q=Alpha", nil))
 	if err != nil {
@@ -550,8 +562,33 @@ func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = bookmarkResponse.Body.Close()
-	if len(bookmarkList.Items) != 1 || bookmarkList.Items[0].LastReadChapter != "Chapter 7" || bookmarkList.Items[0].LastReadChapterID != "chapter-7" {
+	if len(bookmarkList.Items) != 1 || bookmarkList.Items[0].LastReadChapter != "Chapter 7" || bookmarkList.Items[0].LastReadChapterID != "chapter-7" || bookmarkList.Items[0].LastReadStatus != model.ReadingStatusStarted {
 		t.Fatalf("bookmark list reading progress = %+v", bookmarkList.Items)
+	}
+
+	completeRequest := httptest.NewRequest("POST", "/api/reader/progress", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterId":"chapter-7","titleKey":"chapter 7 lang en","title":"Chapter 7","status":"read"}`))
+	completeRequest.Header.Set("Content-Type", "application/json")
+	completeResponse, err := app.Test(completeRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var completedProgress struct {
+		Progress model.ReadingProgress `json:"progress"`
+	}
+	if completeResponse.StatusCode != 200 || json.NewDecoder(completeResponse.Body).Decode(&completedProgress) != nil || completedProgress.Progress.Status != model.ReadingStatusRead {
+		t.Fatalf("completing final page response = %d, progress = %+v", completeResponse.StatusCode, completedProgress.Progress)
+	}
+	_ = completeResponse.Body.Close()
+
+	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-7", "chapter 7 lang en", "Chapter 7"); err != nil {
+		t.Fatal(err)
+	}
+	progress, found, err := store.GetReadingProgress(ctx, "fixture", "alpha")
+	if err != nil || !found || progress.Status != model.ReadingStatusRead {
+		t.Fatalf("reopening a completed chapter progress = %+v, found %v, error %v", progress, found, err)
+	}
+	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-8", "chapter 8 lang en", "Chapter 8"); err != nil {
+		t.Fatal(err)
 	}
 
 	chapterResponse, err := app.Test(httptest.NewRequest("GET", "/api/manga/chapters?connector=fixture&mangaId=alpha", nil))
@@ -568,8 +605,8 @@ func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = chapterResponse.Body.Close()
-	if chapterList.LastRead == nil || chapterList.LastRead.ChapterTitle != "Chapter 7" {
-		t.Fatalf("chapter list lastRead = %+v, want Chapter 7", chapterList.LastRead)
+	if chapterList.LastRead == nil || chapterList.LastRead.ChapterTitle != "Chapter 8" || chapterList.LastRead.Status != model.ReadingStatusStarted {
+		t.Fatalf("chapter list lastRead = %+v, want Chapter 8 in started state", chapterList.LastRead)
 	}
 }
 

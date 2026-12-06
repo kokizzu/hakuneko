@@ -26,6 +26,9 @@ func TestRemoveBookmarkPersistsReadDeletionAndBlocksReimport(t *testing.T) {
 	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "ch-7", "chapter-7", "Chapter 7"); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.CompleteReadingProgress(ctx, "fixture", "alpha", "ch-7", "chapter-7", "Chapter 7"); err != nil {
+		t.Fatal(err)
+	}
 	chapterPath := filepath.Join(t.TempDir(), "Chapter 7.cbz")
 	if err := os.WriteFile(chapterPath, []byte("archive"), 0o600); err != nil {
 		t.Fatal(err)
@@ -75,5 +78,28 @@ func TestRemoveBookmarkPersistsReadDeletionAndBlocksReimport(t *testing.T) {
 	}
 	if _, err := store.GetBookmark(ctx, "fixture", "alpha"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("legacy import recreated deleted bookmark: %v", err)
+	}
+}
+
+func TestRemoveBookmarkDoesNotCallStartedChapterRead(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := Bookmark{Connector: "fixture", MangaID: "started", Title: "Started Manga"}
+	if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgress(ctx, "fixture", "started", "ch-1", "chapter-1", "Chapter 1"); err != nil {
+		t.Fatal(err)
+	}
+	deleted, _, err := store.RemoveBookmark(ctx, "fixture", "started")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted.WasRead || !strings.Contains(deleted.WarningAt(time.Now().UTC()), "chose to delete this title") || strings.Contains(deleted.WarningAt(time.Now().UTC()), "already read") {
+		t.Fatalf("started chapter deletion state = %+v; warning = %q", deleted, deleted.WarningAt(time.Now().UTC()))
 	}
 }

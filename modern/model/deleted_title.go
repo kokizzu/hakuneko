@@ -10,14 +10,14 @@ import (
 )
 
 type DeletedTitle struct {
-	Connector         string    `json:"connector"`
-	MangaID           string    `json:"mangaId"`
-	Title             string    `json:"title"`
-	DeletedAt         time.Time `json:"deletedAt"`
-	WasRead           bool      `json:"wasRead"`
-	LastReadChapter   string    `json:"lastReadChapter,omitempty"`
-	LastReadAt        time.Time `json:"lastReadAt,omitempty"`
-	DownloadedChapters int      `json:"downloadedChapters"`
+	Connector          string    `json:"connector"`
+	MangaID            string    `json:"mangaId"`
+	Title              string    `json:"title"`
+	DeletedAt          time.Time `json:"deletedAt"`
+	WasRead            bool      `json:"wasRead"`
+	LastReadChapter    string    `json:"lastReadChapter,omitempty"`
+	LastReadAt         time.Time `json:"lastReadAt,omitempty"`
+	DownloadedChapters int       `json:"downloadedChapters"`
 }
 
 type DeletedTitleError struct {
@@ -84,17 +84,18 @@ func (s *Store) RemoveBookmark(ctx context.Context, connector, mangaID string) (
 	deleted := DeletedTitle{Connector: connector, MangaID: mangaID, DeletedAt: time.Now().UTC()}
 	var lastReadAt sql.NullInt64
 	var lastReadChapter sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT b.title,p.chapter_title,p.updated_at
+	var lastReadStatus sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT b.title,p.chapter_title,p.status,p.updated_at
 FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id
 WHERE b.connector=? AND b.manga_id=?`, connector, mangaID).
-		Scan(&deleted.Title, &lastReadChapter, &lastReadAt)
+		Scan(&deleted.Title, &lastReadChapter, &lastReadStatus, &lastReadAt)
 	if err != nil {
 		return DeletedTitle{}, nil, err
 	}
 	if lastReadChapter.Valid {
 		deleted.LastReadChapter = lastReadChapter.String
 	}
-	deleted.WasRead = deleted.LastReadChapter != ""
+	deleted.WasRead = deleted.LastReadChapter != "" && lastReadStatus.String == ReadingStatusRead
 	if lastReadAt.Valid {
 		deleted.LastReadAt = time.Unix(lastReadAt.Int64, 0).UTC()
 	}
