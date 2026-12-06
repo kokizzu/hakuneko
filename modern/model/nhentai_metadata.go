@@ -84,17 +84,19 @@ func (s *Store) NormalizeNHentaiOneShotMetadata(ctx context.Context, mangaID, ch
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT download_path,discovered_at FROM downloaded_chapters WHERE connector=? AND manga_id=? ORDER BY discovered_at DESC`, nhentaiConnectorID, mangaID)
+	rows, err := tx.QueryContext(ctx, `SELECT download_path,discovered_at,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? ORDER BY discovered_at DESC`, nhentaiConnectorID, mangaID)
 	if err != nil {
 		return err
 	}
 	paths := make(map[string]struct{})
 	var path string
 	var discoveredAt int64
+	var pageCount int
 	for rows.Next() {
 		var currentPath string
 		var currentDiscoveredAt int64
-		if err := rows.Scan(&currentPath, &currentDiscoveredAt); err != nil {
+		var currentPageCount int
+		if err := rows.Scan(&currentPath, &currentDiscoveredAt, &currentPageCount); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -106,6 +108,9 @@ func (s *Store) NormalizeNHentaiOneShotMetadata(ctx context.Context, mangaID, ch
 		}
 		if currentDiscoveredAt > discoveredAt {
 			discoveredAt = currentDiscoveredAt
+		}
+		if currentPageCount > pageCount {
+			pageCount = currentPageCount
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -122,7 +127,7 @@ func (s *Store) NormalizeNHentaiOneShotMetadata(ctx context.Context, mangaID, ch
 		if _, err := tx.ExecContext(ctx, `DELETE FROM downloaded_chapters WHERE connector=? AND manga_id=?`, nhentaiConnectorID, mangaID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,discovered_at) VALUES(?,?,?,?,?,?)`, nhentaiConnectorID, mangaID, titleKey, "Oneshot", path, discoveredAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at) VALUES(?,?,?,?,?,?,?)`, nhentaiConnectorID, mangaID, titleKey, "Oneshot", path, pageCount, discoveredAt); err != nil {
 			return err
 		}
 	}

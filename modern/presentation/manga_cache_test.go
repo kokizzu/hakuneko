@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"net/http/httptest"
@@ -20,7 +21,8 @@ func TestMangaChapterRouteFallsBackToSQLiteSourceCache(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(archivePath, []byte("fixture archive"), 0o600); err != nil {
+	pageNames := []string{"001.jpg", "002.webp", "003.png", "notes.txt"}
+	if err := writeTestCBZ(archivePath, pageNames); err != nil {
 		t.Fatal(err)
 	}
 	store, err := model.Open(filepath.Join(root, "library.sqlite"))
@@ -36,6 +38,13 @@ func TestMangaChapterRouteFallsBackToSQLiteSourceCache(t *testing.T) {
 	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
 		Connector: "fixture", MangaID: "alpha", TitleKey: downloadedKey, Title: "Chapter 1", Path: archivePath,
 	}); err != nil {
+		t.Fatal(err)
+	}
+	pageCount, err := domain.CountCBZPages(archivePath)
+	if err != nil || pageCount != 3 {
+		t.Fatalf("CountCBZPages() = %d, %v; want 3 image pages", pageCount, err)
+	}
+	if err := store.UpdateDownloadedChapterPageCount(ctx, "fixture", "alpha", downloadedKey, pageCount); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", []model.CachedChapter{
@@ -61,11 +70,14 @@ func TestMangaChapterRouteFallsBackToSQLiteSourceCache(t *testing.T) {
 		Total           int    `json:"total"`
 		DownloadedCount int    `json:"downloadedCount"`
 		AvailableCount  int    `json:"availableCount"`
+		DownloadedPages int    `json:"downloadedPageCount"`
+		PageCountsReady bool   `json:"pageCountsReady"`
 		Chapters        []struct {
 			ID           string `json:"id"`
 			Title        string `json:"title"`
 			Downloaded   bool   `json:"downloaded"`
 			Downloadable bool   `json:"downloadable"`
+			PageCount    int    `json:"pageCount"`
 		} `json:"chapters"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
@@ -80,7 +92,36 @@ func TestMangaChapterRouteFallsBackToSQLiteSourceCache(t *testing.T) {
 	if result.Chapters[0].ID != "chapter-1" || !result.Chapters[0].Downloaded {
 		t.Fatalf("cached downloaded chapter = %+v", result.Chapters[0])
 	}
+	if !result.PageCountsReady || result.DownloadedPages != 3 || result.Chapters[0].PageCount != 3 {
+		t.Fatalf("downloaded page totals = ready %v, total %d, chapter %+v; want 3 pages", result.PageCountsReady, result.DownloadedPages, result.Chapters[0])
+	}
 	if result.Chapters[1].ID != "chapter-2" || result.Chapters[1].Downloaded || result.Chapters[1].Downloadable {
 		t.Fatalf("cached available chapter = %+v", result.Chapters[1])
 	}
+}
+
+func writeTestCBZ(path string, names []string) error {
+	file, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	archive := zip.NewWriter(file)
+	for _, name := range names {
+		entry, err := archive.Create(name)
+		if err != nil {
+			_ = archive.Close()
+			_ = file.Close()
+			return err
+		}
+		if _, err := entry.Write([]byte("fixture")); err != nil {
+			_ = archive.Close()
+			_ = file.Close()
+			return err
+		}
+	}
+	if err := archive.Close(); err != nil {
+		_ = file.Close()
+		return err
+	}
+	return file.Close()
 }

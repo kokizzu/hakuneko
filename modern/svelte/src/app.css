@@ -170,6 +170,7 @@ td code { color: #8391a2; font-size: 10px; }
 .chapterTitleLink:hover { color: #bde2cb; text-decoration: underline; }
 .chapterAvailability { color: #8995a5; font-size: 9px; white-space: nowrap; }
 .chapterAvailability.downloaded { color: #a7d8b9; }
+.chapterAvailability.pageCount { color: #aeb9c8; }
 .chapterAvailability.available { color: #a8c7e8; }
 .mangaChapterTable .chapterActionCell { white-space: nowrap; }
 .mangaChapterTable .chapterActionCell .quietButton { padding: 4px 6px; font-size: 9px; }

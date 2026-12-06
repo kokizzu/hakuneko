@@ -995,7 +995,8 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 	fileName := chapterName + s.chapterFormat
 	output := filepath.Join(directory, fileName)
 	if pathExists(output) {
-		if err := s.store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output}); err != nil {
+		pageCount, _ := CountCBZPages(output)
+		if err := s.store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: pageCount}); err != nil {
 			return err
 		}
 		return s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", output, "")
@@ -1007,7 +1008,7 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 	}); err != nil {
 		return err
 	}
-	if err := s.store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output}); err != nil {
+	if err := s.store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: len(pages)}); err != nil {
 		return fmt.Errorf("record downloaded chapter: %w", err)
 	}
 	if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", output, ""); err != nil {

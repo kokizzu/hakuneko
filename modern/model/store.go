@@ -90,6 +90,7 @@ type DownloadedChapter struct {
 	MangaID   string `json:"mangaId"`
 	TitleKey  string `json:"titleKey"`
 	Title     string `json:"title"`
+	PageCount int    `json:"pageCount"`
 	Path      string `json:"-"`
 }
 
@@ -122,6 +123,7 @@ type DownloadedChapterFile struct {
 	TitleKey  string
 	Title     string
 	Path      string
+	PageCount int
 }
 
 type CachedBookmarkChapter struct {
@@ -314,6 +316,7 @@ CREATE TABLE IF NOT EXISTS downloaded_chapters (
   title_key TEXT NOT NULL,
   title TEXT NOT NULL,
   download_path TEXT NOT NULL,
+  page_count INTEGER NOT NULL DEFAULT 0,
   discovered_at INTEGER NOT NULL,
   PRIMARY KEY (connector, manga_id, title_key),
   FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
@@ -382,6 +385,9 @@ CREATE INDEX IF NOT EXISTS idx_chapters_bookmark_state ON chapters(connector,man
 	}
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE bookmarks ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("add bookmark tags: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE downloaded_chapters ADD COLUMN page_count INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return fmt.Errorf("add downloaded chapter page count: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO bookmark_scan_attempts(connector,manga_id,checked_at)
 SELECT connector,manga_id,MAX(checked_at) FROM chapter_cache GROUP BY connector,manga_id`); err != nil {
@@ -467,8 +473,8 @@ func (s *Store) ImportExistingChapters(ctx context.Context, entries []ExistingCh
 		return 0, err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,discovered_at)
-VALUES(?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at)
+VALUES(?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END`)
 	if err != nil {
 		return 0, err
 	}
@@ -476,7 +482,7 @@ VALUES(?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET titl
 	now := time.Now().UTC().Unix()
 	inserted := 0
 	for _, item := range entries {
-		result, err := stmt.ExecContext(ctx, item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, now)
+		result, err := stmt.ExecContext(ctx, item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, now)
 		if err != nil {
 			return 0, err
 		}
@@ -1060,7 +1066,7 @@ func (s *Store) ListChapterQueueStates(ctx context.Context, connector, mangaID s
 }
 
 func (s *Store) ListDownloadedChapterFiles(ctx context.Context) ([]DownloadedChapterFile, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT d.connector,d.manga_id,d.title_key,b.title,d.download_path
+	rows, err := s.db.QueryContext(ctx, `SELECT d.connector,d.manga_id,d.title_key,b.title,d.download_path,d.page_count
 FROM downloaded_chapters d JOIN bookmarks b ON b.connector=d.connector AND b.manga_id=d.manga_id`)
 	if err != nil {
 		return nil, err
@@ -1069,7 +1075,7 @@ FROM downloaded_chapters d JOIN bookmarks b ON b.connector=d.connector AND b.man
 	files := make([]DownloadedChapterFile, 0)
 	for rows.Next() {
 		var file DownloadedChapterFile
-		if err := rows.Scan(&file.Connector, &file.MangaID, &file.TitleKey, &file.Title, &file.Path); err != nil {
+		if err := rows.Scan(&file.Connector, &file.MangaID, &file.TitleKey, &file.Title, &file.Path, &file.PageCount); err != nil {
 			return nil, err
 		}
 		files = append(files, file)
@@ -1100,10 +1106,28 @@ ORDER BY c.connector,c.manga_id,c.title COLLATE NOCASE,c.chapter_id`, connector,
 }
 
 func (s *Store) RecordDownloadedChapter(ctx context.Context, item ExistingChapter) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,discovered_at)
-VALUES(?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path`,
-		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, time.Now().UTC().Unix())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at)
+VALUES(?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END`,
+		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, time.Now().UTC().Unix())
 	return err
+}
+
+func (s *Store) UpdateDownloadedChapterPageCount(ctx context.Context, connector, mangaID, titleKey string, pageCount int) error {
+	if connector == "" || mangaID == "" || titleKey == "" || pageCount < 1 {
+		return errors.New("connector, manga ID, title key, and a positive page count are required")
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE downloaded_chapters SET page_count=? WHERE connector=? AND manga_id=? AND title_key=?`, pageCount, connector, mangaID, titleKey)
+	if err != nil {
+		return err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 type CachedChapter struct {
@@ -1159,7 +1183,7 @@ func (s *Store) ListCachedChapters(ctx context.Context, connector, mangaID strin
 }
 
 func (s *Store) ListDownloadedChapters(ctx context.Context, connector, mangaID string) ([]DownloadedChapter, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT connector,manga_id,title_key,title,download_path FROM downloaded_chapters WHERE connector=? AND manga_id=? ORDER BY title_key COLLATE NOCASE`, connector, mangaID)
+	rows, err := s.db.QueryContext(ctx, `SELECT connector,manga_id,title_key,title,download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? ORDER BY title_key COLLATE NOCASE`, connector, mangaID)
 	if err != nil {
 		return nil, err
 	}
@@ -1167,7 +1191,7 @@ func (s *Store) ListDownloadedChapters(ctx context.Context, connector, mangaID s
 	chapters := make([]DownloadedChapter, 0)
 	for rows.Next() {
 		var chapter DownloadedChapter
-		if err := rows.Scan(&chapter.Connector, &chapter.MangaID, &chapter.TitleKey, &chapter.Title, &chapter.Path); err != nil {
+		if err := rows.Scan(&chapter.Connector, &chapter.MangaID, &chapter.TitleKey, &chapter.Title, &chapter.Path, &chapter.PageCount); err != nil {
 			return nil, err
 		}
 		if _, err := os.Stat(chapter.Path); err == nil {
@@ -1183,8 +1207,8 @@ func (s *Store) ListDownloadedChapters(ctx context.Context, connector, mangaID s
 
 func (s *Store) GetDownloadedChapter(ctx context.Context, connector, mangaID, titleKey string) (DownloadedChapter, error) {
 	var chapter DownloadedChapter
-	err := s.db.QueryRowContext(ctx, `SELECT connector,manga_id,title_key,title,download_path FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, connector, mangaID, titleKey).
-		Scan(&chapter.Connector, &chapter.MangaID, &chapter.TitleKey, &chapter.Title, &chapter.Path)
+	err := s.db.QueryRowContext(ctx, `SELECT connector,manga_id,title_key,title,download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, connector, mangaID, titleKey).
+		Scan(&chapter.Connector, &chapter.MangaID, &chapter.TitleKey, &chapter.Title, &chapter.Path, &chapter.PageCount)
 	if err != nil {
 		return chapter, err
 	}
@@ -1199,7 +1223,7 @@ func (s *Store) GetDownloadedChapter(ctx context.Context, connector, mangaID, ti
 }
 
 func (s *Store) RekeyDownloadedChapters(ctx context.Context, keyFor func(connector, title string) string) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT connector,manga_id,title_key,title,download_path FROM downloaded_chapters`)
+	rows, err := s.db.QueryContext(ctx, `SELECT connector,manga_id,title_key,title,download_path,page_count FROM downloaded_chapters`)
 	if err != nil {
 		return err
 	}
@@ -1209,12 +1233,13 @@ func (s *Store) RekeyDownloadedChapters(ctx context.Context, keyFor func(connect
 		oldKey    string
 		title     string
 		path      string
+		pageCount int
 		newKey    string
 	}
 	items := make([]rekey, 0)
 	for rows.Next() {
 		var item rekey
-		if err := rows.Scan(&item.connector, &item.mangaID, &item.oldKey, &item.title, &item.path); err != nil {
+		if err := rows.Scan(&item.connector, &item.mangaID, &item.oldKey, &item.title, &item.path, &item.pageCount); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -1236,8 +1261,8 @@ func (s *Store) RekeyDownloadedChapters(ctx context.Context, keyFor func(connect
 	}
 	defer tx.Rollback()
 	for _, item := range items {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,discovered_at)
-SELECT connector,manga_id,?,title,download_path,discovered_at FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`,
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at)
+SELECT connector,manga_id,?,title,download_path,page_count,discovered_at FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`,
 			item.newKey, item.connector, item.mangaID, item.oldKey); err != nil {
 			return err
 		}

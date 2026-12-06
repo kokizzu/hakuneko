@@ -42,6 +42,7 @@ type ExistingChapter struct {
 	TitleKey  string
 	Title     string
 	Path      string
+	PageCount int
 }
 
 type legacyBookmark struct {

@@ -450,6 +450,7 @@ type mangaChapterResponse struct {
 	Language     string `json:"language"`
 	TitleKey     string `json:"titleKey"`
 	Downloaded   bool   `json:"downloaded"`
+	PageCount    int    `json:"pageCount,omitempty"`
 	Downloadable bool   `json:"downloadable"`
 	QueueState   string `json:"queueState,omitempty"`
 	QueueError   string `json:"queueError,omitempty"`
@@ -535,13 +536,13 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			if titleKey == "" {
 				continue
 			}
-			_, isDownloaded := localByKey[titleKey]
+			downloadedChapter, isDownloaded := localByKey[titleKey]
 			if isDownloaded {
 				seen[titleKey] = true
 			}
 			chapters = append(chapters, mangaChapterResponse{
 				ID: chapter.ID, Title: chapter.Title, Language: chapter.Language, TitleKey: titleKey,
-				Downloaded: isDownloaded, Downloadable: false,
+				Downloaded: isDownloaded, PageCount: downloadedChapter.PageCount, Downloadable: false,
 				QueueState: queueStates[chapter.ID].State, QueueError: queueStates[chapter.ID].Error,
 			})
 		}
@@ -555,13 +556,14 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			if titleKey == "" {
 				continue
 			}
-			_, isDownloaded := localByKey[titleKey]
+			downloadedChapter, isDownloaded := localByKey[titleKey]
 			if isDownloaded {
 				seen[titleKey] = true
 			}
 			chapters = append(chapters, mangaChapterResponse{
 				ID: chapter.ID, Title: chapter.Title, Language: language, TitleKey: titleKey,
 				Downloaded:   isDownloaded,
+				PageCount:    downloadedChapter.PageCount,
 				Downloadable: chapter.ID != "" && (language == "en" || language == "id") && !isDownloaded && queueStates[chapter.ID].State != "queued" && queueStates[chapter.ID].State != "downloading",
 				QueueState:   queueStates[chapter.ID].State, QueueError: queueStates[chapter.ID].Error,
 			})
@@ -573,13 +575,20 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			chapter.TitleKey = canonicalTitleKey
 		}
 		if !seen[chapter.TitleKey] {
-			chapters = append(chapters, mangaChapterResponse{Title: chapter.Title, TitleKey: chapter.TitleKey, Downloaded: true})
+			chapters = append(chapters, mangaChapterResponse{Title: chapter.Title, TitleKey: chapter.TitleKey, Downloaded: true, PageCount: chapter.PageCount})
 		}
 	}
 	downloadedCount := 0
+	downloadedPageCount := 0
+	pageCountsReady := true
 	for _, chapter := range chapters {
 		if chapter.Downloaded {
 			downloadedCount++
+			if chapter.PageCount < 1 {
+				pageCountsReady = false
+			} else {
+				downloadedPageCount += chapter.PageCount
+			}
 		}
 	}
 	if refreshed, refreshErr := s.store.GetBookmark(ctx, connector, mangaID); refreshErr == nil {
@@ -589,6 +598,7 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 		"bookmark": bookmark, "chapters": chapters, "sourceError": sourceError, "lastRead": lastRead,
 		"cacheUsed": sourceErr != nil && len(cached) > 0, "total": len(chapters),
 		"downloadedCount": downloadedCount, "availableCount": len(chapters) - downloadedCount,
+		"downloadedPageCount": downloadedPageCount, "pageCountsReady": pageCountsReady,
 	})
 }
 

@@ -398,7 +398,7 @@ try {
           const response = await originalFetch(...args);
           if (requestURL.includes('/api/manga/chapters')) {
             const result = await response.clone().json();
-            const chapters = [...(result.chapters || []), {
+            const chapters = [...(result.chapters || []).map((chapter) => ({ ...chapter, pageCount: chapter.downloaded ? 42 : chapter.pageCount })), {
               id: 'chapter-2', title: 'Chapter 2', language: 'en', titleKey: 'chapter 2 lang en',
               downloaded: false, downloadable: false, queueState: 'queued',
             }, {
@@ -408,7 +408,7 @@ try {
               id: 'chapter-6', title: 'Chapter 6', language: 'id', titleKey: 'chapter 6 lang id',
               downloaded: false, downloadable: true, queueState: '',
             }];
-            return new Response(JSON.stringify({ ...result, chapters, total: chapters.length, downloadedCount: 1, availableCount: 3, sourceError: '', cacheUsed: false }), { status: response.status, headers: { 'Content-Type': 'application/json' } });
+            return new Response(JSON.stringify({ ...result, chapters, total: chapters.length, downloadedCount: 1, availableCount: 3, downloadedPageCount: 42, pageCountsReady: true, sourceError: '', cacheUsed: false }), { status: response.status, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/reader/pages') && new URL(requestURL, location.origin).searchParams.get('chapterId')) {
             const chapterId = new URL(requestURL, location.origin).searchParams.get('chapterId');
@@ -605,7 +605,9 @@ try {
       assert.match(manga, /Downloaded/, 'downloaded chapters appear in the manga list');
       assert.match(manga, /Queued/, 'queued chapter status appears beside the chapter title');
       assert.match(manga, /Read/, 'downloaded chapters have a reader link');
-      assert.match(manga, /1\s+downloaded\s+4\s+total\s+3\s+not downloaded/, 'manga list shows downloaded and total chapter counts');
+      const downloadedSummary = await browserSession.evaluate('document.querySelector(".chapterTotals")?.innerText.replace(/\\s+/g, " ").trim() || ""');
+      assert.match(downloadedSummary, /Downloaded 1\/4 chapters · 42 pages/, 'manga list shows downloaded chapter progress and total pages');
+      assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.pageCount")?.textContent || ""'), /42 pages/, 'downloaded chapter row shows its page count');
       assert.match(manga, /Queue matching/, 'manga list can queue all chapters matching its filters');
       assert.match(manga, /Filter chapters/, 'manga list can filter chapter titles');
        assert.match(manga, /Read first chapter · Chapter 1/, 'title page offers the first chapter');

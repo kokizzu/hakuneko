@@ -9,12 +9,18 @@ web-check: build
 inspect-library:
 	sh ./scripts/inspect-library.sh
 
-.PHONY: refresh-nhentai-metadata refresh-nhentai-metadata-apply
+.PHONY: refresh-nhentai-metadata refresh-nhentai-metadata-apply backfill-page-counts backfill-page-counts-apply
 refresh-nhentai-metadata:
 	go run ./cmd/refresh-nhentai-metadata
 
 refresh-nhentai-metadata-apply:
 	go run ./cmd/refresh-nhentai-metadata --apply
+
+backfill-page-counts:
+	go run ./cmd/backfill-page-counts
+
+backfill-page-counts-apply:
+	go run ./cmd/backfill-page-counts --apply
 
 .PHONY: open-local-firefox
 open-local-firefox:

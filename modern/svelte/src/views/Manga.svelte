@@ -8,7 +8,7 @@
   const mangaId = params.get('mangaId') || '';
   let bookmark = null;
   let chapters = [];
-  let chapterCounts = { total: 0, downloaded: 0, available: 0 };
+  let chapterCounts = { total: 0, downloaded: 0, available: 0, pages: 0, pagesReady: false };
   let sourceError = '';
   let cacheUsed = false;
   let error = '';
@@ -39,6 +39,8 @@
         total: result.total ?? chapters.length,
         downloaded: result.downloadedCount ?? chapters.filter((chapter) => chapter.downloaded).length,
         available: result.availableCount ?? chapters.filter((chapter) => !chapter.downloaded).length,
+        pages: result.downloadedPageCount ?? 0,
+        pagesReady: result.pageCountsReady ?? false,
       };
       sourceError = result.sourceError || '';
       cacheUsed = Boolean(result.cacheUsed);
@@ -225,8 +227,7 @@
       {/if}
     </div>
     <div class="chapterTotals" aria-label="Chapter totals">
-      <span><strong>{chapterCounts.downloaded.toLocaleString()}</strong> downloaded</span>
-      <span><strong>{chapterCounts.total.toLocaleString()}</strong> total</span>
+      <span>Downloaded <strong>{chapterCounts.downloaded.toLocaleString()}/{chapterCounts.total.toLocaleString()}</strong> chapters · {#if chapterCounts.pagesReady}<strong>{chapterCounts.pages.toLocaleString()}</strong> pages{:else}page counts pending{/if}</span>
       <span><strong>{chapterCounts.available.toLocaleString()}</strong> not downloaded</span>
       {#if firstChapter}
         <a class="primaryButton actionLink" href={chapterReaderURL(firstChapter)}>Read first chapter · {firstChapter.title}</a>
@@ -284,6 +285,7 @@
                     <span class="chapterAvailability {chapter.downloaded ? 'downloaded' : chapter.queueState || (chapter.downloadable ? 'available' : 'cached')}" title={chapter.queueError || ''}>
                       {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.downloadable ? 'Available' : 'Cached'}
                     </span>
+                    {#if chapter.downloaded && chapter.pageCount}<span class="chapterAvailability pageCount">{chapter.pageCount.toLocaleString()} pages</span>{/if}
                     {#if isLastRead(chapter)}<span class="chapterAvailability lastRead">Last read</span>{/if}
                     {#if chapter.queueError}<small class="queueInlineError" title={chapter.queueError}>{chapter.queueError}</small>{/if}
                   </div>

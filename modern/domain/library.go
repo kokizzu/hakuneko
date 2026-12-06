@@ -2,6 +2,8 @@ package domain
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -102,12 +104,24 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 				if titleKey == "" {
 					continue
 				}
+				chapterPath := filepath.Join(mangaDir, child.Name())
+				pageCount := 0
+				existing, existingErr := l.store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+				if existingErr == nil {
+					pageCount = existing.PageCount
+				} else if !errors.Is(existingErr, sql.ErrNoRows) && !errors.Is(existingErr, os.ErrNotExist) {
+					return DownloadImportReport{}, fmt.Errorf("inspect existing chapter metadata for %s: %w", chapterPath, existingErr)
+				}
+				if pageCount == 0 {
+					pageCount, _ = CountCBZPages(chapterPath)
+				}
 				entries = append(entries, model.ExistingChapter{
 					Connector: bookmark.Connector,
 					MangaID:   bookmark.MangaID,
 					TitleKey:  titleKey,
 					Title:     chapterTitle,
-					Path:      filepath.Join(mangaDir, child.Name()),
+					Path:      chapterPath,
+					PageCount: pageCount,
 				})
 			}
 		}
