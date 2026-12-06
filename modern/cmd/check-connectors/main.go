@@ -95,7 +95,7 @@ func run() error {
 				chapters, err := connector.ListChapters(requestCtx, client, bookmark)
 				if err != nil {
 					current.ChapterErrors++
-					current.Errors = append(current.Errors, fmt.Sprintf("chapter list: %s", err))
+					current.Errors = append(current.Errors, fmt.Sprintf("%s (%s): chapter list: %s", bookmark.Title, bookmark.MangaID, err))
 					cancel()
 					continue
 				}
@@ -119,12 +119,12 @@ func run() error {
 					pages, pageErr := connector.ListPages(requestCtx, client, *sample)
 					if pageErr != nil {
 						current.ImageErrors++
-						current.Errors = append(current.Errors, fmt.Sprintf("image list: %s", pageErr))
+						current.Errors = append(current.Errors, fmt.Sprintf("%s (%s): image list for %s: %s", bookmark.Title, bookmark.MangaID, sample.Title, pageErr))
 					} else if len(pages) > 0 {
 						current.ImageLists++
 					} else {
 						current.ImageErrors++
-						current.Errors = append(current.Errors, "image list: connector returned no pages")
+						current.Errors = append(current.Errors, fmt.Sprintf("%s (%s): image list for %s: connector returned no pages", bookmark.Title, bookmark.MangaID, sample.Title))
 					}
 				}
 				cancel()
