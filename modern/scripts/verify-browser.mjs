@@ -464,6 +464,12 @@ try {
           }
           if (requestURL.includes('/api/reader/pages') && new URL(requestURL, location.origin).searchParams.get('chapterId')) {
             const chapterId = new URL(requestURL, location.origin).searchParams.get('chapterId');
+            if (chapterId === 'layout-fixture') {
+              const svg = (width, height, color) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '"><rect width="100%" height="100%" fill="' + color + '"/></svg>');
+              const sizes = [[500, 720], [500, 700], [1000, 600], [500, 700], [500, 720], [500, 700]];
+              const pages = sizes.map(([width, height], index) => ({ index, url: svg(width, height, ['#a22', '#2a2', '#22a', '#aa2', '#a2a', '#2aa'][index]) }));
+              return new Response(JSON.stringify({ title: 'Reader layout fixture', live: true, pages }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
             return new Response(JSON.stringify({ title: (chapterId === 'chapter-2' ? 'Chapter 2' : 'Chapter 5') + ' live preview', live: true, pages: [{ index: 0, url: 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/reader/preview-page')) {
@@ -997,6 +1003,25 @@ try {
       })()`);
       assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).layout'), 'double-rtl', 'right-to-left double-page mode persists');
       assert.match(await browserSession.evaluate('document.body.innerText'), /Double page · right to left/);
+
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 1080, deviceScaleFactor: 1, mobile: false });
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture` });
+      await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Aligned double-page opening spread');
+      assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [0, 1], 'the first two portrait pages form the opening spread');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Standalone landscape page');
+      const landscapePage = await browserSession.evaluate(`(() => {
+        const image = document.querySelector('.readerImage');
+        const bounds = image.getBoundingClientRect();
+        return { index: Number(image.dataset.pageIndex), naturalRatio: image.naturalWidth / image.naturalHeight, renderedRatio: bounds.width / bounds.height, count: document.querySelectorAll('.readerImage').length };
+      })()`);
+      assert.equal(landscapePage.index, 2, 'the landscape page remains between the two portrait spreads');
+      assert.equal(landscapePage.count, 1, 'a landscape page is not paired or clipped beside a portrait page');
+      assert.ok(Math.abs(landscapePage.naturalRatio - landscapePage.renderedRatio) < 0.02, `landscape page keeps its full aspect ratio (${JSON.stringify(landscapePage)})`);
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Pages 4–5 of 6'), 'Double-page spread after a standalone page');
+      assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [3, 4], 'next navigation resumes with the aligned portrait pair after a standalone page');
       process.stdout.write(`${browser.name} headless overview, settings, queue search/retry, manga filters/batch queue, live preview, reader controls, and disk usage checks passed.\n`);
     } finally {
       browserSession.socket.close();

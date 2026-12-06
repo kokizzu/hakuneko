@@ -42,6 +42,33 @@ export function resolveReaderLayout(mode, pageAspectRatio, screenWidth, screenHe
   return 'double-ltr';
 }
 
+export function readerPageGroups(mode, pageAspectRatios, screenWidth, screenHeight) {
+  const groups = [];
+  for (let index = 0; index < pageAspectRatios.length;) {
+    const current = Number(pageAspectRatios[index]) || 0;
+    const next = Number(pageAspectRatios[index + 1]) || 0;
+    const layout = resolveReaderLayout(mode, current, screenWidth, screenHeight, next);
+    if ((layout === 'double-ltr' || layout === 'double-rtl') && index + 1 < pageAspectRatios.length) {
+      groups.push([index, index + 1]);
+      index += 2;
+      continue;
+    }
+    groups.push([index]);
+    index++;
+  }
+  return groups;
+}
+
+export function readerPageGroup(groups, pageIndex) {
+  return groups.find((group) => pageIndex >= group[0] && pageIndex <= group[group.length - 1]) || [];
+}
+
+export function nextReaderPageGroup(groups, pageIndex, direction) {
+  const currentGroupIndex = groups.findIndex((group) => pageIndex >= group[0] && pageIndex <= group[group.length - 1]);
+  if (currentGroupIndex < 0) return pageIndex;
+  return groups[currentGroupIndex + direction]?.[0] ?? pageIndex;
+}
+
 export function loadReaderPreferences(storage) {
   if (!storage || typeof storage.getItem !== 'function') return normalizeReaderPreferences();
   try {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveReaderLayout } from './reader-state.js';
+import { nextReaderPageGroup, readerPageGroup, readerPageGroups, resolveReaderLayout } from './reader-state.js';
 
 test('automatic layout keeps landscape pages single on a landscape screen', () => {
   assert.equal(resolveReaderLayout('auto', 0.72, 1880, 1080, 1.42), 'single');
@@ -13,4 +13,22 @@ test('automatic layout pairs only two portrait pages on a landscape screen', () 
 
 test('explicit double layout still renders a landscape page as a single page', () => {
   assert.equal(resolveReaderLayout('double-rtl', 0.72, 1880, 1080, 1.42), 'single');
+});
+
+test('double-page groups stay aligned around a standalone landscape page', () => {
+  const groups = readerPageGroups('auto', [1.42, 1.38, 0.72, 1.35, 1.4], 1880, 1080);
+  assert.deepEqual(groups, [[0, 1], [2], [3, 4]]);
+  assert.deepEqual(readerPageGroup(groups, 2), [2]);
+  assert.deepEqual(readerPageGroup(groups, 4), [3, 4]);
+  assert.equal(nextReaderPageGroup(groups, 2, 1), 3);
+  assert.equal(nextReaderPageGroup(groups, 4, 1), 4);
+  assert.equal(nextReaderPageGroup(groups, 3, -1), 2);
+});
+
+test('double-page groups do not start from an arbitrary resumed page', () => {
+  const groups = readerPageGroups('auto', [1.42, 1.38, 1.4, 1.36, 1.39, 1.4], 1880, 1080);
+  assert.deepEqual(groups, [[0, 1], [2, 3], [4, 5]]);
+  assert.deepEqual(readerPageGroup(groups, 5), [4, 5]);
+  assert.equal(nextReaderPageGroup(groups, 5, 1), 5);
+  assert.equal(nextReaderPageGroup(groups, 5, -1), 2);
 });

@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
+  import { chapterNeighborsDescending, loadReaderPreferences, nextReaderPageGroup, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
 
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
@@ -48,8 +48,7 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   function setLayout(event) {
     layout = event.currentTarget.value;
     savePreferences();
-    inspectActiveSpread(index);
-    requestAnimationFrame(checkLastPageReached);
+    inspectActiveSpread(index).then(() => requestAnimationFrame(checkLastPageReached));
   }
 
   function setPageAspectRatio(pageIndex, image) {
@@ -76,8 +75,16 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
     return loadPromise;
   }
 
-  function inspectActiveSpread(pageIndex = index) {
-    return Promise.all([inspectPageAspect(pageIndex), inspectPageAspect(pageIndex + 1)]);
+  async function inspectActiveSpread(pageIndex = index) {
+    if (livePreview) return Promise.all([inspectPageAspect(pageIndex), inspectPageAspect(pageIndex + 1)]);
+    const lastPageIndex = Math.min(pages.length - 1, pageIndex + 1);
+    for (let first = 0; first <= lastPageIndex; first += 8) {
+      const batch = [];
+      for (let current = first; current <= Math.min(lastPageIndex, first + 7); current++) {
+        batch.push(inspectPageAspect(current));
+      }
+      await Promise.all(batch);
+    }
   }
 
   function updateViewport() {
@@ -257,9 +264,9 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   }
 
   function step(delta) {
-    const stride = isDouble ? 2 : 1;
-    const target = index + (delta * stride);
+    const target = nextReaderPageGroup(pageGroups, index, delta);
     if (target < 0 || target >= pages.length) return;
+    if (target === index) return;
     index = target;
     inspectActiveSpread(index);
     saveCurrentPageImmediately();
@@ -273,13 +280,19 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   }
 
   $: activePage = pages[index];
-  $: resolvedLayout = resolveReaderLayout(layout, pageAspectRatios[index] || 0, viewportWidth, viewportHeight, pageAspectRatios[index + 1] || 0);
-  $: isDouble = resolvedLayout === 'double-ltr' || resolvedLayout === 'double-rtl';
-  $: isRightToLeft = resolvedLayout === 'double-rtl';
+  $: pageGroups = readerPageGroups(layout, pageAspectRatios, viewportWidth, viewportHeight);
+  $: activeGroup = readerPageGroup(pageGroups, index);
+  $: activePageLayout = resolveReaderLayout(layout, pageAspectRatios[index] || 0, viewportWidth, viewportHeight, pageAspectRatios[index + 1] || 0);
+  $: isScroll = activePageLayout === 'scroll';
+  $: isDouble = !isScroll && activeGroup.length === 2;
+  $: isRightToLeft = isDouble && layout === 'double-rtl';
+  $: resolvedLayout = isScroll ? 'scroll' : isDouble ? (isRightToLeft ? 'double-rtl' : 'double-ltr') : 'single';
   $: spreadPages = isDouble
-    ? (isRightToLeft ? [pages[index + 1], pages[index]] : [pages[index], pages[index + 1]]).filter(Boolean)
+    ? (isRightToLeft ? [...activeGroup].reverse() : activeGroup).map((pageIndex) => pages[pageIndex]).filter(Boolean)
     : [activePage].filter(Boolean);
-  $: visiblePageEnd = Math.min(index + (isDouble ? 2 : 1), pages.length);
+  $: visiblePageEnd = activeGroup.length ? activeGroup[activeGroup.length - 1] + 1 : Math.min(index + 1, pages.length);
+  $: previousPageIndex = nextReaderPageGroup(pageGroups, index, -1);
+  $: nextPageIndex = nextReaderPageGroup(pageGroups, index, 1);
   onMount(() => {
     const preferences = loadReaderPreferences(window.localStorage);
     pageWidth = preferences.pageWidth;
@@ -316,9 +329,9 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
     </div>
     <div class="readerToolbarSecondary">
       <div class="readerControls readerPageControls">
-        <button class="quietButton" on:click={() => step(-1)} disabled={index <= 0}>Previous page</button>
-        <button class="quietButton" on:click={() => step(1)} disabled={index + (isDouble ? 2 : 1) >= pages.length}>Next page</button>
-        <span class="readerPagePosition">{pages.length ? `${isDouble && visiblePageEnd - index > 1 ? `Pages ${index + 1}–${visiblePageEnd}` : `Page ${index + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span>
+        <button class="quietButton" on:click={() => step(-1)} disabled={previousPageIndex === index}>Previous page</button>
+        <button class="quietButton" on:click={() => step(1)} disabled={nextPageIndex === index}>Next page</button>
+        <span class="readerPagePosition">{pages.length ? `${isDouble && visiblePageEnd - activeGroup[0] > 1 ? `Pages ${activeGroup[0] + 1}–${visiblePageEnd}` : `Page ${activeGroup[0] + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span>
         <button class="quietButton" aria-label="Decrease page size" on:click={() => adjustPageWidth(-10)}>−</button>
         <span class="readerControlValue">{pageWidth}%</span>
         <button class="quietButton" aria-label="Increase page size" on:click={() => adjustPageWidth(10)}>+</button>
