@@ -4,7 +4,9 @@ import { applyRetryPlan, buildRetryPlan } from './retry-verified-failures.mjs';
 
 test('retry plan keeps only failed rows matching the exact connector and error prefix', async () => {
   const fetchImpl = async (url) => {
-    assert.match(String(url), /\/api\/queue\?/);
+    const query = new URL(String(url));
+    assert.equal(query.searchParams.get('q'), 'no page images found');
+    assert.equal(query.searchParams.get('page'), '1');
     return new Response(JSON.stringify({
       total: 3,
       items: [
@@ -24,6 +26,62 @@ test('retry plan keeps only failed rows matching the exact connector and error p
 
   assert.equal(plan.candidates.length, 1);
   assert.equal(plan.candidates[0].chapterId, '/a/1');
+});
+
+test('retry plan paginates complete matching snapshots beyond one API page', async () => {
+  const allItems = Array.from({ length: 501 }, (_, index) => ({
+    connector: 'mangahere',
+    mangaId: '/manga/alpha',
+    mangaTitle: 'Alpha',
+    chapterId: `/chapter/${index + 1}`,
+    title: `Chapter ${index + 1}`,
+    state: 'error',
+    error: `no page images found for ${index + 1}`,
+  }));
+  const fetchImpl = async (url) => {
+    const query = new URL(String(url));
+    const page = Number(query.searchParams.get('page'));
+    const offset = (page - 1) * 500;
+    return new Response(JSON.stringify({ total: allItems.length, items: allItems.slice(offset, offset + 500) }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  };
+
+  const plan = await buildRetryPlan({
+    baseURL: 'http://127.0.0.1:4077',
+    connector: 'mangahere',
+    errorPrefix: 'no page images found',
+    fetchImpl,
+  });
+
+  assert.equal(plan.queryRows, 501);
+  assert.equal(plan.candidates.length, 501);
+  assert.equal(plan.candidates[500].chapterId, '/chapter/501');
+});
+
+test('retry plan stops when the queue changes between pages', async () => {
+  let calls = 0;
+  const fetchImpl = async (url) => {
+    calls++;
+    const page = new URL(String(url)).searchParams.get('page');
+    return new Response(JSON.stringify({
+      total: page === '1' ? 501 : 500,
+      items: page === '1' ? Array.from({ length: 500 }, (_, index) => ({
+        connector: 'mangahere', mangaId: '/manga/alpha', mangaTitle: 'Alpha',
+        chapterId: `/chapter/${index + 1}`, title: `Chapter ${index + 1}`,
+        state: 'error', error: `no page images found for ${index + 1}`,
+      })) : [],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  };
+
+  await assert.rejects(buildRetryPlan({
+    baseURL: 'http://127.0.0.1:4077',
+    connector: 'mangahere',
+    errorPrefix: 'no page images found',
+    fetchImpl,
+  }), /queue query changed during pagination/);
+  assert.equal(calls, 2);
 });
 
 test('apply retries only planned chapter IDs and reports resolved queue states', async () => {
@@ -60,7 +118,6 @@ test('apply retries only planned chapter IDs and reports resolved queue states',
   assert.deepEqual(requests, ['/a/1', '/a/2']);
   assert.equal(result.retried, 1);
   assert.equal(result.alreadyMoved, 1);
-  assert.equal(result.queued, 1);
   assert.equal(result.stillFailed, 0);
-  assert.equal(result.notListed, 1);
+  assert.equal(result.noLongerFailed, 2);
 });

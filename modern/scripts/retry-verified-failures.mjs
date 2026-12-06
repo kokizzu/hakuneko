@@ -19,22 +19,32 @@ function privatePlanPath(value) {
   return path;
 }
 
-async function getQueue(baseURL, connector, fetchImpl) {
-  const url = new URL('/api/queue', baseURL);
-  url.searchParams.set('q', connector);
-  url.searchParams.set('limit', String(queueLimit));
-  const response = await fetchImpl(url, { signal: AbortSignal.timeout(20000) });
-  if (!response.ok) {
-    throw new Error(`GET /api/queue returned HTTP ${response.status}: ${await response.text()}`);
+async function getQueue(baseURL, query, fetchImpl) {
+  const items = [];
+  let expectedTotal = null;
+  for (let page = 1; expectedTotal === null || items.length < expectedTotal; page++) {
+    const url = new URL('/api/queue', baseURL);
+    url.searchParams.set('q', query);
+    url.searchParams.set('limit', String(queueLimit));
+    url.searchParams.set('page', String(page));
+    const response = await fetchImpl(url, { signal: AbortSignal.timeout(20000) });
+    if (!response.ok) {
+      throw new Error(`GET /api/queue returned HTTP ${response.status}: ${await response.text()}`);
+    }
+    const queue = await response.json();
+    if (!Number.isInteger(queue.total) || !Array.isArray(queue.items)) {
+      throw new Error('GET /api/queue returned an invalid queue shape');
+    }
+    if (expectedTotal === null) expectedTotal = queue.total;
+    else if (queue.total !== expectedTotal) throw new Error(`queue query changed during pagination (${expectedTotal} to ${queue.total}); retry planning stopped`);
+    if (items.length + queue.items.length > expectedTotal || (queue.items.length === 0 && items.length < expectedTotal)) {
+      throw new Error(`queue query returned an incomplete page ${page}; retry planning stopped`);
+    }
+    items.push(...queue.items);
   }
-  const queue = await response.json();
-  if (!Number.isInteger(queue.total) || !Array.isArray(queue.items)) {
-    throw new Error('GET /api/queue returned an invalid queue shape');
-  }
-  if (queue.total > queueLimit || queue.items.length !== queue.total) {
-    throw new Error(`connector ${connector} has ${queue.total} visible queue rows; retry planning is limited to ${queueLimit} rows for a stable snapshot`);
-  }
-  return queue.items;
+  const unique = new Set(items.map(queueKey));
+  if (unique.size !== items.length) throw new Error('queue changed during pagination and returned duplicate rows; retry planning stopped');
+  return items;
 }
 
 function queueKey(item) {
@@ -47,7 +57,7 @@ export async function buildRetryPlan({ baseURL, connector, errorPrefix, fetchImp
   errorPrefix = String(errorPrefix || '').trim();
   if (!connector || !errorPrefix) throw new Error('connector and error prefix are required');
 
-  const items = await getQueue(baseURL, connector, fetchImpl);
+  const items = await getQueue(baseURL, errorPrefix, fetchImpl);
   const candidates = items
     .filter((item) => item.connector === connector && item.state === 'error' && String(item.error || '').startsWith(errorPrefix))
     .map(({ connector: itemConnector, mangaId, mangaTitle, chapterId, title, language, error, updatedAt }) => ({
@@ -113,20 +123,14 @@ export async function applyRetryPlan({ baseURL, plan, fetchImpl = fetch }) {
     }
   }
 
-  const currentItems = await getQueue(baseURL, plan.connector, fetchImpl);
+  const currentItems = await getQueue(baseURL, plan.errorPrefix, fetchImpl);
   const currentByKey = new Map(currentItems.map((item) => [queueKey(item), item]));
-  let queued = 0;
-  let downloading = 0;
   let stillFailed = 0;
-  let notListed = 0;
   for (const candidate of plan.candidates) {
     const current = currentByKey.get(queueKey(candidate));
-    if (!current) notListed++;
-    else if (current.state === 'queued') queued++;
-    else if (current.state === 'downloading') downloading++;
-    else if (current.state === 'error') stillFailed++;
+    if (current?.state === 'error' && String(current.error || '').startsWith(plan.errorPrefix)) stillFailed++;
   }
-  return { selected: plan.candidates.length, retried, alreadyMoved, queued, downloading, stillFailed, notListed };
+  return { selected: plan.candidates.length, retried, alreadyMoved, stillFailed, noLongerFailed: plan.candidates.length - stillFailed };
 }
 
 async function main(args) {
