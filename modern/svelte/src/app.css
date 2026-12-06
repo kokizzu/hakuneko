@@ -283,6 +283,7 @@ td code { color: #8391a2; font-size: 10px; }
 .retryButton { margin-left: 5px; padding: 3px 6px; font-size: 9px; }
 .queueFooter { padding: 7px 0 0; }
 .usageCell { color: #9aa7b7; font-size: 10px; white-space: nowrap; }
+.downloadedPageCount { display: block; color: #aebde0; font-size: 9px; white-space: normal; }
 .queueInlineError { display: block; max-width: 100%; overflow: hidden; color: #cf9999; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .chapterAvailability.queued, .chapterAvailability.downloading { color: #a7c7ea; }
 .chapterAvailability.error { color: #e3a7a7; }

@@ -146,8 +146,10 @@ type CachedBookmarkChapter struct {
 }
 
 type DownloadedUsage struct {
-	Bytes    int64 `json:"bytes"`
-	Chapters int   `json:"chapters"`
+	Bytes               int64 `json:"bytes"`
+	Chapters            int   `json:"chapters"`
+	Pages               int   `json:"pages"`
+	PageCountedChapters int   `json:"pageCountedChapters"`
 }
 
 func Open(path string) (*Store, error) {

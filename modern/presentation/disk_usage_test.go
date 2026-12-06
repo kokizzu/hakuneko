@@ -2,12 +2,50 @@ package presentation
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 )
+
+func TestRefreshDownloadUsageAggregatesPageCounts(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	for _, chapter := range []struct {
+		key      string
+		pages    int
+		contents string
+	}{{key: "chapter-1", pages: 3, contents: "first"}, {key: "chapter-2", contents: "second"}} {
+		chapterPath := filepath.Join(root, chapter.key+".cbz")
+		if err := os.WriteFile(chapterPath, []byte(chapter.contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+			Connector: bookmark.Connector, MangaID: bookmark.MangaID,
+			TitleKey: chapter.key, Title: chapter.key, Path: chapterPath, PageCount: chapter.pages,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	server := &Server{store: store, downloadDir: root}
+	server.refreshDownloadUsage()
+	usage := server.diskUsage.byTitle[downloadUsageKey(bookmark.Connector, bookmark.MangaID)]
+	if usage.Chapters != 2 || usage.Pages != 3 || usage.PageCountedChapters != 1 {
+		t.Fatalf("downloaded usage = %+v; want two chapters, three pages, one counted chapter", usage)
+	}
+}
 
 func TestDownloadUsageReturnsCachedSnapshotWhileRefreshIsInFlight(t *testing.T) {
 	server := &Server{}

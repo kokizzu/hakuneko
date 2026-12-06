@@ -504,7 +504,10 @@
               </td>
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>
               <td class="sourceIdCell"><code>{row.mangaId}</code></td>
-              <td class="usageCell">{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters</td>
+              <td class="usageCell">
+                <span>{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters</span>
+                {#if row.downloadedChapters}<small class="downloadedPageCount">{(row.downloadedPages || 0).toLocaleString()} pages{#if !row.pageCountsReady} · {row.pendingPageCounts.toLocaleString()} page counts pending{/if}</small>{/if}
+              </td>
               <td class="usageCell">{formatBytes(row.downloadedBytes)}</td>
               <td class="dateCell">{formatDateTime(row.lastDownloadedAt) || '—'}</td>
               <td class="bookmarkActions"><button class="quietButton" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button></td>

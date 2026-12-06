@@ -589,8 +589,9 @@ try {
 		assert.equal(await browserSession.evaluate('document.querySelector(".queueTable tbody tr:last-child .queueState")?.textContent.trim()'), 'queued', 'failed queue item can be retried');
 
       await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html` });
-      const bookmarks = await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Bookmarks');
+      const bookmarks = await waitForBody(browserSession, (body) => body.includes('Manga Alpha') && body.includes('2 pages'), 'Bookmarks with downloaded page total');
       assert.match(bookmarks, /Manga Alpha/, 'bookmark title is rendered as a manga link');
+      assert.match(bookmarks, /2 pages/, 'bookmark rows show the total downloaded pages');
       assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("[aria-label=\\"Filter by download status\\"] option")).some((option) => option.value === "none" && option.textContent.trim() === "Not downloaded")'), true, 'bookmarks offer a Not downloaded filter');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".pager").length'), 2, 'bookmarks have pagination controls above and below the table');
       assert.match(bookmarks, /20\d{2}-\d{2}-\d{2}/, 'bookmark dates use YYYY-MM-DD');

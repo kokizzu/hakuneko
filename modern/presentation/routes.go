@@ -348,9 +348,16 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 	}
 	for index := range allItems {
 		item := &allItems[index]
+		item.PageCountsReady = diskUsage.DownloadedReady
 		if measured, found := usage[downloadUsageKey(item.Connector, item.MangaID)]; found {
 			item.DownloadedBytes = measured.Bytes
 			item.DownloadedChapters = measured.Chapters
+			item.DownloadedPages = measured.Pages
+			item.PendingPageCounts = measured.Chapters - measured.PageCountedChapters
+			if item.PendingPageCounts < 0 {
+				item.PendingPageCounts = 0
+			}
+			item.PageCountsReady = diskUsage.DownloadedReady && item.PendingPageCounts == 0
 		}
 		key := downloadUsageKey(item.Connector, item.MangaID)
 		item.KnownChapters = knownCounts[key]

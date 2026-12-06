@@ -144,6 +144,10 @@ func (s *Server) refreshDownloadUsage() {
 		usage := byTitle[key]
 		usage.Bytes += bytes
 		usage.Chapters++
+		if file.PageCount > 0 {
+			usage.Pages += file.PageCount
+			usage.PageCountedChapters++
+		}
 		byTitle[key] = usage
 		if file.TitleKey != "" {
 			if byChapter[key] == nil {

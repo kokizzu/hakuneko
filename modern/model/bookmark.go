@@ -20,6 +20,9 @@ type Bookmark struct {
 	LastDownloadedAt   *time.Time `json:"lastDownloadedAt,omitempty"`
 	DownloadedBytes    int64      `json:"downloadedBytes"`
 	DownloadedChapters int        `json:"downloadedChapters"`
+	DownloadedPages    int        `json:"downloadedPages"`
+	PendingPageCounts  int        `json:"pendingPageCounts"`
+	PageCountsReady    bool       `json:"pageCountsReady"`
 	KnownChapters      int        `json:"knownChapters"`
 	FullyDownloaded    bool       `json:"fullyDownloaded"`
 	LastReadChapter    string     `json:"lastReadChapter,omitempty"`

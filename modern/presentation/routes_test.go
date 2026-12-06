@@ -392,8 +392,8 @@ func TestBookmarkDownloadFiltersRequireMatchingCachedChapterFiles(t *testing.T) 
 		loadedAt: time.Now(),
 		report:   diskUsageReport{DownloadedReady: true},
 		byTitle: map[string]model.DownloadedUsage{
-			downloadUsageKey("fixture", "alpha"): {Bytes: 200, Chapters: 2},
-			downloadUsageKey("fixture", "beta"):  {Bytes: 100, Chapters: 2},
+			downloadUsageKey("fixture", "alpha"): {Bytes: 200, Chapters: 2, Pages: 42, PageCountedChapters: 2},
+			downloadUsageKey("fixture", "beta"):  {Bytes: 100, Chapters: 2, Pages: 13, PageCountedChapters: 1},
 		},
 		byChapter: map[string]map[string]struct{}{
 			downloadUsageKey("fixture", "alpha"): {
@@ -433,9 +433,15 @@ func TestBookmarkDownloadFiltersRequireMatchingCachedChapterFiles(t *testing.T) 
 	if full.Total != 1 || len(full.Items) != 1 || full.Items[0].MangaID != "alpha" || !full.Items[0].FullyDownloaded {
 		t.Fatalf("fully downloaded results = %+v, want only Alpha with exact chapter-key coverage", full)
 	}
+	if item := full.Items[0]; item.DownloadedPages != 42 || item.PendingPageCounts != 0 || !item.PageCountsReady {
+		t.Fatalf("Alpha page totals = %d pages, %d pending, ready=%v; want 42 pages and complete counts", item.DownloadedPages, item.PendingPageCounts, item.PageCountsReady)
+	}
 	partial := request("/api/bookmarks?downloaded=some&sort=size&direction=desc")
 	if partial.Total != 2 || len(partial.Items) != 2 || partial.Items[0].MangaID != "alpha" || partial.Items[1].MangaID != "beta" {
 		t.Fatalf("downloaded results = %+v, want Alpha then Beta by measured bytes", partial)
+	}
+	if item := partial.Items[1]; item.DownloadedPages != 13 || item.PendingPageCounts != 1 || item.PageCountsReady {
+		t.Fatalf("Beta page totals = %d pages, %d pending, ready=%v; want 13 counted pages and one pending count", item.DownloadedPages, item.PendingPageCounts, item.PageCountsReady)
 	}
 	notDownloaded := request("/api/bookmarks?downloaded=none")
 	if notDownloaded.Total != 1 || len(notDownloaded.Items) != 1 || notDownloaded.Items[0].MangaID != "gamma" {
