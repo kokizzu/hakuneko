@@ -696,7 +696,7 @@ func TestMangaFreakAdapterReadsLazyLoadedImageTags(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = fmt.Fprint(w, `<div class="read_image"><img class="mySlides" data-src="/img/1.webp"><img class="mySlides" src="/img/2.webp"></div>`)
+		_, _ = fmt.Fprint(w, `<div class="read_image"><div class="mySlides fade"><img id="gohere" src="/img/1.webp"></div><div class="mySlides fade"><img id="gohere" src="/img/2.webp"></div></div>`)
 	}))
 	defer server.Close()
 
@@ -828,6 +828,26 @@ func TestMangaRawAdapterDetectsChapterLanguage(t *testing.T) {
 	}
 	if len(chapters) != 3 || chapters[0].Language != "en" || chapters[1].Language != "id" || chapters[2].Language != "ja" {
 		t.Fatalf("chapters = %+v", chapters)
+	}
+}
+
+func TestMangaRawAdapterReadsCurrentMgekoImageMarkup(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chapter/11" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<section class="page-in content-wrap"><div id="chapter-reader"><img class="mgr-page" src="https://cdn.example/0.jpg"><img class="mgr-page" src="https://cdn.example/1.jpg"></div></section>`)
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "mangaraw", base: server.URL, kind: "mangaraw"}
+	pages, err := connector.ListPages(context.Background(), server.Client(), Chapter{ID: server.URL + "/chapter/11"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0].URL != "https://cdn.example/0.jpg" || pages[1].URL != "https://cdn.example/1.jpg" {
+		t.Fatalf("pages = %+v", pages)
 	}
 }
 

@@ -1,4 +1,5 @@
 const listenAddress = process.env.HAKUNEKO_ADDR ?? '127.0.0.1:4077';
+const failureSearch = process.env.HAKUNEKO_FAILURE_SEARCH?.trim() || 'no page images found';
 const response = await fetch(`http://${listenAddress}/api/status`, { signal: AbortSignal.timeout(20000) });
 if (!response.ok) {
   const body = await response.text();
@@ -11,7 +12,7 @@ if (!queueResponse.ok) {
   throw new Error(`HakuNeko returned HTTP ${queueResponse.status} from /api/queue: ${body}`);
 }
 const queue = await queueResponse.json();
-const noImageFailuresResponse = await fetch(`http://${listenAddress}/api/queue?q=${encodeURIComponent('no page images found')}&limit=20`, { signal: AbortSignal.timeout(20000) });
+const noImageFailuresResponse = await fetch(`http://${listenAddress}/api/queue?q=${encodeURIComponent(failureSearch)}&limit=20`, { signal: AbortSignal.timeout(20000) });
 if (!noImageFailuresResponse.ok) {
   const body = await noImageFailuresResponse.text();
   throw new Error(`HakuNeko returned HTTP ${noImageFailuresResponse.status} from /api/queue error search: ${body}`);
@@ -52,8 +53,9 @@ console.log(JSON.stringify({
     maxConcurrentDownloads,
   },
   noImageFailures: {
+    query: failureSearch,
     total: noImageFailures.total,
-    recent: (noImageFailures.items || []).slice(0, 10).map(({ connector, mangaTitle, chapterTitle, error, updatedAt }) => ({ connector, mangaTitle, chapterTitle, error, updatedAt })),
+    recent: (noImageFailures.items || []).slice(0, 10).map(({ connector, mangaId, mangaTitle, chapterId, chapterTitle, error, updatedAt }) => ({ connector, mangaId, mangaTitle, chapterId, chapterTitle, error, updatedAt })),
   },
   scannerAvailable: status.scannerAvailable,
   scannerCoverage: status.scannerCoverage,

@@ -267,13 +267,17 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		})
 	case "mangafreak":
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
-			return node.Type == html.ElementNode && (node.DataAtom == atom.Img || node.DataAtom == atom.Source) && hasAncestorClass(node, "read_image") && hasClass(node, "mySlides")
+			return node.Type == html.ElementNode && (node.DataAtom == atom.Img || node.DataAtom == atom.Source) && hasAncestorClass(node, "read_image") && (hasClass(node, "mySlides") || hasAncestorClass(node, "mySlides"))
 		})
 	case "mangareader":
 		return mangaReaderPages(ctx, client, chapter.ID)
 	case "mangaraw":
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
-			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasAncestorClass(node, "page-in") && hasAncestorName(node, "section")
+			if node.Type != html.ElementNode {
+				return false
+			}
+			return (node.DataAtom == atom.Img && hasClass(node, "mgr-page") && hasAncestorID(node, "chapter-reader")) ||
+				(node.DataAtom == atom.Source && hasAncestorClass(node, "page-in") && hasAncestorName(node, "section"))
 		})
 	case "asura":
 		return asuraPages(ctx, client, c.base, chapter.ID)

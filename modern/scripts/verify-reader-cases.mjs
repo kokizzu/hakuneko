@@ -1,5 +1,13 @@
 const base = process.env.HAKUNEKO_BASE_URL || 'http://127.0.0.1:4077';
-const galleryIDs = ['100602', '100079', '102110', '140791'];
+const connectorProbe = {
+  connector: (process.env.HAKUNEKO_READER_CONNECTOR || '').trim(),
+  mangaId: (process.env.HAKUNEKO_READER_MANGA_ID || '').trim(),
+  chapterId: (process.env.HAKUNEKO_READER_CHAPTER_ID || '').trim(),
+};
+const galleryIDs = connectorProbe.connector ? [] : ['100602', '100079', '102110', '140791'];
+if (connectorProbe.connector && (!connectorProbe.mangaId || !connectorProbe.chapterId)) {
+  throw new Error('connector reader probe requires HAKUNEKO_READER_MANGA_ID and HAKUNEKO_READER_CHAPTER_ID');
+}
 
 async function get(path) {
   return fetch(new URL(path, base), { signal: AbortSignal.timeout(45000) });
@@ -41,6 +49,25 @@ for (const galleryID of galleryIDs) {
   }
   await image.body?.cancel();
   results.push({ galleryID, title: result.title, pages: result.pages.length, firstPage: image.status });
+}
+
+if (connectorProbe.connector) {
+  const query = new URLSearchParams(connectorProbe);
+  const pagesResponse = await get(`/api/reader/pages?${query}`);
+  const result = await pagesResponse.json().catch(() => ({}));
+  if (!pagesResponse.ok) {
+    throw new Error(`${connectorProbe.connector}: reader pages returned HTTP ${pagesResponse.status}: ${result.message || 'unknown error'}`);
+  }
+  if (!Array.isArray(result.pages) || !result.pages.length) {
+    throw new Error(`${connectorProbe.connector}: ${connectorProbe.chapterId} returned no reader pages`);
+  }
+  const pageQuery = new URLSearchParams({ ...connectorProbe, index: '0' });
+  const pageResponse = await get(`/api/reader/preview-page?${pageQuery}`);
+  if (!pageResponse.ok || !pageResponse.headers.get('content-type')?.startsWith('image/')) {
+    throw new Error(`${connectorProbe.connector}: first live page returned HTTP ${pageResponse.status} (${pageResponse.headers.get('content-type') || 'no content type'})`);
+  }
+  await pageResponse.body?.cancel();
+  results.push({ connector: connectorProbe.connector, mangaId: connectorProbe.mangaId, chapterId: connectorProbe.chapterId, title: result.title, pages: result.pages.length, firstPage: pageResponse.status });
 }
 
 console.log(JSON.stringify({ base, verified: results }, null, 2));
