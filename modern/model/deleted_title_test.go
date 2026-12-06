@@ -39,11 +39,12 @@ func TestRemoveBookmarkPersistsReadDeletionAndBlocksReimport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deleted, paths, err := store.RemoveBookmark(ctx, "fixture", "alpha")
+	reason := "Finished reading and clearing the local copy"
+	deleted, paths, err := store.RemoveBookmarkWithReason(ctx, "fixture", "alpha", reason)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if deleted.Title != "Manga Alpha" || !deleted.WasRead || deleted.LastReadChapter != "Chapter 7" {
+	if deleted.Title != "Manga Alpha" || !deleted.WasRead || deleted.LastReadChapter != "Chapter 7" || deleted.Reason != reason {
 		t.Fatalf("deleted title = %+v; expected title and last-read context", deleted)
 	}
 	if deleted.DeletedAt.IsZero() || time.Since(deleted.DeletedAt) > time.Minute {
@@ -60,7 +61,7 @@ func TestRemoveBookmarkPersistsReadDeletionAndBlocksReimport(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("GetDeletedTitle() = %+v, %v, %v; want persisted record", blocked, found, err)
 	}
-	if !blocked.WasRead || blocked.Title != "Manga Alpha" || !strings.Contains(blocked.WarningAt(time.Now().UTC()), "already read") {
+	if !blocked.WasRead || blocked.Title != "Manga Alpha" || blocked.Reason != reason || !strings.Contains(blocked.WarningAt(time.Now().UTC()), reason) || !strings.Contains(blocked.WarningAt(time.Now().UTC()), "already read") {
 		t.Fatalf("deletion warning does not include read state: %q", blocked.WarningAt(time.Now().UTC()))
 	}
 	if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err == nil {

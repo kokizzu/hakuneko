@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -36,8 +37,9 @@ func (s *Server) removeBookmark(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "bookmark removal request exceeds the 2 MiB limit")
 	}
 	var request struct {
-		Connector    string   `json:"connector"`
-		MangaID      string   `json:"mangaId"`
+		Connector     string   `json:"connector"`
+		MangaID       string   `json:"mangaId"`
+		Reason        string   `json:"reason"`
 		ExpectedFiles []string `json:"expectedFiles"`
 	}
 	if err := c.BodyParser(&request); err != nil {
@@ -46,12 +48,19 @@ func (s *Server) removeBookmark(c *fiber.Ctx) error {
 	if request.Connector == "" || request.MangaID == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "connector and mangaId are required")
 	}
+	request.Reason = strings.TrimSpace(request.Reason)
+	if request.Reason == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "a reason is required before deleting a bookmark")
+	}
+	if len(request.Reason) > 1000 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "deletion reason must be 1000 characters or fewer")
+	}
 	if len(request.ExpectedFiles) > 10000 {
 		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "a single title cannot remove more than 10000 chapter files")
 	}
 	ctx, cancel := context.WithTimeout(c.Context(), 2*time.Minute)
 	defer cancel()
-	deleted, cleanupErrors, err := s.scanner.RemoveBookmark(ctx, request.Connector, request.MangaID, request.ExpectedFiles)
+	deleted, cleanupErrors, err := s.scanner.RemoveBookmarkWithReason(ctx, request.Connector, request.MangaID, request.ExpectedFiles, request.Reason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
 	}
@@ -59,13 +68,14 @@ func (s *Server) removeBookmark(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusConflict, err.Error())
 	}
 	return c.JSON(fiber.Map{
-		"deleted":        true,
-		"title":          deleted.Title,
-		"deletedAt":      deleted.DeletedAt,
-		"wasRead":        deleted.WasRead,
-		"warning":        deleted.WarningAt(time.Now().UTC()),
+		"deleted":         true,
+		"title":           deleted.Title,
+		"deletedAt":       deleted.DeletedAt,
+		"reason":          deleted.Reason,
+		"wasRead":         deleted.WasRead,
+		"warning":         deleted.WarningAt(time.Now().UTC()),
 		"deletedChapters": deleted.DownloadedChapters,
-		"cleanupErrors":  cleanupErrors,
+		"cleanupErrors":   cleanupErrors,
 	})
 }
 

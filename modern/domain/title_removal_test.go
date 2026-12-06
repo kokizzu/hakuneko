@@ -52,14 +52,15 @@ func TestRemoveBookmarkDeletesPreviewedFilesAndBlocksFutureQueue(t *testing.T) {
 		t.Fatalf("preview = %+v, %v; expected one exact file %s", preview, paths, chapterPath)
 	}
 
-	deleted, cleanupErrors, err := scanner.RemoveBookmark(ctx, "fixture", "alpha", paths)
+	reason := "Finished reading and clearing the local copy"
+	deleted, cleanupErrors, err := scanner.RemoveBookmarkWithReason(ctx, "fixture", "alpha", paths, reason)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(cleanupErrors) != 0 {
 		t.Fatalf("cleanup errors = %v", cleanupErrors)
 	}
-	if deleted.Title != bookmark.Title || !deleted.WasRead || deleted.LastReadChapter != "Chapter 7" || deleted.DeletedAt.IsZero() {
+	if deleted.Title != bookmark.Title || !deleted.WasRead || deleted.LastReadChapter != "Chapter 7" || deleted.Reason != reason || deleted.DeletedAt.IsZero() {
 		t.Fatalf("deletion record = %+v", deleted)
 	}
 	if _, err := os.Stat(chapterPath); !errors.Is(err, os.ErrNotExist) {

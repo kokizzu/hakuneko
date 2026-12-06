@@ -46,6 +46,10 @@ func (s *Scanner) previewBookmarkRemovalLocked(ctx context.Context, connector, m
 // The persisted deletion record is written before files are cleaned up, so an
 // interrupted cleanup still cannot cause the automatic scanner to re-download it.
 func (s *Scanner) RemoveBookmark(ctx context.Context, connector, mangaID string, expectedPaths []string) (model.DeletedTitle, []string, error) {
+	return s.RemoveBookmarkWithReason(ctx, connector, mangaID, expectedPaths, "")
+}
+
+func (s *Scanner) RemoveBookmarkWithReason(ctx context.Context, connector, mangaID string, expectedPaths []string, reason string) (model.DeletedTitle, []string, error) {
 	s.downloadMu.Lock()
 	defer s.downloadMu.Unlock()
 
@@ -61,7 +65,7 @@ func (s *Scanner) RemoveBookmark(ctx context.Context, connector, mangaID string,
 		return model.DeletedTitle{}, nil, errors.New("download files changed after the removal preview; review a fresh preview before deleting")
 	}
 
-	deleted, paths, err := s.store.RemoveBookmark(ctx, connector, mangaID)
+	deleted, paths, err := s.store.RemoveBookmarkWithReason(ctx, connector, mangaID, reason)
 	if err != nil {
 		return model.DeletedTitle{}, nil, err
 	}

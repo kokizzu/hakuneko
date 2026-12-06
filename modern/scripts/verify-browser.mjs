@@ -806,6 +806,12 @@ try {
 
         await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
         await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Manga return-navigation fixture');
+        assert.match(await browserSession.bodyText(), /Unbookmark \+ delete this title/, 'manga page exposes title removal');
+        await browserSession.evaluate(`document.querySelector('.mangaTitleRemoval .dangerButton').click()`);
+        await waitForBody(browserSession, (body) => body.includes('Unbookmark and delete Manga Alpha'), 'Manga title-removal review');
+        assert.equal(await browserSession.evaluate('document.querySelector("#mangaRemovalReason")?.maxLength'), 1000, 'manga removal reason field is shown and limited to 1000 characters');
+        assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll(".removalActions .dangerButton")).find((button) => button.textContent.includes("Unbookmark"))?.disabled'), true, 'removal stays disabled until a reason is entered');
+        await browserSession.evaluate(`document.querySelector('.removalActions .quietButton').click()`);
         const yourLibraryHref = await browserSession.evaluate('document.querySelector(".eyebrow .textLink")?.getAttribute("href") || ""');
         assert.equal(yourLibraryHref, '/bookmarks.html', 'Your library link stays clean and view state is stored locally');
         const yourLibraryState = JSON.parse(await browserSession.evaluate('localStorage.getItem("hakuneko:bookmark-view:v1") || "{}"'));

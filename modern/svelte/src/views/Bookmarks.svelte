@@ -19,6 +19,7 @@
   let importReport = null;
   let importError = '';
   let removalPreview = null;
+  let removalReason = '';
   let removalBusy = false;
   let removalError = '';
   let removalNotice = '';
@@ -167,6 +168,7 @@
     removalBusy = true;
     removalError = '';
     removalNotice = '';
+    removalReason = '';
     try {
       const params = new URLSearchParams({ connector: row.connector, mangaId: row.mangaId });
       const response = await fetch(`/api/bookmarks/removal-preview?${params}`);
@@ -192,6 +194,7 @@
           connector: removalPreview.connector,
           mangaId: removalPreview.mangaId,
           expectedFiles: removalPreview.files || [],
+          reason: removalReason.trim(),
         }),
       });
       const result = await response.json().catch(() => ({}));
@@ -200,6 +203,7 @@
         ? `${result.warning} Some files could not be deleted: ${result.cleanupErrors.join('; ')}`
         : result.warning;
       removalPreview = null;
+      removalReason = '';
       await Promise.all([loadSources(), load()]);
     } catch (cause) {
       removalError = cause.message || String(cause);
@@ -228,6 +232,7 @@
         ? `${result.message} Some files could not be deleted: ${result.cleanupErrors.join('; ')}`
         : result.message;
       removalPreview = null;
+      removalReason = '';
       await Promise.all([loadSources(), load()]);
     } catch (cause) {
       removalError = cause.message || String(cause);
@@ -524,11 +529,13 @@
         {:else}
           <p class="smallMuted">No downloaded chapter files are recorded for this title.</p>
         {/if}
+        <label class="removalReasonField" for="bookmarkRemovalReason">Reason for deleting this title (saved with the deletion record)</label>
+        <textarea id="bookmarkRemovalReason" bind:value={removalReason} maxlength="1000" rows="3" placeholder="For example: finished reading; no longer want to keep it"></textarea>
         {#if removalError}<div class="alert error" role="alert">{removalError}</div>{/if}
         <div class="removalActions">
-          <button class="quietButton" on:click={() => { removalPreview = null; removalError = ''; }} disabled={removalBusy}>Cancel</button>
+          <button class="quietButton" on:click={() => { removalPreview = null; removalError = ''; removalReason = ''; }} disabled={removalBusy}>Cancel</button>
           <button class="quietButton" on:click={deleteDownloadsOnly} disabled={removalBusy}>{removalBusy ? 'Deleting…' : 'Delete files only · keep bookmarked'}</button>
-          <button class="dangerButton" on:click={removeBookmarkAndFiles} disabled={removalBusy}>{removalBusy ? 'Removing…' : 'Unbookmark + delete files'}</button>
+          <button class="dangerButton" on:click={removeBookmarkAndFiles} disabled={removalBusy || !removalReason.trim()}>{removalBusy ? 'Removing…' : 'Unbookmark + delete files'}</button>
         </div>
       </div>
     </div>

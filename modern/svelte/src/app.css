@@ -336,6 +336,7 @@ td code { color: #8391a2; font-size: 10px; }
 .mangaChapterSummary, .mangaHeadingActions { align-items: center; display: flex; flex-wrap: wrap; gap: .35rem .9rem; min-width: 0; }
 .mangaPageHeading .mangaHeadingActions { gap: .45rem; }
 .mangaPageHeading .mangaHeadingActions .actionLink { max-width: 100%; overflow-wrap: anywhere; }
+.mangaTitleRemoval { margin-top: .55rem; }
 .mangaTagPill { background: #232b36; border: 1px solid #354150; border-radius: 999px; color: #bac7d7; font-size: .72rem; line-height: 1.25; padding: .16rem .48rem; }
 .mangaBookmarkTags { color: var(--muted); display: block; font-size: .7rem; line-height: 1.35; margin-top: .2rem; }
 .bookmarkActions { padding-bottom: 2px; padding-top: 2px; white-space: nowrap; }
@@ -345,6 +346,8 @@ td code { color: #8391a2; font-size: 10px; }
 .removalFileList { background: #111720; border: 1px solid #303b49; border-radius: 8px; max-height: 34vh; overflow: auto; padding: .45rem .75rem .45rem 2rem; }
 .removalFileList li { margin: .25rem 0; overflow-wrap: anywhere; }
 .removalActions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; margin-top: .8rem; }
+.removalReasonField { display: block; font-weight: 600; margin: .7rem 0 .35rem; }
+.removalDialog textarea { box-sizing: border-box; min-height: 5rem; width: 100%; }
 .dangerButton { background: #66252b; border: 1px solid #9f454e; border-radius: 8px; color: #fff; cursor: pointer; font: inherit; font-weight: 650; padding: .52rem .72rem; }
 .dangerButton:disabled { cursor: wait; opacity: .6; }
 .removalNotice { background: #24372f; border: 1px solid #3e6954; color: #c5e5d1; }

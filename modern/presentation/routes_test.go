@@ -238,7 +238,7 @@ func TestBookmarkRemovalAPIPreviewsAndDeletesOnlySelectedFiles(t *testing.T) {
 		t.Fatalf("removal preview files = %v; want exactly %s", preview.Files, chapterPath)
 	}
 	requestBody, err := json.Marshal(map[string]any{
-		"connector": "fixture", "mangaId": "alpha", "expectedFiles": preview.Files,
+		"connector": "fixture", "mangaId": "alpha", "expectedFiles": preview.Files, "reason": "Already read; removing it from my library",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -256,8 +256,65 @@ func TestBookmarkRemovalAPIPreviewsAndDeletesOnlySelectedFiles(t *testing.T) {
 	if _, err := os.Stat(chapterPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("previewed chapter still exists; stat error = %v", err)
 	}
-	if _, found, err := store.GetDeletedTitle(ctx, "fixture", "alpha"); err != nil || !found {
+	if deleted, found, err := store.GetDeletedTitle(ctx, "fixture", "alpha"); err != nil || !found || deleted.Reason != "Already read; removing it from my library" {
 		t.Fatalf("removal did not persist deletion record; found=%v error=%v", found, err)
+	}
+}
+
+func TestBookmarkRemovalRequiresAReasonBeforeDeleting(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Manga Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	downloadDir := filepath.Join(root, "downloads")
+	chapterPath := filepath.Join(downloadDir, "Manga Alpha", "Chapter 1.cbz")
+	if err := os.MkdirAll(filepath.Dir(chapterPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chapterPath, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: "fixture", MangaID: "alpha", TitleKey: "chapter-1", Title: "Chapter 1", Path: chapterPath}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := domain.NewScanner(store, downloadDir, false, ".cbz")
+	app := New(store, domain.NewLibrary(store, "legacy.json"), scanner, downloadDir, filepath.Join(root, "library.sqlite"), root).App()
+	previewRequest := httptest.NewRequest("GET", "/api/bookmarks/removal-preview?connector=fixture&mangaId=alpha", nil)
+	previewResponse, err := app.Test(previewRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preview struct {
+		Files []string `json:"files"`
+	}
+	if err := json.NewDecoder(previewResponse.Body).Decode(&preview); err != nil {
+		t.Fatal(err)
+	}
+	requestBody, err := json.Marshal(map[string]any{"connector": "fixture", "mangaId": "alpha", "expectedFiles": preview.Files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	removeRequest := httptest.NewRequest("DELETE", "/api/bookmarks", strings.NewReader(string(requestBody)))
+	removeRequest.Header.Set("Content-Type", "application/json")
+	removeResponse, err := app.Test(removeRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removeResponse.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty-reason removal status = %d; want %d", removeResponse.StatusCode, http.StatusBadRequest)
+	}
+	if _, err := store.GetBookmark(ctx, "fixture", "alpha"); err != nil {
+		t.Fatalf("bookmark was removed without a reason: %v", err)
+	}
+	if _, err := os.Stat(chapterPath); err != nil {
+		t.Fatalf("file was removed without a reason: %v", err)
 	}
 }
 

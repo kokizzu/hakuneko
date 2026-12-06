@@ -140,6 +140,44 @@ PRIMARY KEY (connector,manga_id,title_key))`); err != nil {
 	}
 }
 
+func TestMigrateExistingDeletedTitlesAddsReason(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE deleted_titles (
+connector TEXT NOT NULL,
+manga_id TEXT NOT NULL,
+title TEXT NOT NULL,
+deleted_at INTEGER NOT NULL,
+was_read INTEGER NOT NULL DEFAULT 0,
+last_read_chapter TEXT NOT NULL DEFAULT '',
+last_read_at INTEGER,
+downloaded_chapters INTEGER NOT NULL DEFAULT 0,
+PRIMARY KEY (connector,manga_id));
+INSERT INTO deleted_titles(connector,manga_id,title,deleted_at) VALUES('fixture','alpha','Manga Alpha',1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	var reason string
+	if err := store.db.QueryRow(`SELECT reason FROM deleted_titles WHERE connector='fixture' AND manga_id='alpha'`).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "" {
+		t.Fatalf("migrated reason = %q; want the empty legacy default", reason)
+	}
+}
+
 func TestReadingProgressKeepsStartedAndReadDistinct(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(t.TempDir() + "/library.sqlite")

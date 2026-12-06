@@ -25,6 +25,11 @@
   let lastReadMarker = null;
   let progressError = '';
   let progressSaving = false;
+  let removalPreview = null;
+  let removalReason = '';
+  let removalBusy = false;
+  let removalError = '';
+  let removalNotice = '';
 
   async function load() {
     loading = true;
@@ -206,6 +211,57 @@
     }
   }
 
+  async function previewTitleRemoval() {
+    removalBusy = true;
+    removalError = '';
+    removalNotice = '';
+    removalReason = '';
+    try {
+      const query = new URLSearchParams({ connector, mangaId });
+      const response = await fetch(`/api/bookmarks/removal-preview?${query}`);
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Removal preview failed (${response.status})`);
+      removalPreview = result;
+    } catch (cause) {
+      removalError = cause.message || String(cause);
+    } finally {
+      removalBusy = false;
+    }
+  }
+
+  async function removeTitleAndFiles() {
+    if (!removalPreview || removalBusy || !removalReason.trim()) return;
+    removalBusy = true;
+    removalError = '';
+    try {
+      const response = await fetch('/api/bookmarks', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          connector: removalPreview.connector,
+          mangaId: removalPreview.mangaId,
+          expectedFiles: removalPreview.files || [],
+          reason: removalReason.trim(),
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Removal failed (${response.status})`);
+      removalNotice = result.cleanupErrors?.length
+        ? `${result.warning} Some files could not be deleted: ${result.cleanupErrors.join('; ')}`
+        : result.warning;
+      removalPreview = null;
+      removalReason = '';
+      bookmark = null;
+      chapters = [];
+      lastReadMarker = null;
+      chapterCounts = { total: 0, downloaded: 0, available: 0, pages: 0, pagesReady: true };
+    } catch (cause) {
+      removalError = cause.message || String(cause);
+    } finally {
+      removalBusy = false;
+    }
+  }
+
   function chapterReaderURL(chapter) {
     return chapter.downloaded || !chapter.id ? readerURL(chapter) : previewURL(chapter);
   }
@@ -267,9 +323,12 @@
         <span><strong>{chapterCounts.available.toLocaleString()}</strong> not downloaded</span>
       </div>
     </div>
+    {#if bookmark}<div class="mangaTitleRemoval"><button class="dangerButton" on:click={previewTitleRemoval} disabled={removalBusy}>{removalBusy ? 'Loading…' : 'Unbookmark + delete this title'}</button></div>{/if}
   </section>
 
   {#if error}<div class="alert error">{error}</div>{/if}
+  {#if removalError}<div class="alert error" role="alert">{removalError}</div>{/if}
+  {#if removalNotice}<div class="alert info" role="status">{removalNotice} <a href={libraryHref}>Your library</a></div>{/if}
   {#if progressError}<div class="alert error">Reading progress could not be saved: {progressError}</div>{/if}
   {#if sourceError}<div class="alert info">Live chapter list unavailable: {sourceError}. {cacheUsed ? 'Showing the last chapter list saved in SQLite; downloads are disabled until the source responds.' : 'Showing downloaded chapters from SQLite.'}</div>{/if}
 
@@ -352,4 +411,26 @@
       <p class="emptyState">No chapters were found for this bookmark.</p>
     {/if}
   </section>
+  {#if removalPreview}
+    <div class="removalBackdrop">
+      <div class="card removalDialog" role="dialog" aria-modal="true" aria-labelledby="mangaRemovalTitle">
+        <p class="eyebrow">DELETE REVIEW</p>
+        <h2 id="mangaRemovalTitle">Unbookmark and delete {removalPreview.title}</h2>
+        <p>The exact listed chapter files will be deleted, and this title will be blocked from automatic re-download.</p>
+        {#if removalPreview.files?.length}
+          <p><strong>{removalPreview.files.length.toLocaleString()} chapter file(s) selected</strong></p>
+          <ul class="removalFileList">{#each removalPreview.files as path}<li><code>{path}</code></li>{/each}</ul>
+        {:else}
+          <p class="smallMuted">No downloaded chapter files are recorded for this title.</p>
+        {/if}
+        <label class="removalReasonField" for="mangaRemovalReason">Reason for deleting this title (saved with the deletion record)</label>
+        <textarea id="mangaRemovalReason" bind:value={removalReason} maxlength="1000" rows="3" placeholder="For example: finished reading; no longer want to keep it"></textarea>
+        {#if removalError}<div class="alert error" role="alert">{removalError}</div>{/if}
+        <div class="removalActions">
+          <button class="quietButton" on:click={() => { removalPreview = null; removalError = ''; removalReason = ''; }} disabled={removalBusy}>Cancel</button>
+          <button class="dangerButton" on:click={removeTitleAndFiles} disabled={removalBusy || !removalReason.trim()}>{removalBusy ? 'Removing…' : 'Unbookmark + delete files'}</button>
+        </div>
+      </div>
+    </div>
+  {/if}
 </main>
