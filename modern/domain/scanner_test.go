@@ -157,7 +157,7 @@ func TestScannerQueuesSelectedChaptersAndPreviewsLivePages(t *testing.T) {
 	}
 }
 
-func TestQueueWorkerRunsFourSourcesInParallelAndRoundRobins(t *testing.T) {
+func TestQueueWorkerCapsParallelismToDistinctSourcesAndRoundRobins(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
@@ -171,7 +171,7 @@ func TestQueueWorkerRunsFourSourcesInParallelAndRoundRobins(t *testing.T) {
 	t.Cleanup(imageServer.Close)
 	started := make(chan string, 32)
 	release := make(chan struct{}, 32)
-	connectors := []string{"alpha", "beta", "delta", "epsilon", "gamma"}
+	connectors := []string{"alpha", "beta", "delta", "epsilon"}
 	registered := make(map[string]Connector, len(connectors))
 	bookmarks := make([]model.Bookmark, 0, len(connectors))
 	for _, connector := range connectors {
@@ -182,14 +182,14 @@ func TestQueueWorkerRunsFourSourcesInParallelAndRoundRobins(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, queued := range []struct{ connector, chapter string }{
-		{"alpha", "a1"}, {"alpha", "a2"}, {"beta", "b1"}, {"delta", "d1"}, {"epsilon", "e1"}, {"gamma", "g1"},
+		{"alpha", "a1"}, {"alpha", "a2"}, {"beta", "b1"}, {"delta", "d1"}, {"epsilon", "e1"},
 	} {
 		if err := store.SaveChapter(ctx, queued.connector, "manga-"+queued.connector, queued.chapter, "Chapter "+queued.chapter, "en", "queued", "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
 	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
-	if err := scanner.SetMaxConcurrentDownloads(4); err != nil {
+	if err := scanner.SetMaxConcurrentDownloads(16); err != nil {
 		t.Fatal(err)
 	}
 	scanner.connectors = registered
@@ -206,21 +206,26 @@ func TestQueueWorkerRunsFourSourcesInParallelAndRoundRobins(t *testing.T) {
 			t.Fatalf("only %d distinct sources started; want 4: %v", len(initial), initial)
 		}
 	}
-	for _, connector := range connectors[:4] {
+	for _, connector := range connectors {
 		if !initial[connector] {
 			t.Fatalf("first four active sources = %v; missing %q", initial, connector)
 		}
+	}
+	select {
+	case connector := <-started:
+		t.Fatalf("started another chapter from %q while all four eligible sources were active", connector)
+	case <-time.After(150 * time.Millisecond):
 	}
 	for range 4 {
 		release <- struct{}{}
 	}
 	select {
 	case connector := <-started:
-		if connector != "gamma" {
-			t.Fatalf("next round-robin source = %q, want gamma before another alpha chapter", connector)
+		if connector != "alpha" {
+			t.Fatalf("next round-robin source = %q, want alpha's next chapter after its slot opens", connector)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("fifth source did not start after the first four chapters were released")
+		t.Fatal("alpha's next chapter did not start after an eligible source slot opened")
 	}
 	for range 16 {
 		release <- struct{}{}

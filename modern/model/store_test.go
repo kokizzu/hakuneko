@@ -6,6 +6,12 @@ import (
 	"time"
 )
 
+func TestDefaultMaxConcurrentDownloadsIsSixteen(t *testing.T) {
+	if DefaultMaxConcurrentDownloads != 16 {
+		t.Fatalf("default concurrent downloads = %d, want 16", DefaultMaxConcurrentDownloads)
+	}
+}
+
 func TestImportLegacyIsNormalizedAndIdempotent(t *testing.T) {
 	store, err := Open(t.TempDir() + "/library.sqlite")
 	if err != nil {

@@ -102,8 +102,8 @@ func TestSettingsAPIReadsAndUpdatesConcurrentDownloadLimit(t *testing.T) {
 		}
 		return result.MaxConcurrentDownloads
 	}
-	if got := get(); got != 4 {
-		t.Fatalf("default concurrent downloads = %d, want 4", got)
+	if got := get(); got != 16 {
+		t.Fatalf("default concurrent downloads = %d, want 16", got)
 	}
 	update := httptest.NewRequest("PUT", "/api/settings", strings.NewReader(`{"maxConcurrentDownloads":2}`))
 	update.Header.Set("Content-Type", "application/json")

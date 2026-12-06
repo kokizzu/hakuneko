@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	DefaultMaxConcurrentDownloads = 4
+	DefaultMaxConcurrentDownloads = 16
 	MinMaxConcurrentDownloads     = 1
 	MaxMaxConcurrentDownloads     = 16
 )

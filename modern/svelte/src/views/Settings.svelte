@@ -199,13 +199,13 @@
     <section class="card settingsCard">
       <p class="eyebrow">AUTOMATIC DOWNLOAD</p>
       <h2>Parallel chapter downloads</h2>
-      <p>Set how many chapters the queue can download at once. The queue rotates across sources and runs at most one chapter per source.</p>
+      <p>Set how many chapters the queue can download at once. The queue rotates across sources and runs at most one chapter per source, while capping active downloads to the smaller of this limit and the number of eligible distinct sources.</p>
       <form class="retrySettingForm downloadConcurrencySettingForm" on:submit|preventDefault={saveDownloadConcurrency}>
         <label for="maxConcurrentDownloads">Maximum concurrent chapters</label>
         <input id="maxConcurrentDownloads" type="number" min="1" max="16" step="1" bind:value={maxConcurrentDownloads} required />
         <button class="primaryButton" type="submit" disabled={concurrencySaving}>{concurrencySaving ? 'Saving…' : 'Save limit'}</button>
       </form>
-      <p class="smallMuted">Default: 4. Allowed: 1–16. A lower limit takes effect as current chapters finish.</p>
+      <p class="smallMuted">Default: 16. Allowed: 1–16. The number of eligible distinct sources may cap active downloads below this limit.</p>
     </section>
 
     <section class="card settingsCard">

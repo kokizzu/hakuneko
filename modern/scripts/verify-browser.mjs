@@ -296,7 +296,7 @@ try {
       assert.equal(await browserSession.evaluate('document.querySelector("#connectorRetryHours")?.value'), '336');
       assert.match(settings, /Parallel chapter downloads/, 'settings exposes parallel automatic downloads');
       assert.match(settings, /rotates across sources and runs at most one chapter per source/, 'settings explains source rotation');
-      assert.equal(await browserSession.evaluate('document.querySelector("#maxConcurrentDownloads")?.value'), '4', 'parallel download default is four');
+      assert.equal(await browserSession.evaluate('document.querySelector("#maxConcurrentDownloads")?.value'), '16', 'parallel download default is sixteen');
       const databaseSettings = await waitForBody(browserSession, (body) => body.includes('Database size and table rows') && body.includes('Database + WAL'), 'Database storage details');
       assert.match(databaseSettings, /Database file/);
       assert.match(databaseSettings, /WAL file/);
