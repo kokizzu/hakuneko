@@ -733,7 +733,13 @@ try {
        assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.textContent || ""'), /Started · page 1/, 'started progress displays its saved page');
        assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.getAttribute("href") || ""'), /page=1/, 'clicking the Started page marker resumes at that page');
        assert.match(await browserSession.evaluate('Array.from(document.querySelectorAll(".mangaHeadingActions a")).find((link) => link.textContent.includes("Continue reading"))?.textContent || ""'), /Continue reading · Chapter 5/);
-      const livePreviewURL = await browserSession.evaluate('document.querySelector(".chapterActions a")?.getAttribute("href") || ""');
+      const startedPageURL = await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.getAttribute("href") || ""');
+      await browserSession.command('Page.navigate', { url: `${url}${startedPageURL}` });
+      const resumedReader = await waitForBody(browserSession, (body) => body.includes('Page 1 of 1 · live preview'), 'Started page reader link');
+      assert.doesNotMatch(resumedReader, /Reading progress (?:could not be saved|request failed)/, 'following the Started page link saves progress successfully');
+      await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
+      await waitForBody(browserSession, (body) => body.includes('Finished') && body.includes('Chapter 5'), 'Manga list after resuming a started page');
+      const livePreviewURL = await browserSession.evaluate('Array.from(document.querySelectorAll(".chapterActions a")).find((link) => link.href.includes("chapterId=chapter-5"))?.getAttribute("href") || ""');
       assert.match(livePreviewURL, /chapterId=chapter-5/, 'un-downloaded chapters can be previewed online');
       await browserSession.command('Page.navigate', { url: `${url}${livePreviewURL}` });
       const liveReader = await waitForBody(browserSession, (body) => body.includes('live preview'), 'Live manga preview');
