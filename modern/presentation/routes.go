@@ -384,7 +384,7 @@ func isFullyDownloaded(knownChapters, matchingDownloadedChapters int, downloaded
 
 func sortBookmarks(items []model.Bookmark, key, direction string) {
 	switch key {
-	case "source", "id", "downloaded", "size", "imported":
+	case "source", "id", "downloaded", "size", "imported", "lastDownloaded":
 	default:
 		key = "title"
 	}
@@ -412,6 +412,16 @@ func sortBookmarks(items []model.Bookmark, key, direction string) {
 			if left.ImportedAt.Before(right.ImportedAt) {
 				comparison = -1
 			} else if left.ImportedAt.After(right.ImportedAt) {
+				comparison = 1
+			}
+		case "lastDownloaded":
+			if left.LastDownloadedAt == nil && right.LastDownloadedAt != nil {
+				comparison = -1
+			} else if left.LastDownloadedAt != nil && right.LastDownloadedAt == nil {
+				comparison = 1
+			} else if left.LastDownloadedAt != nil && right.LastDownloadedAt != nil && left.LastDownloadedAt.Before(*right.LastDownloadedAt) {
+				comparison = -1
+			} else if left.LastDownloadedAt != nil && right.LastDownloadedAt != nil && left.LastDownloadedAt.After(*right.LastDownloadedAt) {
 				comparison = 1
 			}
 		default:

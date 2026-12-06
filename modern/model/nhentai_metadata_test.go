@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestNormalizeNHentaiOneShotMetadataPreservesDownloadedFileAndLastRead(t *testing.T) {
@@ -24,6 +25,11 @@ func TestNormalizeNHentaiOneShotMetadataPreservesDownloadedFileAndLastRead(t *te
 	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	fileInfo, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDownloadedAt := time.Unix(fileInfo.ModTime().Unix(), 0).UTC()
 	if err := store.RecordDownloadedChapter(ctx, ExistingChapter{
 		Connector: "nhentai", MangaID: bookmark.MangaID, TitleKey: legacyTitleKey,
 		Title: bookmark.Title, Path: path,
@@ -49,6 +55,10 @@ func TestNormalizeNHentaiOneShotMetadataPreservesDownloadedFileAndLastRead(t *te
 	}
 	if len(chapters) != 1 || chapters[0].Title != "Oneshot" || chapters[0].TitleKey != canonicalTitleKey || chapters[0].Path != path {
 		t.Fatalf("downloaded metadata = %+v; want preserved file under canonical Oneshot", chapters)
+	}
+	bookmarks, _, err := store.ListBookmarks(ctx, "", "nhentai", 10, 0)
+	if err != nil || len(bookmarks) != 1 || bookmarks[0].LastDownloadedAt == nil || !bookmarks[0].LastDownloadedAt.Equal(wantDownloadedAt) {
+		t.Fatalf("nHentai last downloaded timestamp = %+v, err %v; want %s", bookmarks, err, wantDownloadedAt.Format(time.RFC3339))
 	}
 	progress, found, err := store.GetReadingProgress(ctx, "nhentai", bookmark.MangaID)
 	if err != nil || !found || progress.ChapterID != "527316" || progress.TitleKey != canonicalTitleKey || progress.ChapterTitle != "Oneshot" {

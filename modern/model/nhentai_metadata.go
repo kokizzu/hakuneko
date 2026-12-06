@@ -84,19 +84,21 @@ func (s *Store) NormalizeNHentaiOneShotMetadata(ctx context.Context, mangaID, ch
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT download_path,discovered_at,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? ORDER BY discovered_at DESC`, nhentaiConnectorID, mangaID)
+	rows, err := tx.QueryContext(ctx, `SELECT download_path,discovered_at,downloaded_at,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? ORDER BY discovered_at DESC`, nhentaiConnectorID, mangaID)
 	if err != nil {
 		return err
 	}
 	paths := make(map[string]struct{})
 	var path string
 	var discoveredAt int64
+	var downloadedAt int64
 	var pageCount int
 	for rows.Next() {
 		var currentPath string
 		var currentDiscoveredAt int64
+		var currentDownloadedAt int64
 		var currentPageCount int
-		if err := rows.Scan(&currentPath, &currentDiscoveredAt, &currentPageCount); err != nil {
+		if err := rows.Scan(&currentPath, &currentDiscoveredAt, &currentDownloadedAt, &currentPageCount); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -108,6 +110,9 @@ func (s *Store) NormalizeNHentaiOneShotMetadata(ctx context.Context, mangaID, ch
 		}
 		if currentDiscoveredAt > discoveredAt {
 			discoveredAt = currentDiscoveredAt
+		}
+		if currentDownloadedAt > downloadedAt {
+			downloadedAt = currentDownloadedAt
 		}
 		if currentPageCount > pageCount {
 			pageCount = currentPageCount
@@ -127,7 +132,7 @@ func (s *Store) NormalizeNHentaiOneShotMetadata(ctx context.Context, mangaID, ch
 		if _, err := tx.ExecContext(ctx, `DELETE FROM downloaded_chapters WHERE connector=? AND manga_id=?`, nhentaiConnectorID, mangaID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at) VALUES(?,?,?,?,?,?,?)`, nhentaiConnectorID, mangaID, titleKey, "Oneshot", path, pageCount, discoveredAt); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at) VALUES(?,?,?,?,?,?,?,?)`, nhentaiConnectorID, mangaID, titleKey, "Oneshot", path, pageCount, discoveredAt, downloadedAt); err != nil {
 			return err
 		}
 	}

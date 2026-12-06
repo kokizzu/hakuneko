@@ -318,6 +318,7 @@ CREATE TABLE IF NOT EXISTS downloaded_chapters (
   download_path TEXT NOT NULL,
   page_count INTEGER NOT NULL DEFAULT 0,
   discovered_at INTEGER NOT NULL,
+  downloaded_at INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (connector, manga_id, title_key),
   FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
 );
@@ -389,6 +390,15 @@ CREATE INDEX IF NOT EXISTS idx_chapters_bookmark_state ON chapters(connector,man
 	}
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE downloaded_chapters ADD COLUMN page_count INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("add downloaded chapter page count: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE downloaded_chapters ADD COLUMN downloaded_at INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return fmt.Errorf("add downloaded chapter timestamp: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_downloaded_chapters_latest ON downloaded_chapters(connector,manga_id,downloaded_at)`); err != nil {
+		return fmt.Errorf("index downloaded chapter timestamps: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE downloaded_chapters SET downloaded_at=discovered_at WHERE downloaded_at=0`); err != nil {
+		return fmt.Errorf("backfill downloaded chapter timestamps: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE reading_progress ADD COLUMN status TEXT NOT NULL DEFAULT 'started'`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("add reading progress status: %w", err)
@@ -477,8 +487,8 @@ func (s *Store) ImportExistingChapters(ctx context.Context, entries []ExistingCh
 		return 0, err
 	}
 	defer tx.Rollback()
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at)
-VALUES(?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at)
+VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END,downloaded_at=excluded.downloaded_at`)
 	if err != nil {
 		return 0, err
 	}
@@ -486,7 +496,7 @@ VALUES(?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET ti
 	now := time.Now().UTC().Unix()
 	inserted := 0
 	for _, item := range entries {
-		result, err := stmt.ExecContext(ctx, item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, now)
+		result, err := stmt.ExecContext(ctx, item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, now, downloadedFileTimestamp(item.Path, now))
 		if err != nil {
 			return 0, err
 		}
@@ -546,6 +556,7 @@ func (s *Store) ListBookmarks(ctx context.Context, query, connector string, limi
 		return nil, 0, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT b.connector,b.connector_name,b.manga_id,b.title,b.tags_json,b.imported_at,
+(SELECT MAX(d.downloaded_at) FROM downloaded_chapters d WHERE d.connector=b.connector AND d.manga_id=b.manga_id),
 COALESCE(p.chapter_title,''),COALESCE(p.chapter_id,''),COALESCE(p.title_key,''),COALESCE(p.status,''),p.updated_at
 FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id `+where+` ORDER BY b.title COLLATE NOCASE,b.connector LIMIT ? OFFSET ?`, connector, connector, query, like, like, like, limit, offset)
 	if err != nil {
@@ -557,14 +568,19 @@ FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.m
 		var item Bookmark
 		var tagsJSON string
 		var importedAt int64
+		var lastDownloadedAt sql.NullInt64
 		var lastReadAt sql.NullInt64
-		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &tagsJSON, &importedAt, &item.LastReadChapter, &item.LastReadChapterID, &item.LastReadTitleKey, &item.LastReadStatus, &lastReadAt); err != nil {
+		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &tagsJSON, &importedAt, &lastDownloadedAt, &item.LastReadChapter, &item.LastReadChapterID, &item.LastReadTitleKey, &item.LastReadStatus, &lastReadAt); err != nil {
 			return nil, 0, err
 		}
 		if err := json.Unmarshal([]byte(tagsJSON), &item.Tags); err != nil {
 			return nil, 0, fmt.Errorf("decode tags for bookmark %s/%s: %w", item.Connector, item.MangaID, err)
 		}
 		item.ImportedAt = time.Unix(importedAt, 0).UTC()
+		if lastDownloadedAt.Valid && lastDownloadedAt.Int64 > 0 {
+			downloadedAt := time.Unix(lastDownloadedAt.Int64, 0).UTC()
+			item.LastDownloadedAt = &downloadedAt
+		}
 		if lastReadAt.Valid {
 			item.LastReadAt = time.Unix(lastReadAt.Int64, 0).UTC()
 		}
@@ -1134,10 +1150,22 @@ ORDER BY c.connector,c.manga_id,c.title COLLATE NOCASE,c.chapter_id`, connector,
 }
 
 func (s *Store) RecordDownloadedChapter(ctx context.Context, item ExistingChapter) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at)
-VALUES(?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END`,
-		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, time.Now().UTC().Unix())
+	now := time.Now().UTC().Unix()
+	_, err := s.db.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at)
+VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END,downloaded_at=excluded.downloaded_at`,
+		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, now, downloadedFileTimestamp(item.Path, now))
 	return err
+}
+
+func downloadedFileTimestamp(path string, fallback int64) int64 {
+	if path == "" {
+		return fallback
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fallback
+	}
+	return info.ModTime().UTC().Unix()
 }
 
 func (s *Store) UpdateDownloadedChapterPageCount(ctx context.Context, connector, mangaID, titleKey string, pageCount int) error {
@@ -1289,8 +1317,8 @@ func (s *Store) RekeyDownloadedChapters(ctx context.Context, keyFor func(connect
 	}
 	defer tx.Rollback()
 	for _, item := range items {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at)
-SELECT connector,manga_id,?,title,download_path,page_count,discovered_at FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`,
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at)
+SELECT connector,manga_id,?,title,download_path,page_count,discovered_at,downloaded_at FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`,
 			item.newKey, item.connector, item.mangaID, item.oldKey); err != nil {
 			return err
 		}

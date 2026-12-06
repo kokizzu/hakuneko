@@ -559,9 +559,47 @@ try {
       assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("[aria-label=\\"Filter by download status\\"] option")).some((option) => option.value === "none" && option.textContent.trim() === "Not downloaded")'), true, 'bookmarks offer a Not downloaded filter');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".pager").length'), 2, 'bookmarks have pagination controls above and below the table');
       assert.match(bookmarks, /20\d{2}-\d{2}-\d{2}/, 'bookmark dates use YYYY-MM-DD');
+      assert.match(bookmarks, /LAST DOWNLOADED/, 'bookmarks show the last downloaded column');
+      assert.match(bookmarks, /20\d{2}-\d{2}-\d{2} \d{2}:\d{2}/, 'last downloaded timestamps use YYYY-MM-DD HH:MM');
       assert.match(bookmarks, /DOWNLOADED|DISK USAGE/);
       assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("table:not(.databaseTable) thead th")).some((cell) => cell.textContent.trim() === "Disk usage")'), true, 'bookmarks show per-title storage size');
       assert.ok(await browserSession.evaluate('document.querySelectorAll("table:not(.databaseTable) tbody tr .usageCell").length >= 2'), 'bookmark rows show downloaded chapters and per-title storage');
+      await browserSession.evaluate(`new Promise((resolve) => {
+        const wait = () => {
+          if (Array.from(document.querySelector('[aria-label="Filter by source"]')?.options || []).some((option) => option.value === 'fixture')) resolve();
+          else setTimeout(wait, 25);
+        };
+        wait();
+      })`);
+      await browserSession.evaluate(`(() => {
+        const search = document.querySelector('[placeholder="Search title or ID"]');
+        search.value = 'Manga Alpha';
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+        const source = document.querySelector('[aria-label="Filter by source"]');
+        source.value = 'fixture';
+        source.dispatchEvent(new Event('change', { bubbles: true }));
+        const downloaded = document.querySelector('[aria-label="Filter by download status"]');
+        downloaded.value = 'some';
+        downloaded.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      let persistedFilters = await browserSession.evaluate(`(() => ({
+        query: new URLSearchParams(location.search).get('q'),
+        connector: new URLSearchParams(location.search).get('connector'),
+        downloaded: new URLSearchParams(location.search).get('downloaded'),
+      }))()`);
+      assert.deepEqual(persistedFilters, { query: 'Manga Alpha', connector: 'fixture', downloaded: 'some' }, 'bookmark filters are written into the URL');
+      await browserSession.command('Page.reload');
+      await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Bookmarks after refresh');
+      persistedFilters = await browserSession.evaluate(`(() => ({
+        query: document.querySelector('[placeholder="Search title or ID"]')?.value,
+        connector: document.querySelector('[aria-label="Filter by source"]')?.value,
+        downloaded: document.querySelector('[aria-label="Filter by download status"]')?.value,
+      }))()`);
+      assert.deepEqual(persistedFilters, { query: 'Manga Alpha', connector: 'fixture', downloaded: 'some' }, 'search and both bookmark dropdown filters survive page refresh');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('button.sortHeader')).find((button) => button.textContent.includes('Last downloaded'))?.click()`);
+      await waitForBody(browserSession, (body) => body.includes('LAST DOWNLOADED'), 'Sort bookmarks by download time');
+      assert.equal(await browserSession.evaluate('document.querySelector("th[aria-sort=descending] button.sortHeader")?.textContent.includes("Last downloaded")'), true, 'last-downloaded sort starts with newest first');
       const sourceIDLayout = await browserSession.evaluate(`(() => {
         const shell = document.querySelector('.pageShell');
         shell.style.width = '860px';

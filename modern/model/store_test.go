@@ -2,6 +2,9 @@ package model
 
 import (
 	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -59,6 +62,81 @@ func TestImportLegacyIsNormalizedAndIdempotent(t *testing.T) {
 	}
 	if numericTotal != 1 || len(numeric) != 1 || numeric[0].MangaID != "19740" {
 		t.Fatalf("numeric source ID = (%d, %+v), want string ID 19740", numericTotal, numeric)
+	}
+}
+
+func TestBookmarkLastDownloadedAtUsesNewestChapterFileTime(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	older := time.Date(2026, 11, 5, 1, 2, 0, 0, time.UTC)
+	newer := time.Date(2026, 12, 6, 7, 8, 0, 0, time.UTC)
+	entries := []ExistingChapter{
+		{Connector: "fixture", MangaID: "alpha", TitleKey: "chapter 1 lang en", Title: "Chapter 1", Path: filepath.Join(t.TempDir(), "chapter-1.cbz")},
+		{Connector: "fixture", MangaID: "alpha", TitleKey: "chapter 2 lang en", Title: "Chapter 2", Path: filepath.Join(t.TempDir(), "chapter-2.cbz")},
+	}
+	for index, entry := range entries {
+		if err := os.WriteFile(entry.Path, []byte("archive"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		modifiedAt := older
+		if index == 1 {
+			modifiedAt = newer
+		}
+		if err := os.Chtimes(entry.Path, modifiedAt, modifiedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.ImportExistingChapters(ctx, entries); err != nil {
+		t.Fatal(err)
+	}
+	items, total, err := store.ListBookmarks(ctx, "", "fixture", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || len(items) != 1 || items[0].LastDownloadedAt == nil || !items[0].LastDownloadedAt.Equal(newer) {
+		t.Fatalf("bookmark last downloaded = %+v, total %d; want %s", items, total, newer.Format(time.RFC3339))
+	}
+}
+
+func TestMigrateDownloadedAtFromExistingDiscoveryTimestamp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const discoveredAt int64 = 1790000000
+	if _, err := db.Exec(`CREATE TABLE downloaded_chapters (
+connector TEXT NOT NULL, manga_id TEXT NOT NULL, title_key TEXT NOT NULL, title TEXT NOT NULL,
+download_path TEXT NOT NULL, page_count INTEGER NOT NULL DEFAULT 0, discovered_at INTEGER NOT NULL,
+PRIMARY KEY (connector,manga_id,title_key))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at) VALUES('fixture','alpha','chapter 1 lang en','Chapter 1','/tmp/chapter.cbz',3,?)`, discoveredAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	var downloadedAt int64
+	if err := store.db.QueryRow(`SELECT downloaded_at FROM downloaded_chapters WHERE connector='fixture' AND manga_id='alpha'`).Scan(&downloadedAt); err != nil {
+		t.Fatal(err)
+	}
+	if downloadedAt != discoveredAt {
+		t.Fatalf("migrated downloaded_at = %d, want legacy discovery timestamp %d", downloadedAt, discoveredAt)
 	}
 }
 

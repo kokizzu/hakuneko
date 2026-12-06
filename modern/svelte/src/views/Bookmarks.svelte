@@ -6,8 +6,9 @@
   let rows = [];
   let sources = [];
   let connectorOutcomes = [];
-  let query = '';
-  let connector = new URLSearchParams(window.location.search).get('connector') || '';
+  const initialFilters = new URLSearchParams(window.location.search);
+  let query = initialFilters.get('q') || '';
+  let connector = initialFilters.get('connector') || '';
   let availableSources = [];
   let sourceQuery = '';
   let selectedSourceTags = [];
@@ -31,7 +32,7 @@
   let total = 0;
   let sortKey = 'title';
   let sortDirection = 'asc';
-  let downloadedFilter = 'all';
+  let downloadedFilter = ['all', 'some', 'full', 'none'].includes(initialFilters.get('downloaded')) ? initialFilters.get('downloaded') : 'all';
   let downloadedReady = false;
   let loading = false;
   let error = '';
@@ -267,6 +268,13 @@
   }
 
   function filterChanged() {
+    const params = new URLSearchParams(window.location.search);
+    for (const [key, value] of [['q', query.trim()], ['connector', connector], ['downloaded', downloadedFilter === 'all' ? '' : downloadedFilter]]) {
+      if (value) params.set(key, value);
+      else params.delete(key);
+    }
+    const search = params.toString();
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`);
     page = 1;
     clearTimeout(debounce);
     debounce = setTimeout(load, 180);
@@ -276,7 +284,7 @@
     if (sortKey === key) sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
     else {
       sortKey = key;
-      sortDirection = 'asc';
+      sortDirection = key === 'lastDownloaded' ? 'desc' : 'asc';
     }
     page = 1;
     load();
@@ -303,6 +311,13 @@
   function formatDate(value) {
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+  }
+
+  function formatDateTime(value) {
+    const date = new Date(value);
+    if (!value || Number.isNaN(date.getTime())) return '';
+    const pad = (part) => String(part).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
   }
 
   function formatBytes(value) {
@@ -446,7 +461,7 @@
           <th aria-sort={ariaSort('id', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('id')}>Source ID <span>{sortIndicator('id', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('downloaded', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('downloaded')}>Downloaded <span>{sortIndicator('downloaded', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('size', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('size')}>Disk usage <span>{sortIndicator('size', sortKey, sortDirection)}</span></button></th>
-          <th aria-sort={ariaSort('imported', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('imported')}>Imported <span>{sortIndicator('imported', sortKey, sortDirection)}</span></button></th>
+          <th aria-sort={ariaSort('lastDownloaded', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('lastDownloaded')}>Last downloaded <span>{sortIndicator('lastDownloaded', sortKey, sortDirection)}</span></button></th>
           <th>Actions</th>
         </tr></thead>
         <tbody>
@@ -461,7 +476,7 @@
               <td class="sourceIdCell"><code>{row.mangaId}</code></td>
               <td class="usageCell">{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters</td>
               <td class="usageCell">{formatBytes(row.downloadedBytes)}</td>
-              <td class="dateCell">{formatDate(row.importedAt)}</td>
+              <td class="dateCell">{formatDateTime(row.lastDownloadedAt) || '—'}</td>
               <td class="bookmarkActions"><button class="quietButton" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button></td>
             </tr>
           {:else}

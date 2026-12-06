@@ -11,21 +11,22 @@ import (
 )
 
 type Bookmark struct {
-	Connector          string    `json:"connector"`
-	ConnectorName      string    `json:"connectorName"`
-	MangaID            string    `json:"mangaId"`
-	Title              string    `json:"title"`
-	Tags               []string  `json:"tags,omitempty"`
-	ImportedAt         time.Time `json:"importedAt"`
-	DownloadedBytes    int64     `json:"downloadedBytes"`
-	DownloadedChapters int       `json:"downloadedChapters"`
-	KnownChapters      int       `json:"knownChapters"`
-	FullyDownloaded    bool      `json:"fullyDownloaded"`
-	LastReadChapter    string    `json:"lastReadChapter,omitempty"`
-	LastReadChapterID  string    `json:"lastReadChapterId,omitempty"`
-	LastReadTitleKey   string    `json:"lastReadTitleKey,omitempty"`
-	LastReadStatus     string    `json:"lastReadStatus,omitempty"`
-	LastReadAt         time.Time `json:"lastReadAt,omitempty"`
+	Connector          string     `json:"connector"`
+	ConnectorName      string     `json:"connectorName"`
+	MangaID            string     `json:"mangaId"`
+	Title              string     `json:"title"`
+	Tags               []string   `json:"tags,omitempty"`
+	ImportedAt         time.Time  `json:"importedAt"`
+	LastDownloadedAt   *time.Time `json:"lastDownloadedAt,omitempty"`
+	DownloadedBytes    int64      `json:"downloadedBytes"`
+	DownloadedChapters int        `json:"downloadedChapters"`
+	KnownChapters      int        `json:"knownChapters"`
+	FullyDownloaded    bool       `json:"fullyDownloaded"`
+	LastReadChapter    string     `json:"lastReadChapter,omitempty"`
+	LastReadChapterID  string     `json:"lastReadChapterId,omitempty"`
+	LastReadTitleKey   string     `json:"lastReadTitleKey,omitempty"`
+	LastReadStatus     string     `json:"lastReadStatus,omitempty"`
+	LastReadAt         time.Time  `json:"lastReadAt,omitempty"`
 }
 
 type ReadingProgress struct {

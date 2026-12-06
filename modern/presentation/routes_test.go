@@ -262,9 +262,11 @@ func TestBookmarkRemovalAPIPreviewsAndDeletesOnlySelectedFiles(t *testing.T) {
 }
 
 func TestSortBookmarksAndDownloadedFilters(t *testing.T) {
+	alphaDownloadedAt := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	betaDownloadedAt := time.Date(2026, 2, 10, 0, 0, 0, 0, time.UTC)
 	items := []model.Bookmark{
-		{Title: "Alpha", Connector: "fixture", MangaID: "a", DownloadedChapters: 1, DownloadedBytes: 10, ImportedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), KnownChapters: 2},
-		{Title: "Beta", Connector: "fixture", MangaID: "b", DownloadedChapters: 3, DownloadedBytes: 30, ImportedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), KnownChapters: 3, FullyDownloaded: true},
+		{Title: "Alpha", Connector: "fixture", MangaID: "a", DownloadedChapters: 1, DownloadedBytes: 10, ImportedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), LastDownloadedAt: &alphaDownloadedAt, KnownChapters: 2},
+		{Title: "Beta", Connector: "fixture", MangaID: "b", DownloadedChapters: 3, DownloadedBytes: 30, ImportedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), LastDownloadedAt: &betaDownloadedAt, KnownChapters: 3, FullyDownloaded: true},
 		{Title: "Gamma", Connector: "other", MangaID: "c", DownloadedChapters: 0, DownloadedBytes: 0, ImportedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)},
 	}
 	sortBookmarks(items, "downloaded", "desc")
@@ -282,6 +284,10 @@ func TestSortBookmarksAndDownloadedFilters(t *testing.T) {
 	}
 	if !items[1].FullyDownloaded {
 		t.Fatalf("Beta should be classified as fully downloaded: %+v", items[1])
+	}
+	sortBookmarks(items, "lastDownloaded", "desc")
+	if items[0].Title != "Beta" || items[1].Title != "Alpha" || items[2].Title != "Gamma" {
+		t.Fatalf("last-downloaded-desc order = %q, %q, %q", items[0].Title, items[1].Title, items[2].Title)
 	}
 }
 
