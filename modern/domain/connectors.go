@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 	"golang.org/x/net/html"
@@ -996,6 +997,10 @@ var (
 	quotedURLPattern  = regexp.MustCompile(`(?i)(?:https?:)?//[^\s"'<>]+|(?:/|\.\.?/)[^\s"'<>]+\.(?:jpe?g|png|webp|gif)(?:\?[^\s"'<>]*)?`)
 	jsStringPattern   = regexp.MustCompile(`['"]([^'"]+)['"]`)
 	pageResultPattern = regexp.MustCompile(`(?is)d\s*\[\s*0\s*\]\s*=\s*['"]([^'"]+)['"]`)
+	deanPackerCall    = regexp.MustCompile(`(?is)eval\s*\(\s*function\s*\(\s*p\s*,\s*a\s*,\s*c\s*,\s*k\s*,\s*e\s*,\s*d\s*\).*?\}\s*\(\s*`)
+	pvalueFirstDouble = regexp.MustCompile(`(?is)\bpvalue\s*=\s*\[\s*"([^"]*)"`)
+	pvalueFirstSingle = regexp.MustCompile(`(?is)\bpvalue\s*=\s*\[\s*'([^']*)'`)
+	pvalueFirstPrefix = regexp.MustCompile(`(?is)pvalue\s*\[\s*i\s*\]\s*=\s*["']((?:https?:)?//[^"']+)["']\s*\+\s*pvalue\s*\[\s*i\s*\]`)
 )
 
 func mangaHerePages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
@@ -1025,7 +1030,7 @@ func mangaHerePages(ctx context.Context, client *http.Client, base, chapterURL s
 	countMatch := imageCountPattern.FindStringSubmatch(script)
 	chapterMatch := chapterIDPattern.FindStringSubmatch(script)
 	keyMatch := guidKeyPattern.FindStringSubmatch(script)
-	if len(countMatch) == 2 && len(chapterMatch) == 2 && len(keyMatch) == 2 {
+	if len(countMatch) == 2 && len(chapterMatch) == 2 {
 		count, err := strconv.Atoi(countMatch[1])
 		if err != nil || count < 1 || count > 500 {
 			return nil, fmt.Errorf("invalid MangaHere page count %q", countMatch[1])
@@ -1036,28 +1041,26 @@ func mangaHerePages(ctx context.Context, client *http.Client, base, chapterURL s
 		}
 		endpoint := chapterURI.ResolveReference(&url.URL{Path: "chapterfun.ashx"})
 		pages := make([]Page, 0, count)
+		key := ""
+		if len(keyMatch) == 2 {
+			key = keyMatch[1]
+		}
 		for page := 1; page <= count; page++ {
 			requestURL := *endpoint
 			query := requestURL.Query()
 			query.Set("cid", chapterMatch[1])
 			query.Set("page", strconv.Itoa(page))
-			query.Set("key", keyMatch[1])
+			query.Set("key", key)
 			requestURL.RawQuery = query.Encode()
 			payload, err := fetchText(ctx, client, requestURL.String(), chapterURL)
 			if err != nil {
 				return nil, fmt.Errorf("resolve MangaHere page %d: %w", page, err)
 			}
-			link := pageResultPattern.FindStringSubmatch(payload)
-			if len(link) != 2 {
-				links := quotedURLPattern.FindAllString(payload, -1)
-				if len(links) == 1 {
-					link = []string{"", links[0]}
-				}
-			}
-			if len(link) != 2 {
+			link, found := mangaHerePageURL(payload)
+			if !found {
 				return nil, fmt.Errorf("MangaHere did not return image URL for page %d", page)
 			}
-			absolute, err := siteURL(chapterURL, link[1])
+			absolute, err := siteURL(chapterURL, link)
 			if err != nil {
 				return nil, err
 			}
@@ -1079,6 +1082,196 @@ func mangaHerePages(ctx context.Context, client *http.Client, base, chapterURL s
 		}
 	})
 	return uniquePages(pages), nil
+}
+
+func mangaHerePageURL(payload string) (string, bool) {
+	candidates := []string{payload}
+	if unpacked, ok := unpackDeanEdwards(payload); ok && unpacked != payload {
+		candidates = append(candidates, unpacked)
+	}
+	for _, candidate := range candidates {
+		if match := pageResultPattern.FindStringSubmatch(candidate); len(match) == 2 {
+			return match[1], true
+		}
+		first := pvalueFirstDouble.FindStringSubmatch(candidate)
+		if len(first) != 2 {
+			first = pvalueFirstSingle.FindStringSubmatch(candidate)
+		}
+		if len(first) == 2 {
+			if prefix := pvalueFirstPrefix.FindStringSubmatch(candidate); len(prefix) == 2 {
+				return prefix[1] + first[1], true
+			}
+			if strings.HasPrefix(first[1], "http://") || strings.HasPrefix(first[1], "https://") || strings.HasPrefix(first[1], "//") {
+				return first[1], true
+			}
+		}
+		links := quotedURLPattern.FindAllString(candidate, -1)
+		if len(links) == 1 {
+			return links[0], true
+		}
+	}
+	return "", false
+}
+
+func unpackDeanEdwards(source string) (string, bool) {
+	call := deanPackerCall.FindStringIndex(source)
+	if call == nil {
+		return source, false
+	}
+	rest := source[call[1]:]
+	packed, rest, ok := readPackedJSString(rest)
+	if !ok {
+		return source, false
+	}
+	var radix, count int
+	if rest, ok = consumePackedComma(rest); !ok {
+		return source, false
+	}
+	if radix, rest, ok = readPackedInteger(rest); !ok || radix < 2 || radix > 62 {
+		return source, false
+	}
+	if rest, ok = consumePackedComma(rest); !ok {
+		return source, false
+	}
+	if count, rest, ok = readPackedInteger(rest); !ok || count < 0 || count > 10000 {
+		return source, false
+	}
+	if rest, ok = consumePackedComma(rest); !ok {
+		return source, false
+	}
+	dictionary, rest, ok := readPackedJSString(rest)
+	if !ok {
+		return source, false
+	}
+	rest = strings.TrimSpace(rest)
+	if !strings.HasPrefix(rest, ".split(") {
+		return source, false
+	}
+	delimiter, rest, ok := readPackedJSString(strings.TrimPrefix(rest, ".split("))
+	if !ok || !strings.HasPrefix(strings.TrimSpace(rest), ")") {
+		return source, false
+	}
+	words := strings.Split(dictionary, delimiter)
+	for tokenIndex := count - 1; tokenIndex >= 0; tokenIndex-- {
+		token := packerToken(tokenIndex, radix)
+		if tokenIndex >= len(words) || words[tokenIndex] == "" {
+			continue
+		}
+		pattern := regexp.MustCompile(`\b` + regexp.QuoteMeta(token) + `\b`)
+		replacement := words[tokenIndex]
+		packed = pattern.ReplaceAllStringFunc(packed, func(string) string { return replacement })
+	}
+	return packed, true
+}
+
+func packerToken(value, radix int) string {
+	if value == 0 {
+		return "0"
+	}
+	const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+	token := ""
+	for value > 0 {
+		digit := value % radix
+		if digit < len(digits) {
+			token = string(digits[digit]) + token
+		} else {
+			token = string(rune(digit+29)) + token
+		}
+		value /= radix
+	}
+	return token
+}
+
+func consumePackedComma(input string) (string, bool) {
+	input = strings.TrimLeft(input, " \t\r\n")
+	if !strings.HasPrefix(input, ",") {
+		return input, false
+	}
+	return input[1:], true
+}
+
+func readPackedInteger(input string) (int, string, bool) {
+	input = strings.TrimLeft(input, " \t\r\n")
+	length := 0
+	for length < len(input) && input[length] >= '0' && input[length] <= '9' {
+		length++
+	}
+	if length == 0 {
+		return 0, input, false
+	}
+	value, err := strconv.Atoi(input[:length])
+	return value, input[length:], err == nil
+}
+
+func readPackedJSString(input string) (string, string, bool) {
+	input = strings.TrimLeft(input, " \t\r\n")
+	if len(input) < 2 || input[0] != '\'' && input[0] != '"' {
+		return "", input, false
+	}
+	quote := input[0]
+	var value strings.Builder
+	for index := 1; index < len(input); index++ {
+		char := input[index]
+		if char == quote {
+			return value.String(), input[index+1:], true
+		}
+		if char != '\\' {
+			value.WriteByte(char)
+			continue
+		}
+		index++
+		if index >= len(input) {
+			return "", input, false
+		}
+		switch input[index] {
+		case '\\', '/', '\'', '"':
+			value.WriteByte(input[index])
+		case 'b':
+			value.WriteByte('\b')
+		case 'f':
+			value.WriteByte('\f')
+		case 'n':
+			value.WriteByte('\n')
+		case 'r':
+			value.WriteByte('\r')
+		case 't':
+			value.WriteByte('\t')
+		case 'v':
+			value.WriteByte('\v')
+		case '\n':
+			// JavaScript permits a backslash-newline continuation.
+		case '\r':
+			if index+1 < len(input) && input[index+1] == '\n' {
+				index++
+			}
+		case 'x', 'u':
+			digits := 2
+			if input[index] == 'u' {
+				digits = 4
+			}
+			if index+digits >= len(input) {
+				return "", input, false
+			}
+			code, err := strconv.ParseUint(input[index+1:index+1+digits], 16, 16)
+			if err != nil {
+				return "", input, false
+			}
+			index += digits
+			runeValue := rune(code)
+			if runeValue >= 0xD800 && runeValue <= 0xDBFF && index+7 < len(input) && input[index+1] == '\\' && input[index+2] == 'u' {
+				low, err := strconv.ParseUint(input[index+3:index+7], 16, 16)
+				if err == nil && low >= 0xDC00 && low <= 0xDFFF {
+					runeValue = utf16.DecodeRune(runeValue, rune(low))
+					index += 6
+				}
+			}
+			value.WriteRune(runeValue)
+		default:
+			// JavaScript treats an otherwise unrecognized escape as the escaped character.
+			value.WriteByte(input[index])
+		}
+	}
+	return "", input, false
 }
 
 type comicKConnector struct {
