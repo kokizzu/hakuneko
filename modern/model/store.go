@@ -112,6 +112,12 @@ type ChapterQueueCounts struct {
 	Failed      int `json:"failed"`
 }
 
+type ChapterQueueFailureGroup struct {
+	Connector string `json:"connector"`
+	Error     string `json:"error"`
+	Count     int    `json:"count"`
+}
+
 type ChapterQueueState struct {
 	State string `json:"state"`
 	Error string `json:"error,omitempty"`
@@ -1109,6 +1115,26 @@ coalesce(sum(CASE WHEN state='downloading' THEN 1 ELSE 0 END),0),
 coalesce(sum(CASE WHEN state='error' THEN 1 ELSE 0 END),0)
 FROM chapters`).Scan(&counts.Pending, &counts.Downloading, &counts.Failed)
 	return counts, err
+}
+
+func (s *Store) FailedQueueErrors(ctx context.Context) ([]ChapterQueueFailureGroup, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT connector,error,count(*)
+FROM chapters WHERE state='error'
+GROUP BY connector,error
+ORDER BY count(*) DESC,connector,error`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	groups := make([]ChapterQueueFailureGroup, 0)
+	for rows.Next() {
+		var group ChapterQueueFailureGroup
+		if err := rows.Scan(&group.Connector, &group.Error, &group.Count); err != nil {
+			return nil, err
+		}
+		groups = append(groups, group)
+	}
+	return groups, rows.Err()
 }
 
 func (s *Store) ListChapterQueueStates(ctx context.Context, connector, mangaID string) (map[string]ChapterQueueState, error) {

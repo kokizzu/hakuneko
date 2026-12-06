@@ -146,3 +146,46 @@ func TestClaimQueuedChapterRoundRobinSkipsActiveSources(t *testing.T) {
 		t.Fatalf("second beta item = %+v; want b2", fifth)
 	}
 }
+
+func TestFailedQueueErrorsGroupByConnectorAndMessage(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, connector := range []string{"alpha", "beta"} {
+		if _, err := store.AddBookmarks(ctx, []Bookmark{{Connector: connector, MangaID: "manga-" + connector, Title: connector}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, chapter := range []struct{ connector, id, failure string }{
+		{"alpha", "a1", "no page images found"},
+		{"alpha", "a2", "no page images found"},
+		{"alpha", "a3", "tls: certificate signed by unknown authority"},
+		{"beta", "b1", "no page images found"},
+	} {
+		if err := store.SaveChapter(ctx, chapter.connector, "manga-"+chapter.connector, chapter.id, chapter.id, "en", "error", "", chapter.failure); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	groups, err := store.FailedQueueErrors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 3 {
+		t.Fatalf("failed queue error groups = %+v; want 3 connector/error groups", groups)
+	}
+	want := map[string]int{"alpha\x00no page images found": 2, "alpha\x00tls: certificate signed by unknown authority": 1, "beta\x00no page images found": 1}
+	for _, group := range groups {
+		key := group.Connector + "\x00" + group.Error
+		if group.Count != want[key] {
+			t.Fatalf("failed queue error group = %+v; want count %d", group, want[key])
+		}
+		delete(want, key)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing failed queue error groups: %v", want)
+	}
+}

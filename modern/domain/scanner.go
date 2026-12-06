@@ -912,6 +912,11 @@ func (s *Scanner) queueChapter(ctx context.Context, bookmark model.Bookmark, cha
 	return s.persist(ctx, *status)
 }
 
+// ConnectorErrorCategory returns the stable error label recorded for a connector failure.
+func ConnectorErrorCategory(err error) string {
+	return connectorErrorCategory(err)
+}
+
 func connectorErrorCategory(err error) string {
 	if err == nil {
 		return "unknown error"

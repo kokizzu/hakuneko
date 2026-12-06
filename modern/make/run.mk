@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library
+.PHONY: web web-restart web-check inspect-library inspect-cbz
 
 web: build
 	sh ./scripts/run-web.sh
@@ -11,6 +11,9 @@ web-check: build
 
 inspect-library:
 	sh ./scripts/inspect-library.sh
+
+inspect-cbz:
+	sh ./scripts/inspect-cbz.sh "$(ARCHIVE)" "$(ENTRY)" "$(PATTERN)"
 
 .PHONY: refresh-nhentai-metadata refresh-nhentai-metadata-apply backfill-page-counts backfill-page-counts-apply
 refresh-nhentai-metadata:

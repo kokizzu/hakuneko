@@ -70,9 +70,9 @@ func run() error {
 	if bookmarkLimit > 0 && bookmarkLimit < pageSize {
 		pageSize = bookmarkLimit
 	}
-	requestTimeout := 45 * time.Second
-	if bookmarkLimit > 0 {
-		requestTimeout = 12 * time.Second
+	requestTimeout, err := connectorCheckTimeout(bookmarkLimit, os.Getenv("HAKUNEKO_REQUEST_TIMEOUT_SECONDS"))
+	if err != nil {
+		return err
 	}
 	client := &http.Client{Timeout: requestTimeout}
 	ctx := context.Background()
@@ -149,4 +149,20 @@ func run() error {
 		return errors.New("no source checks were run")
 	}
 	return nil
+}
+
+func connectorCheckTimeout(bookmarkLimit int, configured string) (time.Duration, error) {
+	requestTimeout := 45 * time.Second
+	if bookmarkLimit > 0 {
+		requestTimeout = 12 * time.Second
+	}
+	configured = strings.TrimSpace(configured)
+	if configured == "" {
+		return requestTimeout, nil
+	}
+	seconds, err := strconv.Atoi(configured)
+	if err != nil || seconds < 1 || seconds > 300 {
+		return 0, errors.New("HAKUNEKO_REQUEST_TIMEOUT_SECONDS must be an integer from 1 to 300")
+	}
+	return time.Duration(seconds) * time.Second, nil
 }

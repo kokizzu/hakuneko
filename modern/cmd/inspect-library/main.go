@@ -3,17 +3,27 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/kokizzu/hakuneko-modern/conf"
+	"github.com/kokizzu/hakuneko-modern/domain"
 	"github.com/kokizzu/hakuneko-modern/model"
 )
+
+type queueFailureSummary struct {
+	Connector string `json:"connector"`
+	Category  string `json:"category"`
+	Count     int    `json:"count"`
+}
 
 type inspectionReport struct {
 	Summary        model.Summary            `json:"summary"`
 	Queue          model.ChapterQueueCounts `json:"queue"`
+	QueueFailures  []queueFailureSummary    `json:"queueFailures"`
 	ActiveDownload *model.ChapterQueueItem  `json:"activeDownload"`
 	NHentai        nhentaiAudit             `json:"nhentaiMetadataAudit"`
 }
@@ -43,6 +53,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	queueFailureGroups, err := store.FailedQueueErrors(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	queueFailures := summarizeQueueFailures(queueFailureGroups)
 	active, found, err := store.CurrentDownloadingChapter(context.Background())
 	if err != nil {
 		log.Fatal(err)
@@ -77,11 +92,34 @@ func main() {
 			nhentai.NonOneshotCachedChapters++
 		}
 	}
-	report := inspectionReport{Summary: summary, Queue: queue, NHentai: nhentai}
+	report := inspectionReport{Summary: summary, Queue: queue, QueueFailures: queueFailures, NHentai: nhentai}
 	if found {
 		report.ActiveDownload = &active
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func summarizeQueueFailures(groups []model.ChapterQueueFailureGroup) []queueFailureSummary {
+	type key struct{ connector, category string }
+	totals := make(map[key]int)
+	for _, group := range groups {
+		category := domain.ConnectorErrorCategory(errors.New(group.Error))
+		totals[key{connector: group.Connector, category: category}] += group.Count
+	}
+	summaries := make([]queueFailureSummary, 0, len(totals))
+	for group, count := range totals {
+		summaries = append(summaries, queueFailureSummary{Connector: group.connector, Category: group.category, Count: count})
+	}
+	sort.Slice(summaries, func(i, j int) bool {
+		if summaries[i].Count != summaries[j].Count {
+			return summaries[i].Count > summaries[j].Count
+		}
+		if summaries[i].Connector != summaries[j].Connector {
+			return summaries[i].Connector < summaries[j].Connector
+		}
+		return summaries[i].Category < summaries[j].Category
+	})
+	return summaries
 }
