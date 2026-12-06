@@ -1,5 +1,5 @@
 const base = process.env.HAKUNEKO_BASE_URL || 'http://127.0.0.1:4077';
-const galleryIDs = ['100602', '100079', '102110'];
+const galleryIDs = ['100602', '100079', '102110', '140791'];
 
 async function get(path) {
   return fetch(new URL(path, base), { signal: AbortSignal.timeout(45000) });
@@ -14,6 +14,15 @@ for (const galleryID of galleryIDs) {
     throw new Error(`gallery ${galleryID}: reader page returned HTTP ${reader.status}`);
   }
   await reader.body?.cancel();
+
+  const progressResponse = await get(`/api/reader/progress?${new URLSearchParams({ connector: 'nhentai', mangaId })}`);
+  if (!progressResponse.ok) {
+    throw new Error(`gallery ${galleryID}: reading progress returned HTTP ${progressResponse.status}`);
+  }
+  const progressResult = await progressResponse.json();
+  if (progressResult.progress && !Number.isInteger(progressResult.progress.page)) {
+    throw new Error(`gallery ${galleryID}: reading progress has no numeric page`);
+  }
 
   const pagesResponse = await get(`/api/reader/pages?${query}`);
   if (!pagesResponse.ok) {

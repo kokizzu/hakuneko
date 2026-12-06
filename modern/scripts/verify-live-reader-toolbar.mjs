@@ -74,7 +74,7 @@ try {
       readFile(path.join(cssDir, 'reader-toolbar-hotfix.css'), 'utf8'),
     ]);
     const fixturePath = path.join(profile, 'reader-toolbar-fixture.html');
-    const fixture = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;min-height:100%;}*{box-sizing:border-box}</style><style>${appCSS}</style><style>${toolbarCSS}</style></head><body><main class="readerShell"><header class="readerToolbar"><a class="quietButton actionLink">← Chapters</a><div class="readerTitle"><strong>XES FANTASIA ~Excess Fantasia ver1.0~ (decensored)</strong><span>Pages 1–2 of 142</span></div><div class="readerControls readerChapterControls"><button class="quietButton">Previous chapter</button><button class="quietButton">Next chapter</button></div><div class="readerControls readerPageControls"><button class="quietButton">Previous page</button><button class="quietButton">Next page</button><button class="quietButton" aria-label="Decrease page size">−</button><span class="readerControlValue">92%</span><button class="quietButton" aria-label="Increase page size">+</button><button class="quietButton" aria-label="Decrease page spacing">Gap −</button><span class="readerControlValue" aria-label="Page spacing">Gap 8px</span><button class="quietButton" aria-label="Increase page spacing">Gap +</button><label class="readerLayoutControl">Layout<select aria-label="Reader page layout"><option>Automatic</option></select></label></div></header><section class="readerStage"></section></main></body></html>`;
+    const fixture = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;min-height:100%;}*{box-sizing:border-box}</style><style>${appCSS}</style><style>${toolbarCSS}</style></head><body><main class="readerShell"><header class="readerToolbar"><div class="readerToolbarPrimary"><a class="quietButton actionLink">← Chapters</a><div class="readerTitle"><strong>XES FANTASIA ~Excess Fantasia ver1.0~ (decensored)</strong></div><div class="readerControls readerChapterControls"><button class="quietButton">Previous chapter</button><button class="quietButton">Next chapter</button></div></div><div class="readerToolbarSecondary"><div class="readerControls readerPageControls"><button class="quietButton">Previous page</button><button class="quietButton">Next page</button><span class="readerPagePosition">Pages 1–2 of 142</span><button class="quietButton" aria-label="Decrease page size">−</button><span class="readerControlValue">92%</span><button class="quietButton" aria-label="Increase page size">+</button><button class="quietButton" aria-label="Decrease page spacing">Gap −</button><span class="readerControlValue" aria-label="Page spacing">Gap 8px</span><button class="quietButton" aria-label="Increase page spacing">Gap +</button><label class="readerLayoutControl">Layout<select aria-label="Reader page layout"><option>Automatic</option></select></label></div></div></header><section class="readerStage"></section></main></body></html>`;
     await writeFile(fixturePath, fixture);
     readerURL = `file://${fixturePath}`;
   } else {
@@ -106,6 +106,11 @@ try {
       const controlBoxes = [...pageControls.children].map((element) => element.getBoundingClientRect());
       const controlCenters = controlBoxes.map((rect) => rect.top + rect.height / 2);
       const controlRows = controlCenters.reduce((rows, center) => rows.some((existing) => Math.abs(existing - center) <= 2) ? rows : [...rows, center], []);
+      const back = document.querySelector('.readerToolbarPrimary .actionLink').getBoundingClientRect();
+      const chapterButton = document.querySelector('.readerChapterControls button').getBoundingClientRect();
+      const layoutSelect = document.querySelector('.readerLayoutControl select').getBoundingClientRect();
+      const nextPage = [...pageControls.querySelectorAll('button')].find((button) => button.textContent.includes('Next page')).getBoundingClientRect();
+      const pagePosition = document.querySelector('.readerPagePosition').getBoundingClientRect();
       return {
         rows: rows.length,
         height: toolbar.getBoundingClientRect().height,
@@ -113,6 +118,9 @@ try {
         controlHeight: pageControls.getBoundingClientRect().height,
         itemCenterRange: Math.max(...controlCenters) - Math.min(...controlCenters),
         pageOverflow: pageControls.scrollWidth - pageControls.clientWidth,
+        controlHeights: [back.height, chapterButton.height, layoutSelect.height],
+        nextPageRight: nextPage.right,
+        pagePositionLeft: pagePosition.left,
       };
     })()`);
     if (metrics?.rows) break;
@@ -123,6 +131,8 @@ try {
   assert.ok(metrics.height <= 100, `Reader toolbar was taller than two compact rows: ${JSON.stringify(metrics)}`);
   assert.ok(metrics.controlHeight <= 40, `Reader page controls were taller than one compact row: ${JSON.stringify(metrics)}`);
   assert.ok(metrics.itemCenterRange <= 4, `Reader page controls did not align on one line: ${JSON.stringify(metrics)}`);
+  assert.ok(Math.max(...metrics.controlHeights) - Math.min(...metrics.controlHeights) <= 1, `Reader buttons and dropdown heights differ: ${JSON.stringify(metrics)}`);
+  assert.ok(metrics.pagePositionLeft >= metrics.nextPageRight - 1, `Reader page counter does not follow Next page: ${JSON.stringify(metrics)}`);
   assert.ok(metrics.pageOverflow <= 1, `Reader controls unexpectedly overflow the wide viewport: ${JSON.stringify(metrics)}`);
   console.log(`Live reader toolbar passed at 3199×430: ${JSON.stringify(metrics)}`);
 } finally {

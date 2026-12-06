@@ -6,6 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readBookmarkViewState, writeBookmarkViewState } from '../svelte/src/lib/bookmark-state.js';
 import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout, saveReaderPreferences, sortChapters } from '../svelte/src/lib/reader-state.js';
 
 const numericChapters = ['Chapter 0', 'Chapter 1', 'Chapter 10', 'Chapter 11', 'Chapter 2', 'Chapter 20'].map((title) => ({ id: title, title }));
@@ -19,8 +20,12 @@ assert.deepEqual(loadReaderPreferences(readerPreferenceStorage), { pageWidth: 10
 assert.deepEqual(loadReaderPreferences({ getItem: () => '{bad json' }), { pageWidth: 92, pageGap: 8, layout: 'auto' });
 assert.equal(loadReaderPreferences({ getItem: () => '{"continuous":true}' }).layout, 'scroll', 'previous continuous-scroll setting migrates to the new layout selector');
 assert.equal(resolveReaderLayout('auto', 2.1, 1600, 900), 'scroll', 'automatic mode uses a continuous stack for tall webtoon pages');
-assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900), 'double-ltr', 'automatic mode uses a double-page spread for normal landscape pages');
+assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900, 1.4), 'double-ltr', 'automatic mode pairs two portrait pages on a landscape screen');
+assert.equal(resolveReaderLayout('auto', 0.72, 1600, 900, 1.4), 'single', 'a landscape page stays single on a landscape screen');
+assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900, 0.72), 'single', 'automatic mode does not pair a portrait and landscape page');
 assert.equal(resolveReaderLayout('auto', 1.4, 800, 1200), 'single', 'automatic mode uses a single page on portrait screens');
+const bookmarkState = { query: 'alpha', connector: 'nhentai', downloaded: 'full', sortKey: 'lastDownloaded', sortDirection: 'desc', page: 3 };
+assert.deepEqual(readBookmarkViewState(`?${writeBookmarkViewState('', bookmarkState)}`), bookmarkState, 'bookmark filters and sorting round-trip through the URL');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binary = path.join(root, 'build', 'hakuneko-go');
@@ -725,6 +730,8 @@ try {
        const markedChapter = await waitForBody(browserSession, (body) => body.includes('Started'), 'Saved started marker');
        assert.match(markedChapter, /Chapter 5/);
        assert.doesNotMatch(markedChapter, /Mark read/, 'the chapter list does not mark a chapter read manually');
+       assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.textContent || ""'), /Started · page 1/, 'started progress displays its saved page');
+       assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.getAttribute("href") || ""'), /page=1/, 'clicking the Started page marker resumes at that page');
        assert.match(await browserSession.evaluate('Array.from(document.querySelectorAll(".mangaHeadingActions a")).find((link) => link.textContent.includes("Continue reading"))?.textContent || ""'), /Continue reading · Chapter 5/);
       const livePreviewURL = await browserSession.evaluate('document.querySelector(".chapterActions a")?.getAttribute("href") || ""');
       assert.match(livePreviewURL, /chapterId=chapter-5/, 'un-downloaded chapters can be previewed online');
@@ -752,8 +759,9 @@ try {
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Reader page layout\\"]").value'), 'scroll');
 
        await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html` });
-       const savedLibraryProgress = await waitForBody(browserSession, (body) => body.includes('Read: Chapter 2 live preview'), 'Completed library chapter');
-       assert.match(savedLibraryProgress, /Read: Chapter 2 live preview/);
+       const savedLibraryProgress = await waitForBody(browserSession, (body) => body.includes('Finished: Chapter 2 live preview'), 'Completed library chapter');
+       assert.match(savedLibraryProgress, /Finished: Chapter 2 live preview/);
+       assert.match(await browserSession.evaluate('document.querySelector(".readingProgressLink")?.getAttribute("href") || ""'), /page=1/, 'finished label links to the saved last page');
         assert.match(savedLibraryProgress, /Fully downloaded/);
         assert.ok(await browserSession.evaluate('document.querySelectorAll(".sortHeader").length === 6'), 'bookmark columns expose sortable headers');
         await browserSession.evaluate(`document.querySelector('thead th:nth-child(2) .sortHeader').click()`);
@@ -769,6 +777,49 @@ try {
         })()`);
         await new Promise((resolve) => setTimeout(resolve, 250));
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by download status\\"]").value'), 'full', 'fully downloaded filter can be selected');
+
+        await browserSession.evaluate(`(() => {
+          const search = document.querySelector('[placeholder="Search title or ID"]');
+          search.value = 'Manga Alpha';
+          search.dispatchEvent(new Event('input', { bubbles: true }));
+          const source = document.querySelector('[aria-label="Filter by source"]');
+          source.value = 'fixture';
+          source.dispatchEvent(new Event('change', { bubbles: true }));
+          const downloaded = document.querySelector('[aria-label="Filter by download status"]');
+          downloaded.value = 'some';
+          downloaded.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        const bookmarkStateURL = await browserSession.evaluate('location.search');
+        const persistedBookmarkState = new URLSearchParams(bookmarkStateURL);
+        assert.equal(persistedBookmarkState.get('q'), 'Manga Alpha');
+        assert.equal(persistedBookmarkState.get('connector'), 'fixture');
+        assert.equal(persistedBookmarkState.get('downloaded'), 'some');
+        assert.equal(persistedBookmarkState.get('sort'), 'source');
+        assert.equal(persistedBookmarkState.get('direction'), 'desc');
+
+        await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
+        await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Manga return-navigation fixture');
+        const yourLibraryHref = await browserSession.evaluate('document.querySelector(".eyebrow .textLink")?.getAttribute("href") || ""');
+        const yourLibraryState = new URLSearchParams(yourLibraryHref.split('?')[1] || '');
+        assert.equal(yourLibraryState.get('q'), 'Manga Alpha', 'Your library link carries the saved search');
+        assert.equal(yourLibraryState.get('connector'), 'fixture', 'Your library link carries the selected source');
+        assert.equal(yourLibraryState.get('downloaded'), 'some', 'Your library link carries the download filter');
+        assert.equal(yourLibraryState.get('sort'), 'source', 'Your library link carries the selected sort');
+        assert.equal(yourLibraryState.get('direction'), 'desc', 'Your library link carries sort direction');
+        await browserSession.evaluate(`document.querySelector('.eyebrow .textLink').click()`);
+        await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Your library return');
+
+        await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
+        await waitForBody(browserSession, (body) => body.includes('Page 1 of 2'), 'Reader return-navigation fixture');
+        await browserSession.evaluate(`document.querySelector('.readerToolbarPrimary .actionLink').click()`);
+        await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Chapters navigation return');
+        await browserSession.evaluate(`Array.from(document.querySelectorAll('.topbar nav a')).find((link) => link.textContent.trim() === 'Bookmarks').click()`);
+        await waitForBody(browserSession, (body) => body.includes('No matching bookmarks.') || body.includes('Manga Alpha'), 'Library navigation return');
+        assert.equal(await browserSession.evaluate('document.querySelector("[placeholder=\\"Search title or ID\\"]").value'), 'Manga Alpha', 'search survives Reader → Chapters → Bookmarks');
+        assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by source\\"]").value'), 'fixture', 'source filter survives Reader → Chapters → Bookmarks');
+        assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by download status\\"]").value'), 'some', 'download filter survives Reader → Chapters → Bookmarks');
+        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'descending', 'sort order survives Reader → Chapters → Bookmarks');
 
       await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
       await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Manga queue controls');
@@ -822,6 +873,8 @@ try {
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Page 2 of 2'), 'Final manga page');
       await waitForProgressStatus(browserSession, 'read');
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
+      await waitForBody(browserSession, (body) => body.includes('Page 2 of 2'), 'Last seen page resume');
 
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 430, deviceScaleFactor: 1, mobile: false });
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
@@ -843,6 +896,16 @@ try {
       assert.ok(toolbarRows.primary.itemCenterRange <= 4, `reader chapter controls align on one line: ${JSON.stringify(toolbarRows)}`);
       assert.ok(toolbarRows.secondary.itemCenterRange <= 4, `reader page controls align on one line: ${JSON.stringify(toolbarRows)}`);
       assert.ok(toolbarRows.toolbarHeight <= 100, `reader toolbar fits exactly two compact rows: ${JSON.stringify(toolbarRows)}`);
+      const readerControlSizes = await browserSession.evaluate(`(() => {
+        const back = document.querySelector('.readerToolbarPrimary .actionLink').getBoundingClientRect();
+        const button = document.querySelector('.readerChapterControls button').getBoundingClientRect();
+        const select = document.querySelector('.readerLayoutControl select').getBoundingClientRect();
+        const nextPage = Array.from(document.querySelectorAll('.readerPageControls button')).find((item) => item.textContent.includes('Next page')).getBoundingClientRect();
+        const position = document.querySelector('.readerPagePosition').getBoundingClientRect();
+        return { heights: [back.height, button.height, select.height], nextPageRight: nextPage.right, positionLeft: position.left };
+      })()`);
+      assert.ok(Math.max(...readerControlSizes.heights) - Math.min(...readerControlSizes.heights) <= 1, `reader buttons and dropdown have consistent heights (${JSON.stringify(readerControlSizes)})`);
+      assert.ok(readerControlSizes.positionLeft >= readerControlSizes.nextPageRight - 1, 'page counter appears after the Next page control');
       let imageWidth = 0;
       const imageDeadline = Date.now() + 5000;
       while (!imageWidth && Date.now() < imageDeadline) {

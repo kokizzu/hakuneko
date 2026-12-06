@@ -2,13 +2,15 @@
   import { onDestroy, onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
   import ConnectorHealth from './ConnectorHealth.svelte';
+  import { migrateBookmarkViewState, readBookmarkViewState, writeBookmarkViewState } from '../lib/bookmark-state.js';
 
   let rows = [];
   let sources = [];
   let connectorOutcomes = [];
-  const initialFilters = new URLSearchParams(window.location.search);
-  let query = initialFilters.get('q') || '';
-  let connector = initialFilters.get('connector') || '';
+  migrateBookmarkViewState(window.localStorage, window.sessionStorage);
+  const initialViewState = readBookmarkViewState(window.location.search, window.localStorage);
+  let query = initialViewState.query;
+  let connector = initialViewState.connector;
   let availableSources = [];
   let sourceQuery = '';
   let selectedSourceTags = [];
@@ -27,12 +29,12 @@
   let catalogSyncing = false;
   let catalogError = '';
   let catalogMessage = '';
-  let page = 1;
+  let page = initialViewState.page;
   let limit = 50;
   let total = 0;
-  let sortKey = 'title';
-  let sortDirection = 'asc';
-  let downloadedFilter = ['all', 'some', 'full', 'none'].includes(initialFilters.get('downloaded')) ? initialFilters.get('downloaded') : 'all';
+  let sortKey = initialViewState.sortKey;
+  let sortDirection = initialViewState.sortDirection;
+  let downloadedFilter = initialViewState.downloaded;
   let downloadedReady = false;
   let loading = false;
   let error = '';
@@ -268,16 +270,22 @@
   }
 
   function filterChanged() {
-    const params = new URLSearchParams(window.location.search);
-    for (const [key, value] of [['q', query.trim()], ['connector', connector], ['downloaded', downloadedFilter === 'all' ? '' : downloadedFilter]]) {
-      if (value) params.set(key, value);
-      else params.delete(key);
-    }
-    const search = params.toString();
-    window.history.replaceState(window.history.state, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`);
     page = 1;
+    syncBookmarkViewState();
     clearTimeout(debounce);
     debounce = setTimeout(load, 180);
+  }
+
+  function syncBookmarkViewState() {
+    const search = writeBookmarkViewState(window.location.search, {
+      query,
+      connector,
+      downloaded: downloadedFilter,
+      sortKey,
+      sortDirection,
+      page,
+    }, window.localStorage);
+    window.history.replaceState(window.history.state, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`);
   }
 
   function setSort(key) {
@@ -287,6 +295,7 @@
       sortDirection = key === 'lastDownloaded' ? 'desc' : 'asc';
     }
     page = 1;
+    syncBookmarkViewState();
     load();
   }
 
@@ -300,12 +309,21 @@
 
   function movePage(next) {
     page = next;
+    syncBookmarkViewState();
     load();
   }
 
   function mangaURL(row) {
     const params = new URLSearchParams({ connector: row.connector, mangaId: row.mangaId });
     return `/manga.html?${params}`;
+  }
+
+  function lastReadURL(row) {
+    const params = new URLSearchParams({ connector: row.connector, mangaId: row.mangaId });
+    if (row.lastReadChapterId) params.set('chapterId', row.lastReadChapterId);
+    else if (row.lastReadTitleKey) params.set('titleKey', row.lastReadTitleKey);
+    if (row.lastReadPage > 0) params.set('page', String(row.lastReadPage));
+    return `/reader.html?${params}`;
   }
 
   function formatDate(value) {
@@ -339,6 +357,7 @@
     return haystack.includes(sourceQuery.trim().toLowerCase()) && selectedSourceTags.every((tag) => (source.tags || []).includes(tag));
   });
   onMount(async () => {
+    syncBookmarkViewState();
     const results = await Promise.allSettled([loadSources(), loadAvailableSources(), load()]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason?.message || String(result.reason));
     if (failures.length) sourceError = failures.join(' · ');
@@ -469,7 +488,7 @@
             <tr>
               <td class="titleCell">
                 <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
-                {#if row.lastReadChapter}<small class="smallMuted">{row.lastReadStatus === 'read' ? 'Read' : 'Started'}: {row.lastReadChapter} · {formatDate(row.lastReadAt)}</small>{/if}
+                {#if row.lastReadChapter}<small class="smallMuted"><a class="readingProgressLink" href={lastReadURL(row)}>{row.lastReadStatus === 'read' ? 'Finished' : row.lastReadPage > 0 ? `Started · page ${row.lastReadPage}` : 'Started'}: {row.lastReadChapter} · {formatDate(row.lastReadAt)}</a></small>{/if}
                 {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
               </td>
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>

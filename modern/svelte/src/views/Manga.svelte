@@ -1,11 +1,13 @@
 <script>
   import { onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
+  import { bookmarkViewHref } from '../lib/bookmark-state.js';
   import { sortChapters } from '../lib/reader-state.js';
 
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
   const mangaId = params.get('mangaId') || '';
+  const libraryHref = bookmarkViewHref(window.localStorage, window.sessionStorage);
   let bookmark = null;
   let chapters = [];
   let chapterCounts = { total: 0, downloaded: 0, available: 0, pages: 0, pagesReady: false };
@@ -142,11 +144,13 @@
 
   function readerURL(chapter) {
     const query = new URLSearchParams({ connector, mangaId, titleKey: chapter.titleKey });
+    if (isLastRead(chapter) && lastReadMarker.page > 0) query.set('page', String(lastReadMarker.page));
     return `/reader.html?${query}`;
   }
 
   function previewURL(chapter) {
     const query = new URLSearchParams({ connector, mangaId, chapterId: chapter.id });
+    if (isLastRead(chapter) && lastReadMarker.page > 0) query.set('page', String(lastReadMarker.page));
     return `/reader.html?${query}`;
   }
 
@@ -169,6 +173,7 @@
           titleKey: chapter.titleKey || '',
           title: chapter.title,
           status: 'started',
+          page: 1,
         }),
       });
       const result = await response.json().catch(() => ({}));
@@ -212,6 +217,7 @@
       const query = new URLSearchParams({ connector, mangaId });
       if (lastReadMarker.chapterId) query.set('chapterId', lastReadMarker.chapterId);
       else query.set('titleKey', lastReadMarker.titleKey);
+      if (lastReadMarker.page > 0) query.set('page', String(lastReadMarker.page));
       return `/reader.html?${query}`;
     }
     return firstChapter ? chapterReaderURL(firstChapter) : '';
@@ -239,7 +245,7 @@
 <main class="pageShell">
 <section class="pageHeading mangaPageHeading">
     <div class="mangaHeadingIntro">
-      <p class="eyebrow"><a class="textLink" href="/bookmarks.html">YOUR LIBRARY</a> / MANGA</p>
+      <p class="eyebrow"><a class="textLink" href={libraryHref}>YOUR LIBRARY</a> / MANGA</p>
       <h1 class="mangaHeadingTitle">{bookmark?.title || 'Manga chapters'}</h1>
     </div>
     {#if bookmark?.tags?.length}
@@ -310,7 +316,7 @@
                       {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.downloadable ? 'Available' : 'Cached'}
                     </span>
                     {#if chapter.downloaded && chapter.pageCount}<span class="chapterAvailability pageCount">{chapter.pageCount.toLocaleString()} pages</span>{/if}
-                    {#if isLastRead(chapter)}<span class="chapterAvailability lastRead">{lastReadMarker.status === 'read' ? 'Read' : 'Started'}</span>{/if}
+                    {#if isLastRead(chapter)}<a class="chapterAvailability lastRead" href={chapterReaderURL(chapter)}>{lastReadMarker.status === 'read' ? 'Finished' : lastReadMarker.page > 0 ? `Started · page ${lastReadMarker.page}` : 'Started'}</a>{/if}
                     {#if chapter.queueError}<small class="queueInlineError" title={chapter.queueError}>{chapter.queueError}</small>{/if}
                   </div>
                 </td>

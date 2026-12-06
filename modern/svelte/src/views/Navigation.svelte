@@ -1,9 +1,11 @@
 <script>
+  import { bookmarkViewHref } from '../lib/bookmark-state.js';
+
   export let active = 'overview';
 
   const links = [
     { id: 'overview', href: '/', label: 'Overview' },
-    { id: 'bookmarks', href: '/bookmarks.html', label: 'Bookmarks' },
+    { id: 'bookmarks', href: bookmarkViewHref(window.localStorage, window.sessionStorage), label: 'Bookmarks' },
     { id: 'settings', href: '/settings.html', label: 'Settings' },
   ];
 </script>

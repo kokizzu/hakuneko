@@ -14,7 +14,8 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   let pageWidth = 92;
   let pageGap = 8;
   let layout = 'auto';
-  let firstPageAspectRatio = 0;
+  let pageAspectRatios = [];
+  const pageAspectLoads = new Map();
   let viewportWidth = window.innerWidth;
   let viewportHeight = window.innerHeight;
   let previousChapter = null;
@@ -25,6 +26,10 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   let loading = true;
   let completionSaved = false;
   let completionRequestInFlight = false;
+  let pageProgressTimer;
+  let progressSaveChain = Promise.resolve();
+  let lastSavedPageNumber = 0;
+  let lastQueuedPageNumber = 0;
 
   function savePreferences() {
     saveReaderPreferences(window.localStorage, { pageWidth, pageGap, layout });
@@ -43,33 +48,58 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   function setLayout(event) {
     layout = event.currentTarget.value;
     savePreferences();
+    inspectActiveSpread(index);
     requestAnimationFrame(checkLastPageReached);
   }
 
-  function measurePage(event) {
-    const image = event.currentTarget;
+  function setPageAspectRatio(pageIndex, image) {
     if (image.naturalWidth > 0 && image.naturalHeight > 0) {
-      firstPageAspectRatio = image.naturalHeight / image.naturalWidth;
+      const ratios = [...pageAspectRatios];
+      ratios[pageIndex] = image.naturalHeight / image.naturalWidth;
+      pageAspectRatios = ratios;
     }
+  }
+
+  function inspectPageAspect(pageIndex) {
+    if (pageIndex < 0 || pageIndex >= pages.length || pageAspectRatios[pageIndex] > 0) return Promise.resolve();
+    if (pageAspectLoads.has(pageIndex)) return pageAspectLoads.get(pageIndex);
+    const loadPromise = new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => {
+        setPageAspectRatio(pageIndex, image);
+        resolve();
+      };
+      image.onerror = () => resolve();
+      image.src = imageURL(pages[pageIndex]);
+    }).finally(() => pageAspectLoads.delete(pageIndex));
+    pageAspectLoads.set(pageIndex, loadPromise);
+    return loadPromise;
+  }
+
+  function inspectActiveSpread(pageIndex = index) {
+    return Promise.all([inspectPageAspect(pageIndex), inspectPageAspect(pageIndex + 1)]);
   }
 
   function updateViewport() {
     viewportWidth = window.innerWidth;
     viewportHeight = window.innerHeight;
+    inspectActiveSpread(index);
   }
 
-  async function saveReadingProgress(chapterTitle, status = 'started') {
+  async function saveReadingProgress(chapterTitle, status = 'started', pageNumber = index + 1) {
     try {
       const response = await fetch('/api/reader/progress', {
         method: 'POST',
+        keepalive: true,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connector, mangaId, chapterId, titleKey, title: chapterTitle, status }),
+        body: JSON.stringify({ connector, mangaId, chapterId, titleKey, title: chapterTitle, status, page: pageNumber, pageCount: pages.length }),
       });
       if (!response.ok) {
         const result = await response.json().catch(() => ({}));
         throw new Error(result.message || `Reading progress request failed (${response.status})`);
       }
       const result = await response.json().catch(() => ({}));
+      progressError = '';
       return result.progress || null;
     } catch (cause) {
       progressError = cause.message || String(cause);
@@ -77,8 +107,59 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
     }
   }
 
+  function persistReadingProgress(pageNumber, status = 'started') {
+    progressSaveChain = progressSaveChain.catch(() => null).then(async () => {
+      const progress = await saveReadingProgress(title, status, pageNumber);
+      if (progress) lastSavedPageNumber = pageNumber;
+      if (status === 'read') completionSaved = progress?.status === 'read';
+      return progress;
+    });
+    return progressSaveChain;
+  }
+
+  function schedulePageProgress() {
+    const pageNumber = index + 1;
+    if (pageNumber === lastSavedPageNumber || pageNumber === lastQueuedPageNumber) return;
+    lastQueuedPageNumber = pageNumber;
+    clearTimeout(pageProgressTimer);
+    pageProgressTimer = setTimeout(() => persistReadingProgress(pageNumber), 300);
+  }
+
+  function saveCurrentPageImmediately() {
+    const pageNumber = index + 1;
+    clearTimeout(pageProgressTimer);
+    lastQueuedPageNumber = pageNumber;
+    if (pageNumber !== lastSavedPageNumber) persistReadingProgress(pageNumber);
+  }
+
+  function flushCurrentPageProgress() {
+    clearTimeout(pageProgressTimer);
+    const pageNumber = index + 1;
+    if (pageNumber !== lastSavedPageNumber) persistReadingProgress(pageNumber);
+  }
+
+  function trackVisiblePage() {
+    const images = [...document.querySelectorAll('.readerStack .readerImage')];
+    if (!images.length) return;
+    const readingLine = viewportHeight * 0.4;
+    const current = images.find((image) => {
+      const bounds = image.getBoundingClientRect();
+      return bounds.top <= readingLine && bounds.bottom > readingLine;
+    }) || images.find((image) => image.getBoundingClientRect().bottom > 0);
+    if (!current) return;
+    const visibleIndex = Number(current.dataset.pageIndex);
+    if (!Number.isInteger(visibleIndex) || visibleIndex === index) return;
+    index = visibleIndex;
+    schedulePageProgress();
+  }
+
+  function handleReaderScroll() {
+    if (resolvedLayout === 'scroll') trackVisiblePage();
+    checkLastPageReached();
+  }
+
   function handlePageLoad(pageIndex, event) {
-    if (pageIndex === 0) measurePage(event);
+    setPageAspectRatio(pageIndex, event.currentTarget);
     requestAnimationFrame(checkLastPageReached);
   }
 
@@ -95,7 +176,8 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
     }
 
     completionRequestInFlight = true;
-    const progress = await saveReadingProgress(title, 'read');
+    clearTimeout(pageProgressTimer);
+    const progress = await persistReadingProgress(pages.length, 'read');
     completionSaved = progress?.status === 'read';
     completionRequestInFlight = false;
   }
@@ -117,8 +199,26 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
       titleKey = result.titleKey || titleKey;
       pages = result.pages || [];
       livePreview = Boolean(result.live);
-      index = Math.min(Math.max(0, Number(params.get('page') || 1) - 1), Math.max(0, pages.length - 1));
-      const progress = await saveReadingProgress(title, 'started');
+      pageAspectRatios = Array(pages.length).fill(0);
+      const requestedPage = Number(params.get('page') || 0);
+      if (requestedPage > 0) {
+        index = Math.min(requestedPage - 1, Math.max(0, pages.length - 1));
+      } else {
+        const progressQuery = new URLSearchParams({ connector, mangaId });
+        const progressResponse = await fetch(`/api/reader/progress?${progressQuery}`);
+        if (!progressResponse.ok) throw new Error(`Reading progress request failed (${progressResponse.status})`);
+        const progressResult = await progressResponse.json();
+        const saved = progressResult.progress;
+        const matchesChapter = saved && ((chapterId && saved.chapterId === chapterId)
+          || (titleKey && saved.titleKey === titleKey)
+          || (result.titleKey && saved.titleKey === result.titleKey));
+        if (matchesChapter && Number(saved.page) > 0) {
+          index = Math.min(Number(saved.page) - 1, Math.max(0, pages.length - 1));
+        }
+      }
+      await inspectActiveSpread(index);
+      lastQueuedPageNumber = index + 1;
+      const progress = await persistReadingProgress(index + 1, 'started');
       completionSaved = progress?.status === 'read';
       requestAnimationFrame(checkLastPageReached);
     } catch (cause) {
@@ -161,6 +261,8 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
     const target = index + (delta * stride);
     if (target < 0 || target >= pages.length) return;
     index = target;
+    inspectActiveSpread(index);
+    saveCurrentPageImmediately();
     if (resolvedLayout === 'scroll') requestAnimationFrame(() => document.querySelector(`[data-page-index="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
     requestAnimationFrame(checkLastPageReached);
   }
@@ -171,7 +273,7 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   }
 
   $: activePage = pages[index];
-  $: resolvedLayout = resolveReaderLayout(layout, firstPageAspectRatio, viewportWidth, viewportHeight);
+  $: resolvedLayout = resolveReaderLayout(layout, pageAspectRatios[index] || 0, viewportWidth, viewportHeight, pageAspectRatios[index + 1] || 0);
   $: isDouble = resolvedLayout === 'double-ltr' || resolvedLayout === 'double-rtl';
   $: isRightToLeft = resolvedLayout === 'double-rtl';
   $: spreadPages = isDouble
@@ -185,12 +287,15 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
     layout = preferences.layout;
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', updateViewport);
-    window.addEventListener('scroll', checkLastPageReached, { passive: true });
+    window.addEventListener('scroll', handleReaderScroll, { passive: true });
+    window.addEventListener('pagehide', flushCurrentPageProgress);
     load().then(loadChapterNeighbors);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', updateViewport);
-      window.removeEventListener('scroll', checkLastPageReached);
+      window.removeEventListener('scroll', handleReaderScroll);
+      window.removeEventListener('pagehide', flushCurrentPageProgress);
+      clearTimeout(pageProgressTimer);
     };
   });
 </script>
@@ -203,7 +308,7 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
   <header class="readerToolbar">
     <div class="readerToolbarPrimary">
       <a class="quietButton actionLink" href={`/manga.html?${new URLSearchParams({ connector, mangaId })}`}>← Chapters</a>
-      <div class="readerTitle"><strong>{title}</strong><span>{pages.length ? `${isDouble && visiblePageEnd - index > 1 ? `Pages ${index + 1}–${visiblePageEnd}` : `Page ${index + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span></div>
+      <div class="readerTitle"><strong>{title}</strong></div>
       <div class="readerControls readerChapterControls">
         <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter))} disabled={!previousChapter}>Previous chapter</button>
         <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter))} disabled={!nextChapter}>Next chapter</button>
@@ -213,6 +318,7 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
       <div class="readerControls readerPageControls">
         <button class="quietButton" on:click={() => step(-1)} disabled={index <= 0}>Previous page</button>
         <button class="quietButton" on:click={() => step(1)} disabled={index + (isDouble ? 2 : 1) >= pages.length}>Next page</button>
+        <span class="readerPagePosition">{pages.length ? `${isDouble && visiblePageEnd - index > 1 ? `Pages ${index + 1}–${visiblePageEnd}` : `Page ${index + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span>
         <button class="quietButton" aria-label="Decrease page size" on:click={() => adjustPageWidth(-10)}>−</button>
         <span class="readerControlValue">{pageWidth}%</span>
         <button class="quietButton" aria-label="Increase page size" on:click={() => adjustPageWidth(10)}>+</button>

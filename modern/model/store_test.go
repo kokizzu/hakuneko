@@ -154,34 +154,34 @@ func TestReadingProgressKeepsStartedAndReadDistinct(t *testing.T) {
 	if err := store.CompleteReadingProgress(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1"); err == nil {
 		t.Fatal("unstarted chapter was marked read")
 	}
-	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1"); err != nil {
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1", 7); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus := func(want string) {
+	assertStatus := func(want string, wantPage int) {
 		t.Helper()
 		progress, found, err := store.GetReadingProgress(ctx, "fixture", "alpha")
-		if err != nil || !found || progress.Status != want {
-			t.Fatalf("reading progress = %+v, found %v, error %v; want status %q", progress, found, err, want)
+		if err != nil || !found || progress.Status != want || progress.Page != wantPage {
+			t.Fatalf("reading progress = %+v, found %v, error %v; want status %q and page %d", progress, found, err, want, wantPage)
 		}
 		bookmarks, _, err := store.ListBookmarks(ctx, "", "fixture", 10, 0)
-		if err != nil || len(bookmarks) != 1 || bookmarks[0].LastReadStatus != want {
-			t.Fatalf("bookmark last-read status = %+v, error %v; want %q", bookmarks, err, want)
+		if err != nil || len(bookmarks) != 1 || bookmarks[0].LastReadStatus != want || bookmarks[0].LastReadPage != wantPage {
+			t.Fatalf("bookmark last-read progress = %+v, error %v; want %q at page %d", bookmarks, err, want, wantPage)
 		}
 	}
-	assertStatus(ReadingStatusStarted)
+	assertStatus(ReadingStatusStarted, 7)
 
-	if err := store.CompleteReadingProgress(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1"); err != nil {
+	if err := store.CompleteReadingProgressAtPage(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1", 12); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(ReadingStatusRead)
+	assertStatus(ReadingStatusRead, 12)
 	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1"); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(ReadingStatusRead)
+	assertStatus(ReadingStatusRead, 1)
 	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-2", "chapter 2 lang en", "Chapter 2"); err != nil {
 		t.Fatal(err)
 	}
-	assertStatus(ReadingStatusStarted)
+	assertStatus(ReadingStatusStarted, 1)
 }
 
 func TestBookmarkScanAttemptsAndRateLimitStatusPersist(t *testing.T) {

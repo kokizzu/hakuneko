@@ -63,6 +63,7 @@ func (s *Server) App() *fiber.App {
 	app.Get("/api/reader/pages", s.getReaderPages)
 	app.Get("/api/reader/page", s.getReaderPage)
 	app.Get("/api/reader/preview-page", s.getReaderPreviewPage)
+	app.Get("/api/reader/progress", s.getReadingProgress)
 	app.Post("/api/reader/progress", s.recordReadingProgress)
 	app.Delete("/api/reader/progress", s.clearReadingProgress)
 	app.Get("/api/sources", s.getSources)
@@ -781,6 +782,29 @@ type readerProgressRequest struct {
 	TitleKey  string `json:"titleKey"`
 	Title     string `json:"title"`
 	Status    string `json:"status"`
+	Page      int    `json:"page"`
+	PageCount int    `json:"pageCount"`
+}
+
+func (s *Server) getReadingProgress(c *fiber.Ctx) error {
+	connector := strings.TrimSpace(c.Query("connector"))
+	mangaID := strings.TrimSpace(c.Query("mangaId"))
+	if connector == "" || mangaID == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "connector and mangaId are required")
+	}
+	if _, err := s.store.GetBookmark(c.Context(), connector, mangaID); errors.Is(err, sql.ErrNoRows) {
+		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
+	} else if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	progress, found, err := s.store.GetReadingProgress(c.Context(), connector, mangaID)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	if !found {
+		return c.JSON(fiber.Map{"progress": nil})
+	}
+	return c.JSON(fiber.Map{"progress": progress})
 }
 
 func (s *Server) recordReadingProgress(c *fiber.Ctx) error {
@@ -803,6 +827,15 @@ func (s *Server) recordReadingProgress(c *fiber.Ctx) error {
 	if request.Status != model.ReadingStatusStarted && request.Status != model.ReadingStatusRead {
 		return fiber.NewError(fiber.StatusBadRequest, "status must be started or read")
 	}
+	if request.Page < 1 {
+		request.Page = 1
+	}
+	if request.PageCount > 0 && request.Page > request.PageCount {
+		return fiber.NewError(fiber.StatusBadRequest, "page cannot exceed pageCount")
+	}
+	if request.Status == model.ReadingStatusRead && (request.PageCount < 1 || request.Page < request.PageCount) {
+		return fiber.NewError(fiber.StatusBadRequest, "a chapter can be marked read only after reaching its final page")
+	}
 	if _, err := s.store.GetBookmark(c.Context(), request.Connector, request.MangaID); errors.Is(err, sql.ErrNoRows) {
 		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
 	} else if err != nil {
@@ -810,9 +843,9 @@ func (s *Server) recordReadingProgress(c *fiber.Ctx) error {
 	}
 	var saveErr error
 	if request.Status == model.ReadingStatusRead {
-		saveErr = s.store.CompleteReadingProgress(c.Context(), request.Connector, request.MangaID, request.ChapterID, request.TitleKey, request.Title)
+		saveErr = s.store.CompleteReadingProgressAtPage(c.Context(), request.Connector, request.MangaID, request.ChapterID, request.TitleKey, request.Title, request.Page)
 	} else {
-		saveErr = s.store.RecordReadingProgress(c.Context(), request.Connector, request.MangaID, request.ChapterID, request.TitleKey, request.Title)
+		saveErr = s.store.RecordReadingProgressAtPage(c.Context(), request.Connector, request.MangaID, request.ChapterID, request.TitleKey, request.Title, request.Page)
 	}
 	if saveErr != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, saveErr.Error())

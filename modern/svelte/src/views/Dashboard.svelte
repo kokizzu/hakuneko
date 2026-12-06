@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
   import ConnectorHealth from './ConnectorHealth.svelte';
+  import { bookmarkViewHref } from '../lib/bookmark-state.js';
 
   let status = null;
   let error = '';
@@ -22,6 +23,7 @@
   let queueController;
   let queueSuccessesAfterError = 0;
   const queueLimit = 25;
+  const bookmarksHref = bookmarkViewHref(window.localStorage, window.sessionStorage);
 
   function sourceBookmarksURL(source) {
     const params = new URLSearchParams({ connector: source.id });
@@ -358,7 +360,7 @@
       <article class="card sourceCard">
         <div class="sectionTitle">
           <div><p class="eyebrow">LIBRARY</p><h2>Largest sources</h2></div>
-          <a href="/bookmarks.html">View bookmarks <span>→</span></a>
+          <a href={bookmarksHref}>View bookmarks <span>→</span></a>
         </div>
         {#if (status.bookmarks.byConnector || []).length}
           <div class="sourceList">

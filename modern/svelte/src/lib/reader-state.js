@@ -27,11 +27,19 @@ export function normalizeReaderPreferences(value = {}) {
   };
 }
 
-export function resolveReaderLayout(mode, pageAspectRatio, screenWidth, screenHeight) {
-  if (mode !== 'auto') return mode;
-  if (Number.isFinite(pageAspectRatio) && pageAspectRatio >= 1.8) return 'scroll';
-  if (screenWidth >= 900 && screenWidth > screenHeight) return 'double-ltr';
-  return 'single';
+export function resolveReaderLayout(mode, pageAspectRatio, screenWidth, screenHeight, nextPageAspectRatio = 0) {
+  if (mode === 'scroll' || mode === 'single') return mode;
+  if (mode === 'auto' && Number.isFinite(pageAspectRatio) && pageAspectRatio >= 1.8) return 'scroll';
+  const explicitDouble = mode === 'double-ltr' || mode === 'double-rtl';
+  const automaticDouble = mode === 'auto' && screenWidth >= 900 && screenWidth > screenHeight;
+  if (!explicitDouble && !automaticDouble) {
+    return 'single';
+  }
+  if (!Number.isFinite(pageAspectRatio) || pageAspectRatio <= 1 || !Number.isFinite(nextPageAspectRatio) || nextPageAspectRatio <= 1) {
+    return 'single';
+  }
+  if (mode === 'double-ltr' || mode === 'double-rtl') return mode;
+  return 'double-ltr';
 }
 
 export function loadReaderPreferences(storage) {

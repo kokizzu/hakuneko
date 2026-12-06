@@ -329,6 +329,7 @@ CREATE TABLE IF NOT EXISTS reading_progress (
   title_key TEXT NOT NULL DEFAULT '',
   chapter_title TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'started',
+  page_number INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (connector, manga_id),
   FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
@@ -402,6 +403,9 @@ CREATE INDEX IF NOT EXISTS idx_chapters_bookmark_state ON chapters(connector,man
 	}
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE reading_progress ADD COLUMN status TEXT NOT NULL DEFAULT 'started'`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("add reading progress status: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE reading_progress ADD COLUMN page_number INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return fmt.Errorf("add reading progress page number: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO bookmark_scan_attempts(connector,manga_id,checked_at)
 SELECT connector,manga_id,MAX(checked_at) FROM chapter_cache GROUP BY connector,manga_id`); err != nil {
@@ -557,7 +561,7 @@ func (s *Store) ListBookmarks(ctx context.Context, query, connector string, limi
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT b.connector,b.connector_name,b.manga_id,b.title,b.tags_json,b.imported_at,
 (SELECT MAX(d.downloaded_at) FROM downloaded_chapters d WHERE d.connector=b.connector AND d.manga_id=b.manga_id),
-COALESCE(p.chapter_title,''),COALESCE(p.chapter_id,''),COALESCE(p.title_key,''),COALESCE(p.status,''),p.updated_at
+COALESCE(p.chapter_title,''),COALESCE(p.chapter_id,''),COALESCE(p.title_key,''),COALESCE(p.status,''),p.updated_at,COALESCE(p.page_number,0)
 FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id `+where+` ORDER BY b.title COLLATE NOCASE,b.connector LIMIT ? OFFSET ?`, connector, connector, query, like, like, like, limit, offset)
 	if err != nil {
 		return nil, 0, err
@@ -570,7 +574,7 @@ FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.m
 		var importedAt int64
 		var lastDownloadedAt sql.NullInt64
 		var lastReadAt sql.NullInt64
-		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &tagsJSON, &importedAt, &lastDownloadedAt, &item.LastReadChapter, &item.LastReadChapterID, &item.LastReadTitleKey, &item.LastReadStatus, &lastReadAt); err != nil {
+		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &tagsJSON, &importedAt, &lastDownloadedAt, &item.LastReadChapter, &item.LastReadChapterID, &item.LastReadTitleKey, &item.LastReadStatus, &lastReadAt, &item.LastReadPage); err != nil {
 			return nil, 0, err
 		}
 		if err := json.Unmarshal([]byte(tagsJSON), &item.Tags); err != nil {
@@ -606,25 +610,36 @@ func (s *Store) GetBookmark(ctx context.Context, connector, mangaID string) (Boo
 }
 
 func (s *Store) RecordReadingProgress(ctx context.Context, connector, mangaID, chapterID, titleKey, chapterTitle string) error {
-	return s.setReadingProgress(ctx, connector, mangaID, chapterID, titleKey, chapterTitle, ReadingStatusStarted)
+	return s.RecordReadingProgressAtPage(ctx, connector, mangaID, chapterID, titleKey, chapterTitle, 1)
 }
 
 func (s *Store) CompleteReadingProgress(ctx context.Context, connector, mangaID, chapterID, titleKey, chapterTitle string) error {
-	return s.setReadingProgress(ctx, connector, mangaID, chapterID, titleKey, chapterTitle, ReadingStatusRead)
+	return s.CompleteReadingProgressAtPage(ctx, connector, mangaID, chapterID, titleKey, chapterTitle, 1)
 }
 
-func (s *Store) setReadingProgress(ctx context.Context, connector, mangaID, chapterID, titleKey, chapterTitle, status string) error {
+func (s *Store) RecordReadingProgressAtPage(ctx context.Context, connector, mangaID, chapterID, titleKey, chapterTitle string, page int) error {
+	return s.setReadingProgress(ctx, connector, mangaID, chapterID, titleKey, chapterTitle, page, ReadingStatusStarted)
+}
+
+func (s *Store) CompleteReadingProgressAtPage(ctx context.Context, connector, mangaID, chapterID, titleKey, chapterTitle string, page int) error {
+	return s.setReadingProgress(ctx, connector, mangaID, chapterID, titleKey, chapterTitle, page, ReadingStatusRead)
+}
+
+func (s *Store) setReadingProgress(ctx context.Context, connector, mangaID, chapterID, titleKey, chapterTitle string, page int, status string) error {
 	connector = strings.TrimSpace(connector)
 	mangaID = strings.TrimSpace(mangaID)
 	chapterID = strings.TrimSpace(chapterID)
 	titleKey = strings.TrimSpace(titleKey)
 	chapterTitle = strings.TrimSpace(chapterTitle)
+	if page < 1 {
+		page = 1
+	}
 	if connector == "" || mangaID == "" || (chapterID == "" && titleKey == "") || chapterTitle == "" || (status != ReadingStatusStarted && status != ReadingStatusRead) {
 		return errors.New("connector, manga ID, chapter ID or title key, and chapter title are required")
 	}
 	if status == ReadingStatusRead {
-		result, err := s.db.ExecContext(ctx, `UPDATE reading_progress SET chapter_title=?,status='read',updated_at=?
-WHERE connector=? AND manga_id=? AND chapter_id=? AND title_key=?`, chapterTitle, time.Now().UTC().Unix(), connector, mangaID, chapterID, titleKey)
+		result, err := s.db.ExecContext(ctx, `UPDATE reading_progress SET chapter_title=?,status='read',page_number=?,updated_at=?
+WHERE connector=? AND manga_id=? AND chapter_id=? AND title_key=?`, chapterTitle, page, time.Now().UTC().Unix(), connector, mangaID, chapterID, titleKey)
 		if err != nil {
 			return err
 		}
@@ -637,18 +652,18 @@ WHERE connector=? AND manga_id=? AND chapter_id=? AND title_key=?`, chapterTitle
 		}
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO reading_progress(connector,manga_id,chapter_id,title_key,chapter_title,status,updated_at)
-VALUES(?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id) DO UPDATE SET chapter_id=excluded.chapter_id,title_key=excluded.title_key,chapter_title=excluded.chapter_title,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO reading_progress(connector,manga_id,chapter_id,title_key,chapter_title,status,page_number,updated_at)
+VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id) DO UPDATE SET chapter_id=excluded.chapter_id,title_key=excluded.title_key,chapter_title=excluded.chapter_title,page_number=excluded.page_number,
 status=CASE WHEN reading_progress.status='read' AND reading_progress.chapter_id=excluded.chapter_id AND reading_progress.title_key=excluded.title_key THEN 'read' ELSE excluded.status END,
-updated_at=excluded.updated_at`, connector, mangaID, chapterID, titleKey, chapterTitle, status, time.Now().UTC().Unix())
+updated_at=excluded.updated_at`, connector, mangaID, chapterID, titleKey, chapterTitle, status, page, time.Now().UTC().Unix())
 	return err
 }
 
 func (s *Store) GetReadingProgress(ctx context.Context, connector, mangaID string) (ReadingProgress, bool, error) {
 	var progress ReadingProgress
 	var updatedAt int64
-	err := s.db.QueryRowContext(ctx, `SELECT connector,manga_id,chapter_id,title_key,chapter_title,status,updated_at FROM reading_progress WHERE connector=? AND manga_id=?`, connector, mangaID).
-		Scan(&progress.Connector, &progress.MangaID, &progress.ChapterID, &progress.TitleKey, &progress.ChapterTitle, &progress.Status, &updatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT connector,manga_id,chapter_id,title_key,chapter_title,status,page_number,updated_at FROM reading_progress WHERE connector=? AND manga_id=?`, connector, mangaID).
+		Scan(&progress.Connector, &progress.MangaID, &progress.ChapterID, &progress.TitleKey, &progress.ChapterTitle, &progress.Status, &progress.Page, &updatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return progress, false, nil
 	}

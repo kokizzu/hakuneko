@@ -1,7 +1,10 @@
-.PHONY: web web-check inspect-library
+.PHONY: web web-restart web-check inspect-library
 
 web: build
 	sh ./scripts/run-web.sh
+
+web-restart: build
+	sh ./scripts/restart-web.sh
 
 web-check: build
 	HAKUNEKO_AUTO_SCAN=false HAKUNEKO_ADDR=127.0.0.1:41877 sh ./scripts/run-web.sh

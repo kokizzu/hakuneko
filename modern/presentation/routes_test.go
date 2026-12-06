@@ -534,7 +534,7 @@ func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
 	}
 	app := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, t.TempDir(), false, ".cbz"), t.TempDir(), filepath.Join(t.TempDir(), "library.sqlite"), t.TempDir()).App()
 
-	request := httptest.NewRequest("POST", "/api/reader/progress", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterId":"chapter-7","titleKey":"chapter 7 lang en","title":"Chapter 7"}`))
+	request := httptest.NewRequest("POST", "/api/reader/progress", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterId":"chapter-7","titleKey":"chapter 7 lang en","title":"Chapter 7","page":7}`))
 	request.Header.Set("Content-Type", "application/json")
 	response, err := app.Test(request)
 	if err != nil {
@@ -544,15 +544,29 @@ func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
 		t.Fatalf("record reading progress response = %d", response.StatusCode)
 	}
 	var startedProgress struct {
-		Progress model.ReadingProgress `json:"progress"`
+		Progress struct {
+			Status string `json:"status"`
+			Page   int    `json:"page"`
+		} `json:"progress"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&startedProgress); err != nil {
 		t.Fatal(err)
 	}
 	_ = response.Body.Close()
-	if startedProgress.Progress.Status != model.ReadingStatusStarted {
+	if startedProgress.Progress.Status != model.ReadingStatusStarted || startedProgress.Progress.Page != 7 {
 		t.Fatalf("opening a chapter status = %q; want started", startedProgress.Progress.Status)
 	}
+	progressResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/progress?connector=fixture&mangaId=alpha", nil))
+	if err != nil || progressResponse.StatusCode != 200 {
+		t.Fatalf("get reading progress response = %v, error = %v", progressResponse, err)
+	}
+	var resumedProgress struct {
+		Progress model.ReadingProgress `json:"progress"`
+	}
+	if err := json.NewDecoder(progressResponse.Body).Decode(&resumedProgress); err != nil || resumedProgress.Progress.Page != 7 {
+		t.Fatalf("get reading progress = %+v, error = %v; want page 7", resumedProgress.Progress, err)
+	}
+	_ = progressResponse.Body.Close()
 
 	bookmarkResponse, err := app.Test(httptest.NewRequest("GET", "/api/bookmarks?q=Alpha", nil))
 	if err != nil {
@@ -568,11 +582,19 @@ func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = bookmarkResponse.Body.Close()
-	if len(bookmarkList.Items) != 1 || bookmarkList.Items[0].LastReadChapter != "Chapter 7" || bookmarkList.Items[0].LastReadChapterID != "chapter-7" || bookmarkList.Items[0].LastReadStatus != model.ReadingStatusStarted {
+	if len(bookmarkList.Items) != 1 || bookmarkList.Items[0].LastReadChapter != "Chapter 7" || bookmarkList.Items[0].LastReadChapterID != "chapter-7" || bookmarkList.Items[0].LastReadStatus != model.ReadingStatusStarted || bookmarkList.Items[0].LastReadPage != 7 {
 		t.Fatalf("bookmark list reading progress = %+v", bookmarkList.Items)
 	}
 
-	completeRequest := httptest.NewRequest("POST", "/api/reader/progress", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterId":"chapter-7","titleKey":"chapter 7 lang en","title":"Chapter 7","status":"read"}`))
+	tooEarlyRequest := httptest.NewRequest("POST", "/api/reader/progress", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterId":"chapter-7","titleKey":"chapter 7 lang en","title":"Chapter 7","status":"read","page":7,"pageCount":8}`))
+	tooEarlyRequest.Header.Set("Content-Type", "application/json")
+	tooEarlyResponse, err := app.Test(tooEarlyRequest)
+	if err != nil || tooEarlyResponse.StatusCode != 400 {
+		t.Fatalf("early completion response = %v, error = %v; want 400", tooEarlyResponse, err)
+	}
+	_ = tooEarlyResponse.Body.Close()
+
+	completeRequest := httptest.NewRequest("POST", "/api/reader/progress", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterId":"chapter-7","titleKey":"chapter 7 lang en","title":"Chapter 7","status":"read","page":8,"pageCount":8}`))
 	completeRequest.Header.Set("Content-Type", "application/json")
 	completeResponse, err := app.Test(completeRequest)
 	if err != nil {
