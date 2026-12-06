@@ -41,6 +41,13 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 	if _, err := page.Write(png); err != nil {
 		t.Fatal(err)
 	}
+	pageWithoutExtension, err := writer.Create("0002")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pageWithoutExtension.Write(png); err != nil {
+		t.Fatal(err)
+	}
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +118,7 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 	if err := json.NewDecoder(pagesResponse.Body).Decode(&pages); err != nil {
 		t.Fatal(err)
 	}
-	if pages.Title != "Chapter 1" || len(pages.Pages) != 1 || pages.Pages[0].Index != 0 || pages.Pages[0].Name != "0001.png" {
+	if pages.Title != "Chapter 1" || len(pages.Pages) != 2 || pages.Pages[0].Index != 0 || pages.Pages[0].Name != "0001.png" || pages.Pages[1].Index != 1 || pages.Pages[1].Name != "0002" {
 		t.Fatalf("reader pages = %+v", pages)
 	}
 
@@ -128,6 +135,14 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 	}
 	if !bytes.Equal(body, png) {
 		t.Fatal("reader page response did not match the CBZ image bytes")
+	}
+
+	pageWithoutExtensionResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/page?"+query+"&index=1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pageWithoutExtensionResponse.StatusCode != 200 || pageWithoutExtensionResponse.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("extensionless reader page response = status %d content-type %q", pageWithoutExtensionResponse.StatusCode, pageWithoutExtensionResponse.Header.Get("Content-Type"))
 	}
 }
 

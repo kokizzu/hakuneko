@@ -860,7 +860,7 @@ func (s *Server) getReaderPages(c *fiber.Ctx) error {
 	defer archive.Close()
 	pages := make([]fiber.Map, 0)
 	for index, file := range archive.File {
-		if !isImageFile(file.Name) || file.FileInfo().IsDir() {
+		if !domain.IsImageArchiveEntry(file) {
 			continue
 		}
 		pages = append(pages, fiber.Map{"index": index, "name": filepath.Base(file.Name)})
@@ -878,7 +878,7 @@ func (s *Server) getReaderPage(c *fiber.Ctx) error {
 	}
 	defer archive.Close()
 	pageIndex, err := strconv.Atoi(c.Query("index", "-1"))
-	if err != nil || pageIndex < 0 || pageIndex >= len(archive.File) || !isImageFile(archive.File[pageIndex].Name) || archive.File[pageIndex].FileInfo().IsDir() {
+	if err != nil || pageIndex < 0 || pageIndex >= len(archive.File) || !domain.IsImageArchiveEntry(archive.File[pageIndex]) {
 		return fiber.NewError(fiber.StatusNotFound, "chapter page not found")
 	}
 	file := archive.File[pageIndex]
@@ -951,15 +951,6 @@ func (s *Server) safeDownloadedPath(path string) (string, error) {
 		return "", errors.New("chapter archive is not a regular file")
 	}
 	return resolved, nil
-}
-
-func isImageFile(name string) bool {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".webp":
-		return true
-	default:
-		return false
-	}
 }
 
 func (s *Server) importBookmarks(c *fiber.Ctx) error {

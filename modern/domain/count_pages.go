@@ -2,6 +2,7 @@ package domain
 
 import (
 	"archive/zip"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ func CountCBZPages(path string) (int, error) {
 			if entry.IsDir() {
 				return nil
 			}
-			if isChapterPageImage(entry.Name()) {
+			if isChapterPageImage(entry.Name()) || isLocalImageData(entryPath) {
 				count++
 			}
 			return nil
@@ -38,11 +39,61 @@ func CountCBZPages(path string) (int, error) {
 	defer archive.Close()
 	count := 0
 	for _, entry := range archive.File {
-		if !entry.FileInfo().IsDir() && isChapterPageImage(entry.Name) {
+		if IsImageArchiveEntry(entry) {
 			count++
 		}
 	}
 	return count, nil
+}
+
+// IsImageArchiveEntry recognizes a chapter image by its filename or the
+// signature bytes in its archive member. Some older CBZ imports have no image
+// extension, but remain readable from their content type.
+func IsImageArchiveEntry(entry *zip.File) bool {
+	if entry == nil || entry.FileInfo().IsDir() {
+		return false
+	}
+	if isChapterPageImage(entry.Name) {
+		return true
+	}
+	reader, err := entry.Open()
+	if err != nil {
+		return false
+	}
+	defer reader.Close()
+	header := make([]byte, 32)
+	n, _ := io.ReadFull(reader, header)
+	return isImageData(header[:n])
+}
+
+func isLocalImageData(path string) bool {
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	header := make([]byte, 32)
+	n, _ := io.ReadFull(file, header)
+	return isImageData(header[:n])
+}
+
+func isImageData(data []byte) bool {
+	if len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff {
+		return true
+	}
+	if len(data) >= 8 && string(data[:8]) == "\x89PNG\r\n\x1a\n" {
+		return true
+	}
+	if len(data) >= 6 && (string(data[:6]) == "GIF87a" || string(data[:6]) == "GIF89a") {
+		return true
+	}
+	if len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		return true
+	}
+	if len(data) >= 2 && string(data[:2]) == "BM" {
+		return true
+	}
+	return len(data) >= 12 && string(data[4:8]) == "ftyp" && (string(data[8:12]) == "avif" || string(data[8:12]) == "avis")
 }
 
 func isChapterPageImage(name string) bool {

@@ -14,7 +14,7 @@ func TestCountCBZPagesCountsImageEntriesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := zip.NewWriter(file)
-	for _, name := range []string{"001.jpg", "002.webp", "003.png", "notes.txt", "nested/", "nested/004.jpeg"} {
+	for _, name := range []string{"001.jpg", "002.webp", "003.png", "notes.txt", "nested/", "nested/004.jpeg", "page-without-extension"} {
 		entry, err := archive.Create(name)
 		if err != nil {
 			t.Fatal(err)
@@ -22,7 +22,11 @@ func TestCountCBZPagesCountsImageEntriesOnly(t *testing.T) {
 		if name == "nested/" {
 			continue
 		}
-		if _, err := entry.Write([]byte("page")); err != nil {
+		data := []byte("page")
+		if name == "page-without-extension" {
+			data = []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}
+		}
+		if _, err := entry.Write(data); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -37,8 +41,8 @@ func TestCountCBZPagesCountsImageEntriesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != 4 {
-		t.Fatalf("CountCBZPages() = %d; want 4 image pages", got)
+	if got != 5 {
+		t.Fatalf("CountCBZPages() = %d; want 5 image pages including the extensionless JPEG", got)
 	}
 }
 
