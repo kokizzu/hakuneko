@@ -23,6 +23,12 @@
   let queueSuccessesAfterError = 0;
   const queueLimit = 25;
 
+  function downloadProgress(download) {
+    return download?.pagesTotal
+      ? Math.min(100, (download.pagesDone / download.pagesTotal) * 100)
+      : 0;
+  }
+
   function summarizeConnectorHealth(sources, outcomes) {
     const stateByConnector = new Map();
     for (const outcome of outcomes) {
@@ -209,9 +215,7 @@
 
   $: queuePageCount = Math.max(1, Math.ceil(queueTotal / queueLimit));
   $: activeDownload = status?.download?.active ? status.download : null;
-  $: downloadProgress = activeDownload?.pagesTotal
-    ? Math.min(100, (activeDownload.pagesDone / activeDownload.pagesTotal) * 100)
-    : 0;
+  $: activeDownloads = status?.downloads?.length ? status.downloads : activeDownload ? [activeDownload] : [];
 </script>
 
 <svelte:head>
@@ -295,15 +299,19 @@
         <div><p class="eyebrow">PERSISTED IN SQLITE</p><h2>Download queue</h2></div>
         <span class="queueCounts">{queueCounts.pending.toLocaleString()} queued · {queueCounts.downloading.toLocaleString()} downloading · {queueCounts.failed.toLocaleString()} failed</span>
       </div>
-      {#if activeDownload}
-        <div class="currentDownload" data-testid="current-download">
-          <div class="currentDownloadHeading">
-            <div><strong>{activeDownload.mangaTitle}</strong><span>{activeDownload.chapterTitle} · {activeDownload.language.toUpperCase()} · {activeDownload.phase}</span></div>
-            <strong>{activeDownload.pagesTotal ? `${activeDownload.pagesDone}/${activeDownload.pagesTotal} pages` : activeDownload.phase === 'progress unavailable' ? 'Progress unavailable' : 'Preparing'}</strong>
-          </div>
-          <div class="progressTrack downloadPageProgress" role="progressbar" aria-label="Chapter page download progress" aria-valuenow={activeDownload.pagesDone} aria-valuemin="0" aria-valuemax={Math.max(activeDownload.pagesTotal, 1)}>
-            <span style={`width: ${downloadProgress}%`}></span>
-          </div>
+      {#if activeDownloads.length}
+        <div class="currentDownloads" data-testid="current-downloads" aria-label={`${activeDownloads.length} chapters currently downloading`}>
+          {#each activeDownloads as download (`${download.connector}\u0000${download.mangaId}\u0000${download.chapterId}`)}
+            <div class="currentDownload" data-testid="current-download">
+              <div class="currentDownloadHeading">
+                <div><strong>{download.mangaTitle}</strong><span>{download.chapterTitle} · {download.language.toUpperCase()} · {download.connector} · {download.phase}</span></div>
+                <strong>{download.pagesTotal ? `${download.pagesDone}/${download.pagesTotal} pages` : download.phase === 'progress unavailable' ? 'Progress unavailable' : 'Preparing'}</strong>
+              </div>
+              <div class="progressTrack downloadPageProgress" role="progressbar" aria-label={`Chapter page download progress for ${download.mangaTitle}`} aria-valuenow={download.pagesDone} aria-valuemin="0" aria-valuemax={Math.max(download.pagesTotal, 1)}>
+                <span style={`width: ${downloadProgress(download)}%`}></span>
+              </div>
+            </div>
+          {/each}
         </div>
       {:else}
         <p class="queueIdle">No chapter is downloading now. Queued work stays in SQLite and resumes when the app starts.</p>

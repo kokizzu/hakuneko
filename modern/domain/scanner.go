@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -30,13 +31,16 @@ type Scanner struct {
 	connectorRetryDelay time.Duration
 	rateLimitSkipDelay  time.Duration
 	mu                  sync.Mutex
-	downloadMu          sync.Mutex
+	downloadMu          sync.RWMutex
 	progressMu          sync.RWMutex
 	queueCursorMu       sync.Mutex
 	running             bool
 	queueWorkerRunning  bool
 	lastQueueConnector  string
-	currentDownload     DownloadProgress
+	activeQueueSources  map[string]struct{}
+	currentDownloads    map[string]DownloadProgress
+	queueWake           chan struct{}
+	maxConcurrent       int
 }
 
 type DownloadProgress struct {
@@ -54,19 +58,77 @@ type DownloadProgress struct {
 }
 
 func (s *Scanner) CurrentDownload() DownloadProgress {
-	s.progressMu.RLock()
-	defer s.progressMu.RUnlock()
-	return s.currentDownload
+	downloads := s.CurrentDownloads()
+	if len(downloads) == 0 {
+		return DownloadProgress{}
+	}
+	return downloads[0]
 }
 
 func (s *Scanner) setDownloadProgress(progress DownloadProgress) {
 	s.progressMu.Lock()
-	s.currentDownload = progress
+	if s.currentDownloads == nil {
+		s.currentDownloads = make(map[string]DownloadProgress)
+	}
+	s.currentDownloads[downloadProgressKey(progress)] = progress
 	s.progressMu.Unlock()
+}
+
+func (s *Scanner) clearDownloadProgress(progress DownloadProgress) {
+	s.progressMu.Lock()
+	delete(s.currentDownloads, downloadProgressKey(progress))
+	s.progressMu.Unlock()
+}
+
+func (s *Scanner) CurrentDownloads() []DownloadProgress {
+	s.progressMu.RLock()
+	defer s.progressMu.RUnlock()
+	downloads := make([]DownloadProgress, 0, len(s.currentDownloads))
+	for _, progress := range s.currentDownloads {
+		downloads = append(downloads, progress)
+	}
+	sort.Slice(downloads, func(i, j int) bool {
+		if downloads[i].StartedAt.Equal(downloads[j].StartedAt) {
+			if downloads[i].Connector == downloads[j].Connector {
+				return downloads[i].ChapterID < downloads[j].ChapterID
+			}
+			return downloads[i].Connector < downloads[j].Connector
+		}
+		return downloads[i].StartedAt.Before(downloads[j].StartedAt)
+	})
+	return downloads
+}
+
+func downloadProgressKey(progress DownloadProgress) string {
+	return progress.Connector + "\x00" + progress.MangaID + "\x00" + progress.ChapterID
 }
 
 func (s *Scanner) StartQueueWorker() {
 	s.startDownloadQueueWorker(context.Background())
+}
+
+func (s *Scanner) MaxConcurrentDownloads() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.maxConcurrent
+}
+
+func (s *Scanner) SetMaxConcurrentDownloads(limit int) error {
+	if limit < model.MinMaxConcurrentDownloads || limit > model.MaxMaxConcurrentDownloads {
+		return fmt.Errorf("maximum concurrent downloads must be between %d and %d", model.MinMaxConcurrentDownloads, model.MaxMaxConcurrentDownloads)
+	}
+	s.mu.Lock()
+	s.maxConcurrent = limit
+	s.mu.Unlock()
+	s.wakeQueueWorker()
+	return nil
+}
+
+func (s *Scanner) wakeQueueWorker() {
+	select {
+	case s.queueWake <- struct{}{}:
+	default:
+	}
 }
 
 type connectorScanSummary struct {
@@ -93,6 +155,10 @@ func NewScanner(store *model.Store, downloadDir string, useSubdirectory bool, ch
 		chapterFormat:       chapterFormat,
 		connectorRetryDelay: 14 * 24 * time.Hour,
 		rateLimitSkipDelay:  24 * time.Hour,
+		activeQueueSources:  make(map[string]struct{}),
+		currentDownloads:    make(map[string]DownloadProgress),
+		queueWake:           make(chan struct{}, 1),
+		maxConcurrent:       model.DefaultMaxConcurrentDownloads,
 	}
 }
 
@@ -581,13 +647,42 @@ func (s *Scanner) startDownloadQueueWorker(ctx context.Context) {
 			s.queueWorkerRunning = false
 			s.mu.Unlock()
 		}()
+		completed := make(chan struct{}, model.MaxMaxConcurrentDownloads)
+		active := 0
 		for {
-			if err := s.processDownloadQueue(ctx, nil); err != nil {
-				if ctx.Err() != nil || !waitForQueue(ctx, 2*time.Second) {
-					return
+			limit := s.MaxConcurrentDownloads()
+			claimFailed := false
+			for active < limit {
+				item, found, err := s.claimQueuedChapter(ctx)
+				if err != nil {
+					claimFailed = true
+					break
 				}
-			} else if !waitForQueue(ctx, time.Second) {
+				if !found {
+					break
+				}
+				active++
+				go func(item model.ChapterQueueItem) {
+					_ = s.processClaimedQueueChapter(ctx, item, nil)
+					s.releaseQueueSource(item.Connector)
+					completed <- struct{}{}
+				}(item)
+			}
+			delay := time.Second
+			if claimFailed {
+				delay = 2 * time.Second
+			}
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
 				return
+			case <-completed:
+				active--
+				timer.Stop()
+			case <-s.queueWake:
+				timer.Stop()
+			case <-timer.C:
 			}
 		}
 	}()
@@ -609,79 +704,82 @@ func (s *Scanner) processDownloadQueue(ctx context.Context, status *model.ScanSt
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		s.queueCursorMu.Lock()
-		item, found, err := s.store.NextQueuedChapterAfter(ctx, s.lastQueueConnector)
-		if found {
-			s.lastQueueConnector = item.Connector
-		}
-		s.queueCursorMu.Unlock()
+		item, found, err := s.claimQueuedChapter(ctx)
 		if err != nil {
 			return fmt.Errorf("read download queue: %w", err)
 		}
 		if !found {
 			return nil
 		}
-		bookmark, err := s.store.GetBookmark(ctx, item.Connector, item.MangaID)
-		if err != nil {
-			failure := fmt.Errorf("load queued manga %s: %w", item.MangaTitle, err)
-			if err := s.failQueuedChapter(ctx, item, failure); err != nil {
-				return err
-			}
-			if err := s.recordQueueIssue(ctx, status, failure); err != nil {
-				return err
-			}
-			continue
-		}
-		connector := s.connectors[item.Connector]
-		if connector == nil {
-			failure := fmt.Errorf("connector %q is not supported by the Go app", item.Connector)
-			if err := s.failQueuedChapter(ctx, item, failure); err != nil {
-				return err
-			}
-			if err := s.recordQueueIssue(ctx, status, failure); err != nil {
-				return err
-			}
-			continue
-		}
-		chapter := Chapter{ID: item.ChapterID, Title: item.Title, Language: item.Language}
-		titleKey := ChapterTitleKey(item.Title, item.Language)
-		if titleKey == "" {
-			failure := errors.New("queued chapter title cannot be normalized")
-			if err := s.failQueuedChapter(ctx, item, failure); err != nil {
-				return err
-			}
-			if err := s.recordQueueIssue(ctx, status, failure); err != nil {
-				return err
-			}
-			continue
-		}
-		if err := s.downloadChapter(ctx, connector, bookmark, chapter, titleKey); err != nil {
-			if saveErr := s.failQueuedChapter(ctx, item, err); saveErr != nil {
-				return saveErr
-			}
-			if saveErr := s.recordQueueIssue(ctx, status, err); saveErr != nil {
-				return saveErr
-			}
-			continue
-		}
-		downloaded, err := s.store.GetDownloadedChapter(ctx, item.Connector, item.MangaID, titleKey)
-		if err != nil {
-			failure := fmt.Errorf("find downloaded queued chapter: %w", err)
-			if err := s.failQueuedChapter(ctx, item, failure); err != nil {
-				return err
-			}
-			if err := s.recordQueueIssue(ctx, status, failure); err != nil {
-				return err
-			}
-		} else if err := s.store.SaveChapter(ctx, item.Connector, item.MangaID, item.ChapterID, item.Title, item.Language, "downloaded", downloaded.Path, ""); err != nil {
-			return fmt.Errorf("mark queued chapter downloaded: %w", err)
-		}
-		if status != nil {
-			if err := s.persist(ctx, *status); err != nil {
-				return err
-			}
+		processErr := s.processClaimedQueueChapter(ctx, item, status)
+		s.releaseQueueSource(item.Connector)
+		if processErr != nil {
+			return processErr
 		}
 	}
+}
+
+func (s *Scanner) claimQueuedChapter(ctx context.Context) (model.ChapterQueueItem, bool, error) {
+	s.queueCursorMu.Lock()
+	defer s.queueCursorMu.Unlock()
+	active := make([]string, 0, len(s.activeQueueSources))
+	for connector := range s.activeQueueSources {
+		active = append(active, connector)
+	}
+	sort.Strings(active)
+	item, found, err := s.store.ClaimNextQueuedChapterAfter(ctx, s.lastQueueConnector, active)
+	if err != nil || !found {
+		return item, found, err
+	}
+	s.lastQueueConnector = item.Connector
+	s.activeQueueSources[item.Connector] = struct{}{}
+	return item, true, nil
+}
+
+func (s *Scanner) releaseQueueSource(connector string) {
+	s.queueCursorMu.Lock()
+	delete(s.activeQueueSources, connector)
+	s.queueCursorMu.Unlock()
+	s.wakeQueueWorker()
+}
+
+func (s *Scanner) processClaimedQueueChapter(ctx context.Context, item model.ChapterQueueItem, status *model.ScanStatus) error {
+	bookmark, err := s.store.GetBookmark(ctx, item.Connector, item.MangaID)
+	if err != nil {
+		return s.recordClaimedQueueFailure(ctx, item, status, fmt.Errorf("load queued manga %s: %w", item.MangaTitle, err))
+	}
+	connector := s.connectors[item.Connector]
+	if connector == nil {
+		return s.recordClaimedQueueFailure(ctx, item, status, fmt.Errorf("connector %q is not supported by the Go app", item.Connector))
+	}
+	chapter := Chapter{ID: item.ChapterID, Title: item.Title, Language: item.Language}
+	titleKey := ChapterTitleKey(item.Title, item.Language)
+	if titleKey == "" {
+		return s.recordClaimedQueueFailure(ctx, item, status, errors.New("queued chapter title cannot be normalized"))
+	}
+	if err := s.downloadChapter(ctx, connector, bookmark, chapter, titleKey); err != nil {
+		return s.recordClaimedQueueFailure(ctx, item, status, err)
+	}
+	downloaded, err := s.store.GetDownloadedChapter(ctx, item.Connector, item.MangaID, titleKey)
+	if err != nil {
+		return s.recordClaimedQueueFailure(ctx, item, status, fmt.Errorf("find downloaded queued chapter: %w", err))
+	}
+	if err := s.store.SaveChapter(ctx, item.Connector, item.MangaID, item.ChapterID, item.Title, item.Language, "downloaded", downloaded.Path, ""); err != nil {
+		return fmt.Errorf("mark queued chapter downloaded: %w", err)
+	}
+	if status != nil {
+		if err := s.persist(ctx, *status); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Scanner) recordClaimedQueueFailure(ctx context.Context, item model.ChapterQueueItem, status *model.ScanStatus, failure error) error {
+	if err := s.failQueuedChapter(ctx, item, failure); err != nil {
+		return err
+	}
+	return s.recordQueueIssue(ctx, status, failure)
 }
 
 func (s *Scanner) failQueuedChapter(ctx context.Context, item model.ChapterQueueItem, failure error) error {
@@ -841,8 +939,8 @@ func scannerChapterLanguage(bookmark model.Bookmark, chapter Chapter) string {
 }
 
 func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, bookmark model.Bookmark, chapter Chapter, titleKey string) error {
-	s.downloadMu.Lock()
-	defer s.downloadMu.Unlock()
+	s.downloadMu.RLock()
+	defer s.downloadMu.RUnlock()
 	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
 		return err
 	}
@@ -862,7 +960,7 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 		Phase: "listing pages", StartedAt: time.Now().UTC(),
 	}
 	s.setDownloadProgress(progress)
-	defer s.setDownloadProgress(DownloadProgress{})
+	defer s.clearDownloadProgress(progress)
 	pages, err := connector.ListPages(ctx, s.client, chapter)
 	if err != nil {
 		return fmt.Errorf("list pages for %s: %w", chapter.Title, err)

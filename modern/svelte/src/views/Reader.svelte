@@ -167,30 +167,34 @@ import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout,
 
 <main class="readerShell">
   <header class="readerToolbar">
-    <a class="quietButton actionLink" href={`/manga.html?${new URLSearchParams({ connector, mangaId })}`}>← Chapters</a>
-    <div class="readerTitle"><strong>{title}</strong><span>{pages.length ? `${isDouble && visiblePageEnd - index > 1 ? `Pages ${index + 1}–${visiblePageEnd}` : `Page ${index + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span></div>
-    <div class="readerControls readerChapterControls">
-      <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter))} disabled={!previousChapter}>Previous chapter</button>
-      <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter))} disabled={!nextChapter}>Next chapter</button>
+    <div class="readerToolbarPrimary">
+      <a class="quietButton actionLink" href={`/manga.html?${new URLSearchParams({ connector, mangaId })}`}>← Chapters</a>
+      <div class="readerTitle"><strong>{title}</strong><span>{pages.length ? `${isDouble && visiblePageEnd - index > 1 ? `Pages ${index + 1}–${visiblePageEnd}` : `Page ${index + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span></div>
+      <div class="readerControls readerChapterControls">
+        <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter))} disabled={!previousChapter}>Previous chapter</button>
+        <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter))} disabled={!nextChapter}>Next chapter</button>
+      </div>
     </div>
-    <div class="readerControls readerPageControls">
-      <button class="quietButton" on:click={() => step(-1)} disabled={index <= 0}>Previous page</button>
-      <button class="quietButton" on:click={() => step(1)} disabled={index + (isDouble ? 2 : 1) >= pages.length}>Next page</button>
-      <button class="quietButton" aria-label="Decrease page size" on:click={() => adjustPageWidth(-10)}>−</button>
-      <span class="readerControlValue">{pageWidth}%</span>
-      <button class="quietButton" aria-label="Increase page size" on:click={() => adjustPageWidth(10)}>+</button>
-      <button class="quietButton" aria-label="Decrease page spacing" on:click={() => adjustPageGap(-4)}>Gap −</button>
-      <span class="readerControlValue" aria-label="Page spacing">Gap {pageGap}px</span>
-      <button class="quietButton" aria-label="Increase page spacing" on:click={() => adjustPageGap(4)}>Gap +</button>
-      <label class="readerLayoutControl">Layout
-        <select aria-label="Reader page layout" value={layout} on:change={setLayout}>
-          <option value="auto">Automatic</option>
-          <option value="single">Single page</option>
-          <option value="double-ltr">Double page · left to right</option>
-          <option value="double-rtl">Double page · right to left</option>
-          <option value="scroll">Continuous scroll</option>
-        </select>
-      </label>
+    <div class="readerToolbarSecondary">
+      <div class="readerControls readerPageControls">
+        <button class="quietButton" on:click={() => step(-1)} disabled={index <= 0}>Previous page</button>
+        <button class="quietButton" on:click={() => step(1)} disabled={index + (isDouble ? 2 : 1) >= pages.length}>Next page</button>
+        <button class="quietButton" aria-label="Decrease page size" on:click={() => adjustPageWidth(-10)}>−</button>
+        <span class="readerControlValue">{pageWidth}%</span>
+        <button class="quietButton" aria-label="Increase page size" on:click={() => adjustPageWidth(10)}>+</button>
+        <button class="quietButton" aria-label="Decrease page spacing" on:click={() => adjustPageGap(-4)}>Gap −</button>
+        <span class="readerControlValue" aria-label="Page spacing">Gap {pageGap}px</span>
+        <button class="quietButton" aria-label="Increase page spacing" on:click={() => adjustPageGap(4)}>Gap +</button>
+        <label class="readerLayoutControl">Layout
+          <select aria-label="Reader page layout" value={layout} on:change={setLayout}>
+            <option value="auto">Automatic</option>
+            <option value="single">Single page</option>
+            <option value="double-ltr">Double page · left to right</option>
+            <option value="double-rtl">Double page · right to left</option>
+            <option value="scroll">Continuous scroll</option>
+          </select>
+        </label>
+      </div>
     </div>
   </header>
 

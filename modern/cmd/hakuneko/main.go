@@ -68,6 +68,15 @@ func main() {
 		slog.Warn("save default rate-limit skip setting", "error", settingErr)
 	}
 	scanner.SetRateLimitSkipDelay(time.Duration(cfg.RateLimitSkipHours) * time.Hour)
+	if downloadLimit, found, settingErr := store.MaxConcurrentDownloads(context.Background()); settingErr != nil {
+		slog.Warn("read maximum concurrent downloads setting", "error", settingErr)
+	} else if found {
+		if settingErr := scanner.SetMaxConcurrentDownloads(downloadLimit); settingErr != nil {
+			slog.Warn("apply maximum concurrent downloads setting", "error", settingErr)
+		}
+	} else if settingErr := store.SetMaxConcurrentDownloads(context.Background(), model.DefaultMaxConcurrentDownloads); settingErr != nil {
+		slog.Warn("save default maximum concurrent downloads setting", "error", settingErr)
+	}
 	server := presentation.New(store, library, scanner, cfg.WebDir, cfg.DatabasePath, cfg.DownloadDir)
 	listener, err := listenForUIAndRecover(cfg.Address, store)
 	if err != nil {

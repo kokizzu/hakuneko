@@ -294,6 +294,9 @@ try {
       assert.equal(await browserSession.evaluate('document.querySelector("#rateLimitSkipHours")?.value'), '24');
       assert.match(settings, /336 hours \(14 days\)/, 'settings shows the 14-day default');
       assert.equal(await browserSession.evaluate('document.querySelector("#connectorRetryHours")?.value'), '336');
+      assert.match(settings, /Parallel chapter downloads/, 'settings exposes parallel automatic downloads');
+      assert.match(settings, /rotates across sources and runs at most one chapter per source/, 'settings explains source rotation');
+      assert.equal(await browserSession.evaluate('document.querySelector("#maxConcurrentDownloads")?.value'), '4', 'parallel download default is four');
       const databaseSettings = await waitForBody(browserSession, (body) => body.includes('Database size and table rows') && body.includes('Database + WAL'), 'Database storage details');
       assert.match(databaseSettings, /Database file/);
       assert.match(databaseSettings, /WAL file/);
@@ -320,12 +323,25 @@ try {
       const savedHours = await browserSession.evaluate("fetch('/api/settings').then((response) => response.json())");
       assert.equal(savedHours.connectorRetryHours, 24, 'saving the rate-limit window preserves connector retry settings');
       assert.equal(savedHours.rateLimitSkipHours, 6, 'rate-limit skip setting persists independently');
+      await browserSession.evaluate(`(() => {
+        const input = document.querySelector('#maxConcurrentDownloads');
+        input.value = '2';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.downloadConcurrencySettingForm').requestSubmit();
+      })()`);
+      const savedConcurrency = await waitForBody(browserSession, (body) => body.includes('Concurrent download limit saved.'), 'Saved download concurrency setting');
+      assert.match(savedConcurrency, /Concurrent download limit saved/);
+      const savedDownloadSettings = await browserSession.evaluate("fetch('/api/settings').then((response) => response.json())");
+      assert.equal(savedDownloadSettings.maxConcurrentDownloads, 2, 'parallel download limit persists through the settings API');
 
       await browserSession.command('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
         const originalFetch = window.fetch.bind(window);
         let queueItems = [
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-2', title: 'Chapter 2', language: 'en', state: 'queued', updatedAt: '2026-12-05T01:00:00Z' },
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', title: 'Chapter 3', language: 'id', state: 'downloading', updatedAt: '2026-12-05T01:01:00Z' },
+          { connector: 'alpha', mangaId: 'alpha-title', mangaTitle: 'Alpha Title', chapterId: 'chapter-7', title: 'Chapter 7', language: 'en', state: 'downloading', updatedAt: '2026-12-05T01:01:01Z' },
+          { connector: 'beta', mangaId: 'beta-title', mangaTitle: 'Beta Title', chapterId: 'chapter-8', title: 'Chapter 8', language: 'en', state: 'downloading', updatedAt: '2026-12-05T01:01:02Z' },
+          { connector: 'gamma', mangaId: 'gamma-title', mangaTitle: 'Gamma Title', chapterId: 'chapter-9', title: 'Chapter 9', language: 'id', state: 'downloading', updatedAt: '2026-12-05T01:01:03Z' },
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-4', title: 'Chapter 4', language: 'en', state: 'error', error: 'HTTP 404: page not found', updatedAt: '2026-12-05T01:02:00Z' },
         ];
         window.fetch = async (...args) => {
@@ -409,7 +425,13 @@ try {
           status.scan.queued = 3;
           status.scan.rateLimitSkipped = 2;
           status.scan.deferred = 3;
-          status.download = { active: true, connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', chapterTitle: 'Chapter 3', language: 'id', phase: 'downloading pages', pagesDone: 3, pagesTotal: 8, startedAt: '2026-12-05T01:01:00Z' };
+          status.downloads = [
+            { active: true, connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', chapterTitle: 'Chapter 3', language: 'id', phase: 'downloading pages', pagesDone: 3, pagesTotal: 8, startedAt: '2026-12-05T01:01:00Z' },
+            { active: true, connector: 'alpha', mangaId: 'alpha-title', mangaTitle: 'Alpha Title', chapterId: 'chapter-7', chapterTitle: 'Chapter 7', language: 'en', phase: 'downloading pages', pagesDone: 4, pagesTotal: 10, startedAt: '2026-12-05T01:01:01Z' },
+            { active: true, connector: 'beta', mangaId: 'beta-title', mangaTitle: 'Beta Title', chapterId: 'chapter-8', chapterTitle: 'Chapter 8', language: 'en', phase: 'downloading pages', pagesDone: 2, pagesTotal: 6, startedAt: '2026-12-05T01:01:02Z' },
+            { active: true, connector: 'gamma', mangaId: 'gamma-title', mangaTitle: 'Chapter 9 title', chapterId: 'chapter-9', chapterTitle: 'Chapter 9', language: 'id', phase: 'listing pages', pagesDone: 0, pagesTotal: 0, startedAt: '2026-12-05T01:01:03Z' },
+          ];
+          status.download = status.downloads[0];
           status.diskUsage = {
             downloadedBytes: 1024 * 1024 * 48,
             downloadedReady: true,
@@ -429,10 +451,11 @@ try {
       await browserSession.command('Page.navigate', { url: `${url}/` });
       const overview = await waitForBody(browserSession, (body) => body.includes('Both 1'), 'Overview connector health');
       assert.match(overview, /Broken only 0 · Both 1 · Successful only 0 · Never checked 0/);
-      assert.match(overview, /1 queued · 1 downloading · 1 failed/);
+      assert.match(overview, /1 queued · 4 downloading · 1 failed/);
       assert.match(overview, /2 rate-limit skips · 3 retry deferred/);
       assert.match(overview, /Download queue/);
       assert.match(overview, /3\/8 pages/);
+      assert.equal(await browserSession.evaluate('document.querySelectorAll(".currentDownload").length'), 4, 'overview lists progress for all four active chapters');
       assert.match(overview, /Storage used and available/);
       assert.match(overview, /Library files/);
       assert.match(overview, /Filesystem used/);
@@ -444,7 +467,7 @@ try {
       assert.match(connectorStorage, /Fixture/);
       assert.match(connectorStorage, /1\s+1\s+1\s+48\.0\s+100\.0%/);
       assert.match(await browserSession.evaluate('document.querySelector(".connectorStorageTotal")?.innerText || ""'), /All connectors\s+1\s+1\s+1\s+48\.0\s+100\.0%/i);
-      assert.equal(await browserSession.evaluate('document.querySelectorAll(".queueTable tbody tr").length'), 3, 'overview lists persistent queue entries');
+      assert.equal(await browserSession.evaluate('document.querySelectorAll(".queueTable tbody tr").length'), 6, 'overview lists persistent queue entries');
       await browserSession.evaluate(`(() => {
         const input = document.querySelector('[aria-label="Search download queue"]');
         input.value = '404';
@@ -476,7 +499,7 @@ try {
         input.value = '';
         input.dispatchEvent(new Event('input', { bubbles: true }));
       })()`);
-      await waitForBody(browserSession, (body) => body.includes('3 matching items'), 'Reset queue search');
+      await waitForBody(browserSession, (body) => body.includes('6 matching items'), 'Reset queue search');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".sourceRow .connectorHealthMarker").length'), 2, 'Overview source rows show connector health markers');
       const screenshot = await browserSession.command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
       const screenshotPath = path.join(root, 'docs', 'screenshots', 'overview.png');
@@ -674,14 +697,39 @@ try {
         return colors;
       })()`);
       assert.notEqual(stripeColors[0], stripeColors[1], 'chapter rows alternate dark backgrounds');
-      const mangaScreenshot = await browserSession.command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      const mangaClip = await browserSession.evaluate(`(() => {
+        const content = document.querySelector('.mangaChapterTable').getBoundingClientRect();
+        return { width: document.documentElement.clientWidth, height: Math.ceil(content.bottom + 20) };
+      })()`);
+      const mangaScreenshot = await browserSession.command('Page.captureScreenshot', {
+        format: 'png',
+        captureBeyondViewport: false,
+        clip: { x: 0, y: 0, width: mangaClip.width, height: mangaClip.height, scale: 1 },
+      });
       const mangaScreenshotPath = path.join(root, 'docs', 'screenshots', 'manga.png');
       mkdirSync(path.dirname(mangaScreenshotPath), { recursive: true });
       await writeFile(mangaScreenshotPath, Buffer.from(mangaScreenshot.data, 'base64'));
 
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 430, deviceScaleFactor: 1, mobile: false });
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
       const reader = await waitForBody(browserSession, (body) => body.includes('Page 1 of 1'), 'Manga reader');
       assert.match(reader, /Chapter 1/, 'reader shows the selected chapter title');
+      const toolbarRows = await browserSession.evaluate(`(() => {
+        const primary = document.querySelector('.readerToolbarPrimary');
+        const secondary = document.querySelector('.readerToolbarSecondary');
+        const row = (element) => {
+          const items = [...element.querySelectorAll('button, a, select, .readerControlValue')];
+          const rects = items.map((item) => item.getBoundingClientRect());
+          const centers = rects.map((rect) => rect.top + rect.height / 2);
+          return { top: element.getBoundingClientRect().top, height: element.getBoundingClientRect().height, itemCenterRange: Math.max(...centers) - Math.min(...centers) };
+        };
+        return { primary: row(primary), secondary: row(secondary), toolbarHeight: document.querySelector('.readerToolbar').getBoundingClientRect().height };
+      })()`);
+      assert.ok(toolbarRows.primary.height <= 48, `reader primary toolbar fits one row: ${JSON.stringify(toolbarRows)}`);
+      assert.ok(toolbarRows.secondary.height <= 48, `reader page controls fit one row: ${JSON.stringify(toolbarRows)}`);
+      assert.ok(toolbarRows.primary.itemCenterRange <= 4, `reader chapter controls align on one line: ${JSON.stringify(toolbarRows)}`);
+      assert.ok(toolbarRows.secondary.itemCenterRange <= 4, `reader page controls align on one line: ${JSON.stringify(toolbarRows)}`);
+      assert.ok(toolbarRows.toolbarHeight <= 100, `reader toolbar fits exactly two compact rows: ${JSON.stringify(toolbarRows)}`);
       let imageWidth = 0;
       const imageDeadline = Date.now() + 5000;
       while (!imageWidth && Date.now() < imageDeadline) {

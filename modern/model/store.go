@@ -15,6 +15,12 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+const (
+	DefaultMaxConcurrentDownloads = 4
+	MinMaxConcurrentDownloads     = 1
+	MaxMaxConcurrentDownloads     = 16
+)
+
 type Store struct {
 	db   *sql.DB
 	path string
@@ -786,6 +792,23 @@ func (s *Store) SetRateLimitSkipHours(ctx context.Context, hours int) error {
 	return err
 }
 
+func (s *Store) MaxConcurrentDownloads(ctx context.Context) (int, bool, error) {
+	var limit int
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM app_settings WHERE key='max_concurrent_downloads'`).Scan(&limit)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	return limit, err == nil, err
+}
+
+func (s *Store) SetMaxConcurrentDownloads(ctx context.Context, limit int) error {
+	if limit < MinMaxConcurrentDownloads || limit > MaxMaxConcurrentDownloads {
+		return fmt.Errorf("maximum concurrent downloads must be between %d and %d", MinMaxConcurrentDownloads, MaxMaxConcurrentDownloads)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO app_settings(key,value) VALUES('max_concurrent_downloads',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, limit)
+	return err
+}
+
 func (s *Store) RecentBookmarkScanAttempts(ctx context.Context, since time.Time) ([]BookmarkScanAttempt, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT connector,manga_id,checked_at FROM bookmark_scan_attempts WHERE checked_at>=? ORDER BY checked_at DESC`, since.UTC().Unix())
 	if err != nil {
@@ -865,6 +888,58 @@ LIMIT 1`, lastConnector, lastConnector).
 	return item, true, nil
 }
 
+// ClaimNextQueuedChapterAfter atomically marks the next round-robin queue row
+// as downloading, skipping sources that already have an active chapter.
+func (s *Store) ClaimNextQueuedChapterAfter(ctx context.Context, lastConnector string, activeConnectors []string) (ChapterQueueItem, bool, error) {
+	var item ChapterQueueItem
+	query := `SELECT c.connector,c.manga_id,b.title,c.chapter_id,c.title,c.language,c.state,c.error,c.updated_at
+FROM chapters c JOIN bookmarks b ON b.connector=c.connector AND b.manga_id=c.manga_id
+WHERE c.state='queued'`
+	args := make([]any, 0, len(activeConnectors)+2)
+	if len(activeConnectors) > 0 {
+		placeholders := make([]string, len(activeConnectors))
+		for index, connector := range activeConnectors {
+			placeholders[index] = "?"
+			args = append(args, connector)
+		}
+		query += ` AND c.connector NOT IN (` + strings.Join(placeholders, ",") + `)`
+	}
+	query += ` ORDER BY CASE WHEN ?='' OR c.connector>? THEN 0 ELSE 1 END,c.connector,c.updated_at,c.manga_id,c.chapter_id LIMIT 1`
+	args = append(args, lastConnector, lastConnector)
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return item, false, err
+	}
+	defer tx.Rollback()
+	var updatedAt int64
+	err = tx.QueryRowContext(ctx, query, args...).Scan(&item.Connector, &item.MangaID, &item.MangaTitle, &item.ChapterID, &item.Title, &item.Language, &item.State, &item.Error, &updatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return item, false, nil
+	}
+	if err != nil {
+		return item, false, err
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE chapters SET state='downloading',error='',updated_at=? WHERE connector=? AND manga_id=? AND chapter_id=? AND language=? AND state='queued'`, time.Now().UTC().Unix(), item.Connector, item.MangaID, item.ChapterID, item.Language)
+	if err != nil {
+		return item, false, err
+	}
+	claimed, err := result.RowsAffected()
+	if err != nil {
+		return item, false, err
+	}
+	if claimed != 1 {
+		return ChapterQueueItem{}, false, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return ChapterQueueItem{}, false, err
+	}
+	item.State = "downloading"
+	item.Error = ""
+	item.UpdatedAt = time.Now().UTC()
+	return item, true, nil
+}
+
 func (s *Store) RequeueInterruptedDownloads(ctx context.Context) (int64, error) {
 	result, err := s.db.ExecContext(ctx, `UPDATE chapters SET state='queued',error='',updated_at=? WHERE state='downloading'`, time.Now().UTC().Unix())
 	if err != nil {
@@ -930,6 +1005,27 @@ WHERE c.state='downloading' ORDER BY c.updated_at DESC LIMIT 1`).Scan(
 	}
 	item.UpdatedAt = time.Unix(updatedAt, 0).UTC()
 	return item, true, nil
+}
+
+func (s *Store) ListDownloadingChapters(ctx context.Context) ([]ChapterQueueItem, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT c.connector,c.manga_id,b.title,c.chapter_id,c.title,c.language,c.state,c.error,c.updated_at
+FROM chapters c JOIN bookmarks b ON b.connector=c.connector AND b.manga_id=c.manga_id
+WHERE c.state='downloading' ORDER BY c.updated_at,c.connector,c.manga_id,c.chapter_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]ChapterQueueItem, 0)
+	for rows.Next() {
+		var item ChapterQueueItem
+		var updatedAt int64
+		if err := rows.Scan(&item.Connector, &item.MangaID, &item.MangaTitle, &item.ChapterID, &item.Title, &item.Language, &item.State, &item.Error, &updatedAt); err != nil {
+			return nil, err
+		}
+		item.UpdatedAt = time.Unix(updatedAt, 0).UTC()
+		items = append(items, item)
+	}
+	return items, rows.Err()
 }
 
 func (s *Store) QueueCounts(ctx context.Context) (ChapterQueueCounts, error) {

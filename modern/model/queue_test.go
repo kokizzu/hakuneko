@@ -95,3 +95,54 @@ func TestPersistentChapterQueueRoundRobinSearchAndRecovery(t *testing.T) {
 		t.Fatalf("queue states = %#v, err %v; want g1 queued", states, err)
 	}
 }
+
+func TestClaimQueuedChapterRoundRobinSkipsActiveSources(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for _, connector := range []string{"alpha", "beta", "gamma"} {
+		if _, err := store.AddBookmarks(ctx, []Bookmark{{Connector: connector, MangaID: "manga-" + connector, Title: connector}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, chapter := range []struct{ connector, id string }{
+		{"alpha", "a1"}, {"alpha", "a2"}, {"beta", "b1"}, {"beta", "b2"}, {"gamma", "g1"},
+	} {
+		if err := store.SaveChapter(ctx, chapter.connector, "manga-"+chapter.connector, chapter.id, chapter.id, "en", "queued", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claim := func(last string, active []string, want string) ChapterQueueItem {
+		t.Helper()
+		item, found, err := store.ClaimNextQueuedChapterAfter(ctx, last, active)
+		if err != nil || !found {
+			t.Fatalf("ClaimNextQueuedChapterAfter(%q, %v) = found %v, err %v", last, active, found, err)
+		}
+		if item.Connector != want || item.State != "downloading" {
+			t.Fatalf("claimed item = %+v, want connector %q in downloading state", item, want)
+		}
+		return item
+	}
+	first := claim("", nil, "alpha")
+	second := claim(first.Connector, []string{first.Connector}, "beta")
+	third := claim(second.Connector, []string{first.Connector, second.Connector}, "gamma")
+	if _, found, err := store.ClaimNextQueuedChapterAfter(ctx, third.Connector, []string{first.Connector, second.Connector, third.Connector}); err != nil || found {
+		t.Fatalf("claim with all sources active = found %v, err %v; want no claim", found, err)
+	}
+	// When alpha releases, the cursor advances to alpha's next chapter while
+	// beta and gamma remain active. It must not launch another beta chapter.
+	fourth := claim(third.Connector, []string{second.Connector, third.Connector}, "alpha")
+	if fourth.ChapterID != "a2" {
+		t.Fatalf("second alpha item = %+v; want a2", fourth)
+	}
+	if _, found, err := store.ClaimNextQueuedChapterAfter(ctx, fourth.Connector, []string{first.Connector, second.Connector, third.Connector}); err != nil || found {
+		t.Fatalf("claim while alpha/beta/gamma are active = found %v, err %v; want no claim", found, err)
+	}
+	fifth := claim(fourth.Connector, []string{first.Connector, third.Connector}, "beta")
+	if fifth.ChapterID != "b2" {
+		t.Fatalf("second beta item = %+v; want b2", fifth)
+	}
+}

@@ -106,19 +106,35 @@ func (s *Server) getStatus(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
-	download := s.scanner.CurrentDownload()
-	if !download.Active {
-		item, found, err := s.store.CurrentDownloadingChapter(ctx)
-		if err != nil {
-			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	downloads := s.scanner.CurrentDownloads()
+	knownDownloads := make(map[string]struct{}, len(downloads))
+	for _, download := range downloads {
+		knownDownloads[download.Connector+"\x00"+download.MangaID+"\x00"+download.ChapterID] = struct{}{}
+	}
+	persistedDownloads, err := s.store.ListDownloadingChapters(ctx)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	for _, item := range persistedDownloads {
+		key := item.Connector + "\x00" + item.MangaID + "\x00" + item.ChapterID
+		if _, found := knownDownloads[key]; found {
+			continue
 		}
-		if found {
-			download = domain.DownloadProgress{
-				Active: true, Connector: item.Connector, MangaID: item.MangaID, MangaTitle: item.MangaTitle,
-				ChapterID: item.ChapterID, ChapterTitle: item.Title, Language: item.Language,
-				Phase: "progress unavailable", StartedAt: item.UpdatedAt,
-			}
+		downloads = append(downloads, domain.DownloadProgress{
+			Active: true, Connector: item.Connector, MangaID: item.MangaID, MangaTitle: item.MangaTitle,
+			ChapterID: item.ChapterID, ChapterTitle: item.Title, Language: item.Language,
+			Phase: "progress unavailable", StartedAt: item.UpdatedAt,
+		})
+	}
+	sort.Slice(downloads, func(i, j int) bool {
+		if downloads[i].StartedAt.Equal(downloads[j].StartedAt) {
+			return downloads[i].Connector < downloads[j].Connector
 		}
+		return downloads[i].StartedAt.Before(downloads[j].StartedAt)
+	})
+	download := domain.DownloadProgress{}
+	if len(downloads) > 0 {
+		download = downloads[0]
 	}
 	message := fmt.Sprintf("Automatic scans check English and Indonesian chapters from %d bookmarked manga. Missing chapters are saved in the local queue and downloaded in connector round-robin order. %d bookmarks use connectors still being ported.", supported, unsupported)
 	return c.JSON(fiber.Map{
@@ -131,6 +147,7 @@ func (s *Server) getStatus(c *fiber.Ctx) error {
 		"scan":              scan,
 		"queue":             queue,
 		"download":          download,
+		"downloads":         downloads,
 		"diskUsage":         disk,
 		"scannerAvailable":  supported > 0,
 		"scannerMessage":    message,
@@ -203,22 +220,33 @@ func (s *Server) getSettings(c *fiber.Ctx) error {
 	if !found {
 		rateLimitHours = int(s.scanner.RateLimitSkipDelay() / time.Hour)
 	}
-	return c.JSON(fiber.Map{"connectorRetryHours": hours, "rateLimitSkipHours": rateLimitHours})
+	maxConcurrentDownloads, found, err := s.store.MaxConcurrentDownloads(c.Context())
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	if !found {
+		maxConcurrentDownloads = s.scanner.MaxConcurrentDownloads()
+	}
+	return c.JSON(fiber.Map{"connectorRetryHours": hours, "rateLimitSkipHours": rateLimitHours, "maxConcurrentDownloads": maxConcurrentDownloads})
 }
 
 func (s *Server) updateSettings(c *fiber.Ctx) error {
 	var request struct {
-		ConnectorRetryHours *int `json:"connectorRetryHours"`
-		RateLimitSkipHours  *int `json:"rateLimitSkipHours"`
+		ConnectorRetryHours    *int `json:"connectorRetryHours"`
+		RateLimitSkipHours     *int `json:"rateLimitSkipHours"`
+		MaxConcurrentDownloads *int `json:"maxConcurrentDownloads"`
 	}
-	if err := c.BodyParser(&request); err != nil || (request.ConnectorRetryHours == nil && request.RateLimitSkipHours == nil) {
-		return fiber.NewError(fiber.StatusBadRequest, "connectorRetryHours or rateLimitSkipHours is required")
+	if err := c.BodyParser(&request); err != nil || (request.ConnectorRetryHours == nil && request.RateLimitSkipHours == nil && request.MaxConcurrentDownloads == nil) {
+		return fiber.NewError(fiber.StatusBadRequest, "connectorRetryHours, rateLimitSkipHours, or maxConcurrentDownloads is required")
 	}
 	if request.ConnectorRetryHours != nil && (*request.ConnectorRetryHours < 0 || *request.ConnectorRetryHours > 24*365) {
 		return fiber.NewError(fiber.StatusBadRequest, "connectorRetryHours must be between 0 and 8760")
 	}
 	if request.RateLimitSkipHours != nil && (*request.RateLimitSkipHours < 0 || *request.RateLimitSkipHours > 24*365) {
 		return fiber.NewError(fiber.StatusBadRequest, "rateLimitSkipHours must be between 0 and 8760")
+	}
+	if request.MaxConcurrentDownloads != nil && (*request.MaxConcurrentDownloads < model.MinMaxConcurrentDownloads || *request.MaxConcurrentDownloads > model.MaxMaxConcurrentDownloads) {
+		return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("maxConcurrentDownloads must be between %d and %d", model.MinMaxConcurrentDownloads, model.MaxMaxConcurrentDownloads))
 	}
 	if request.ConnectorRetryHours != nil {
 		if err := s.store.SetConnectorRetryHours(c.Context(), *request.ConnectorRetryHours); err != nil {
@@ -231,6 +259,14 @@ func (s *Server) updateSettings(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 		}
 		s.scanner.SetRateLimitSkipDelay(time.Duration(*request.RateLimitSkipHours) * time.Hour)
+	}
+	if request.MaxConcurrentDownloads != nil {
+		if err := s.store.SetMaxConcurrentDownloads(c.Context(), *request.MaxConcurrentDownloads); err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+		}
+		if err := s.scanner.SetMaxConcurrentDownloads(*request.MaxConcurrentDownloads); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		}
 	}
 	return s.getSettings(c)
 }

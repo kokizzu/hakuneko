@@ -7,8 +7,10 @@
   let importing = false;
   let retrySaving = false;
   let rateLimitSaving = false;
+  let concurrencySaving = false;
   let connectorRetryHours = 336;
   let rateLimitSkipHours = 24;
+  let maxConcurrentDownloads = 4;
   let message = '';
   let error = '';
   let databaseUsage = null;
@@ -26,6 +28,7 @@
       const settings = await settingsResponse.json();
       connectorRetryHours = settings.connectorRetryHours;
       rateLimitSkipHours = settings.rateLimitSkipHours;
+      maxConcurrentDownloads = settings.maxConcurrentDownloads;
     } catch (cause) {
       error = cause.message || String(cause);
     } finally {
@@ -122,6 +125,28 @@
     }
   }
 
+  async function saveDownloadConcurrency() {
+    concurrencySaving = true;
+    error = '';
+    message = '';
+    try {
+      const response = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ maxConcurrentDownloads: Number(maxConcurrentDownloads) }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || `Settings update failed (${response.status})`);
+      maxConcurrentDownloads = result.maxConcurrentDownloads;
+      message = 'Concurrent download limit saved.';
+      await refreshDatabaseUsage();
+    } catch (cause) {
+      error = cause.message || String(cause);
+    } finally {
+      concurrencySaving = false;
+    }
+  }
+
   onMount(() => {
     refresh();
     refreshDatabaseUsage();
@@ -169,6 +194,18 @@
         <button class="primaryButton" type="submit" disabled={rateLimitSaving}>{rateLimitSaving ? 'Saving…' : 'Save window'}</button>
       </form>
       <p class="smallMuted">Default: 24 hours. Set to 0 to check every supported title on every scan.</p>
+    </section>
+
+    <section class="card settingsCard">
+      <p class="eyebrow">AUTOMATIC DOWNLOAD</p>
+      <h2>Parallel chapter downloads</h2>
+      <p>Set how many chapters the queue can download at once. The queue rotates across sources and runs at most one chapter per source.</p>
+      <form class="retrySettingForm downloadConcurrencySettingForm" on:submit|preventDefault={saveDownloadConcurrency}>
+        <label for="maxConcurrentDownloads">Maximum concurrent chapters</label>
+        <input id="maxConcurrentDownloads" type="number" min="1" max="16" step="1" bind:value={maxConcurrentDownloads} required />
+        <button class="primaryButton" type="submit" disabled={concurrencySaving}>{concurrencySaving ? 'Saving…' : 'Save limit'}</button>
+      </form>
+      <p class="smallMuted">Default: 4. Allowed: 1–16. A lower limit takes effect as current chapters finish.</p>
     </section>
 
     <section class="card settingsCard">

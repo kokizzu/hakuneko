@@ -50,3 +50,27 @@ func TestConnectorRetryHoursSettingPersistsAndAdjustsActiveCooldowns(t *testing.
 		t.Fatalf("cooldowns after disabling = %+v, want none", cooldowns)
 	}
 }
+
+func TestMaxConcurrentDownloadsSettingPersistsAndValidates(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if got, found, err := store.MaxConcurrentDownloads(ctx); err != nil || found || got != 0 {
+		t.Fatalf("initial concurrency = %d, found=%v, err=%v; want no stored setting", got, found, err)
+	}
+	if err := store.SetMaxConcurrentDownloads(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if got, found, err := store.MaxConcurrentDownloads(ctx); err != nil || !found || got != 4 {
+		t.Fatalf("stored concurrency = %d, found=%v, err=%v; want 4", got, found, err)
+	}
+	if err := store.SetMaxConcurrentDownloads(ctx, 0); err == nil {
+		t.Fatal("SetMaxConcurrentDownloads(0) succeeded; want validation error")
+	}
+	if err := store.SetMaxConcurrentDownloads(ctx, 17); err == nil {
+		t.Fatal("SetMaxConcurrentDownloads(17) succeeded; want validation error")
+	}
+}

@@ -24,6 +24,29 @@ type rateLimitFixtureConnector struct {
 	calls int
 }
 
+type parallelQueueFixtureConnector struct {
+	id       string
+	imageURL string
+	started  chan<- string
+	release  <-chan struct{}
+}
+
+func (c parallelQueueFixtureConnector) ID() string { return c.id }
+
+func (parallelQueueFixtureConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
+	return nil, nil
+}
+
+func (c parallelQueueFixtureConnector) ListPages(ctx context.Context, _ *http.Client, _ Chapter) ([]Page, error) {
+	c.started <- c.id
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.release:
+		return []Page{{URL: c.imageURL}}, nil
+	}
+}
+
 func (*rateLimitFixtureConnector) ID() string { return "fixture" }
 
 func (c *rateLimitFixtureConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
@@ -132,6 +155,92 @@ func TestScannerQueuesSelectedChaptersAndPreviewsLivePages(t *testing.T) {
 	if chapter.ID != "en-1" || len(pages) != 1 || pages[0].URL != "https://images.example/page-1.jpg" {
 		t.Fatalf("preview = chapter %+v, pages %+v", chapter, pages)
 	}
+}
+
+func TestQueueWorkerRunsFourSourcesInParallelAndRoundRobins(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("image bytes"))
+	}))
+	t.Cleanup(imageServer.Close)
+	started := make(chan string, 32)
+	release := make(chan struct{}, 32)
+	connectors := []string{"alpha", "beta", "delta", "epsilon", "gamma"}
+	registered := make(map[string]Connector, len(connectors))
+	bookmarks := make([]model.Bookmark, 0, len(connectors))
+	for _, connector := range connectors {
+		bookmarks = append(bookmarks, model.Bookmark{Connector: connector, MangaID: "manga-" + connector, Title: "Title " + connector})
+		registered[connector] = parallelQueueFixtureConnector{id: connector, imageURL: imageServer.URL + "/page.jpg", started: started, release: release}
+	}
+	if _, err := store.AddBookmarks(ctx, bookmarks); err != nil {
+		t.Fatal(err)
+	}
+	for _, queued := range []struct{ connector, chapter string }{
+		{"alpha", "a1"}, {"alpha", "a2"}, {"beta", "b1"}, {"delta", "d1"}, {"epsilon", "e1"}, {"gamma", "g1"},
+	} {
+		if err := store.SaveChapter(ctx, queued.connector, "manga-"+queued.connector, queued.chapter, "Chapter "+queued.chapter, "en", "queued", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	if err := scanner.SetMaxConcurrentDownloads(4); err != nil {
+		t.Fatal(err)
+	}
+	scanner.connectors = registered
+	scanner.startDownloadQueueWorker(ctx)
+	initial := make(map[string]bool)
+	for len(initial) < 4 {
+		select {
+		case connector := <-started:
+			if initial[connector] {
+				t.Fatalf("source %q started a second chapter while its first was active", connector)
+			}
+			initial[connector] = true
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d distinct sources started; want 4: %v", len(initial), initial)
+		}
+	}
+	for _, connector := range connectors[:4] {
+		if !initial[connector] {
+			t.Fatalf("first four active sources = %v; missing %q", initial, connector)
+		}
+	}
+	for range 4 {
+		release <- struct{}{}
+	}
+	select {
+	case connector := <-started:
+		if connector != "gamma" {
+			t.Fatalf("next round-robin source = %q, want gamma before another alpha chapter", connector)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("fifth source did not start after the first four chapters were released")
+	}
+	for range 16 {
+		release <- struct{}{}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		counts, err := store.QueueCounts(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if counts.Pending == 0 && counts.Downloading == 0 {
+			if counts.Failed != 0 {
+				t.Fatalf("queue ended with failed downloads: %+v", counts)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	counts, _ := store.QueueCounts(ctx)
+	t.Fatalf("queue did not drain: %+v", counts)
 }
 
 func TestScannerQueuesAllSupportedChaptersForABookmark(t *testing.T) {
