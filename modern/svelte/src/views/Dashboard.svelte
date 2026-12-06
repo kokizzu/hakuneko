@@ -23,6 +23,11 @@
   let queueSuccessesAfterError = 0;
   const queueLimit = 25;
 
+  function sourceBookmarksURL(source) {
+    const params = new URLSearchParams({ connector: source.id });
+    return `/bookmarks.html?${params}`;
+  }
+
   function downloadProgress(download) {
     return download?.pagesTotal
       ? Math.min(100, (download.pagesDone / download.pagesTotal) * 100)
@@ -360,10 +365,10 @@
             {#each (status.bookmarks.byConnector || []).slice(0, 10) as source}
               <div class="sourceRow">
                 <div class="sourceDetails">
-                  <div class="sourceName"><strong>{source.name || source.id}</strong><ConnectorHealth connector={source.id} outcomes={status.connectorOutcomes || []} /></div>
-                  <span>{source.id} · {formatBytes(storageByConnector.find((item) => item.id === source.id)?.storedBytes || 0)} stored</span>
+                  <div class="sourceName"><a class="sourceNameLink" href={sourceBookmarksURL(source)}><strong>{source.name || source.id}</strong></a><ConnectorHealth connector={source.id} outcomes={status.connectorOutcomes || []} /></div>
+                  <a class="sourceDetailsLink" href={sourceBookmarksURL(source)}>{source.id} · {formatBytes(storageByConnector.find((item) => item.id === source.id)?.storedBytes || 0)} stored</a>
                 </div>
-                <div class="sourceCount"><strong>{source.count.toLocaleString()}</strong><small>bookmarks</small></div>
+                <a class="sourceCount sourceCountLink" href={sourceBookmarksURL(source)}><strong>{source.count.toLocaleString()}</strong><small>bookmarks</small></a>
               </div>
             {/each}
           </div>
@@ -380,7 +385,7 @@
                   <tr><td class="emptyCell" colspan="6">Calculating downloaded file sizes…</td></tr>
                 {:else}
                   {#each storageByConnector as source}
-                    <tr><td>{source.name || source.id}</td><td>{source.count.toLocaleString()}</td><td>{source.storedTitles.toLocaleString()}</td><td>{source.storedChapters.toLocaleString()}</td><td>{formatMegabytes(source.storedBytes)}</td><td>{storageShare(source.storedBytes)}</td></tr>
+                    <tr><td><a class="sourceTableLink" href={sourceBookmarksURL(source)}>{source.name || source.id}</a></td><td>{source.count.toLocaleString()}</td><td>{source.storedTitles.toLocaleString()}</td><td>{source.storedChapters.toLocaleString()}</td><td>{formatMegabytes(source.storedBytes)}</td><td>{storageShare(source.storedBytes)}</td></tr>
                   {:else}
                     <tr><td class="emptyCell" colspan="6">{status.diskUsage?.refreshError || 'No connector totals available.'}</td></tr>
                   {/each}

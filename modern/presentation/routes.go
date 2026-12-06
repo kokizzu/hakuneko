@@ -335,7 +335,7 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 	}
 	filtered := make([]model.Bookmark, 0, len(allItems))
 	downloadedFilter := c.Query("downloaded", "all")
-	if downloadedFilter != "all" && downloadedFilter != "some" && downloadedFilter != "full" {
+	if downloadedFilter != "all" && downloadedFilter != "some" && downloadedFilter != "full" && downloadedFilter != "none" {
 		downloadedFilter = "all"
 	}
 	for index := range allItems {
@@ -351,6 +351,9 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 			item.LastReadChapter = "Oneshot"
 		}
 		if downloadedFilter == "some" && item.DownloadedChapters == 0 {
+			continue
+		}
+		if downloadedFilter == "none" && item.DownloadedChapters > 0 {
 			continue
 		}
 		if downloadedFilter == "full" && !item.FullyDownloaded {

@@ -506,10 +506,18 @@ try {
       })()`);
       await waitForBody(browserSession, (body) => body.includes('6 matching items'), 'Reset queue search');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".sourceRow .connectorHealthMarker").length'), 2, 'Overview source rows show connector health markers');
+      const sourceBookmarkURL = await browserSession.evaluate('document.querySelector(".sourceRow a")?.getAttribute("href") || ""');
+      assert.match(sourceBookmarkURL, /bookmarks\.html\?connector=fixture/, 'Overview source links open the matching bookmark filter');
       const screenshot = await browserSession.command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
       const screenshotPath = path.join(root, 'docs', 'screenshots', 'overview.png');
       mkdirSync(path.dirname(screenshotPath), { recursive: true });
       await writeFile(screenshotPath, Buffer.from(screenshot.data, 'base64'));
+      await browserSession.evaluate('document.querySelector(".sourceRow a")?.click()');
+      await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Filtered bookmarks from a source card');
+      assert.equal(await browserSession.evaluate('new URL(location.href).searchParams.get("connector")'), 'fixture', 'source card click navigates to the selected connector');
+      assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by source\\"]")?.value'), 'fixture', 'the bookmarks source filter is preselected');
+      await browserSession.command('Page.navigate', { url: `${url}/` });
+      await waitForBody(browserSession, (body) => body.includes('Download queue'), 'Return to Overview after testing a source link');
       await browserSession.evaluate("window.__statusErrorTest = true; document.querySelector('.headingActions .quietButton').click()");
       const statusFailure = await waitForBody(browserSession, (body) => body.includes('Status update failed: operation timed out') && body.includes('Download queue'), 'Persistent status timeout message');
       assert.match(statusFailure, /Chapter scan/, 'the last good dashboard remains visible while status refresh fails');
@@ -526,6 +534,7 @@ try {
       await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html` });
       const bookmarks = await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Bookmarks');
       assert.match(bookmarks, /Manga Alpha/, 'bookmark title is rendered as a manga link');
+      assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("[aria-label=\\"Filter by download status\\"] option")).some((option) => option.value === "none" && option.textContent.trim() === "Not downloaded")'), true, 'bookmarks offer a Not downloaded filter');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".pager").length'), 2, 'bookmarks have pagination controls above and below the table');
       assert.match(bookmarks, /20\d{2}-\d{2}-\d{2}/, 'bookmark dates use YYYY-MM-DD');
       assert.match(bookmarks, /DOWNLOADED|DISK USAGE/);

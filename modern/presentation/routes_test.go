@@ -357,6 +357,10 @@ func TestBookmarkDownloadFiltersRequireMatchingCachedChapterFiles(t *testing.T) 
 	if partial.Total != 2 || len(partial.Items) != 2 || partial.Items[0].MangaID != "alpha" || partial.Items[1].MangaID != "beta" {
 		t.Fatalf("downloaded results = %+v, want Alpha then Beta by measured bytes", partial)
 	}
+	notDownloaded := request("/api/bookmarks?downloaded=none")
+	if notDownloaded.Total != 1 || len(notDownloaded.Items) != 1 || notDownloaded.Items[0].MangaID != "gamma" {
+		t.Fatalf("not-downloaded results = %+v, want only Gamma", notDownloaded)
+	}
 }
 
 func TestNHentaiLegacyDownloadIsOneShotForFilterAndLastRead(t *testing.T) {

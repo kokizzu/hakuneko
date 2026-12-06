@@ -7,7 +7,7 @@
   let sources = [];
   let connectorOutcomes = [];
   let query = '';
-  let connector = '';
+  let connector = new URLSearchParams(window.location.search).get('connector') || '';
   let availableSources = [];
   let sourceQuery = '';
   let selectedSourceTags = [];
@@ -425,6 +425,7 @@
         <option value="all">All bookmarks</option>
         <option value="some">Only downloaded</option>
         <option value="full">Fully downloaded</option>
+        <option value="none">Not downloaded</option>
       </select>
       <div class="pager topPager" aria-label="Bookmark pagination">
         <button class="quietButton" on:click={() => movePage(page - 1)} disabled={page <= 1 || loading}>Previous</button>
