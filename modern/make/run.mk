@@ -9,6 +9,13 @@ web-check: build
 inspect-library:
 	sh ./scripts/inspect-library.sh
 
+.PHONY: refresh-nhentai-metadata refresh-nhentai-metadata-apply
+refresh-nhentai-metadata:
+	go run ./cmd/refresh-nhentai-metadata
+
+refresh-nhentai-metadata-apply:
+	go run ./cmd/refresh-nhentai-metadata --apply
+
 .PHONY: open-local-firefox
 open-local-firefox:
 	sh ./scripts/open-local-firefox.sh
