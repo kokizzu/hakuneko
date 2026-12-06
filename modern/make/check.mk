@@ -47,6 +47,12 @@ QUEUE_CONNECTOR ?=
 import-bookmarks:
 	sh ./scripts/import-bookmarks.sh -file "$(BOOKMARK_FILE)" -queue-connector "$(QUEUE_CONNECTOR)"
 
+.PHONY: plan-bookmark-links
+LINK_FILE ?=
+LINK_PLAN ?=
+plan-bookmark-links:
+	go run ./cmd/import-bookmarks -file "$(LINK_FILE)" -plan "$(LINK_PLAN)"
+
 .PHONY: remote-status
 remote-status:
 	sh ./scripts/remote-status.sh

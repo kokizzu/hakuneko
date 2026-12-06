@@ -18,6 +18,8 @@ The source pill in the library also shows connector history when available: `!` 
 
 The **Bookmarks** page includes a filterable directory of all 51 connectors registered in the Go app, with language tags and source links. Paste one or more manga URLs from a registered source to add each title once and start an automatic scan. MangaDex also has live title search with a persistent per-query SQLite cache and an explicit **Sync MangaDex** action. The other connectors do not yet expose a searchable manga catalog.
 
+To inspect a Telegram or HTML link export before importing it, run `make plan-bookmark-links LINK_FILE=/path/to/links.txt LINK_PLAN=/tmp/bookmark-link-plan.json`. The plan deduplicates URLs, sorts hosts, and separates supported title pages, chapter links, likely manga hosts without connectors, and unrelated links. It does not change the source file or library.
+
 The download directory defaults to the legacy setting or `~/Documents/Mangas`. Set `HAKUNEKO_DOWNLOAD_DIR` to override it, including when no legacy settings file exists. Set `HAKUNEKO_SCAN_INTERVAL` to a duration of at least `1h` to change the recurring interval. Set `HAKUNEKO_AUTO_SCAN=false` to disable automatic scans.
 
 ## Build, test, and run

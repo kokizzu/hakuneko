@@ -23,6 +23,7 @@ func main() {
 
 func run() error {
 	filePath := flag.String("file", "", "text file containing one supported manga URL per line")
+	planPath := flag.String("plan", "", "write a read-only domain-sorted link classification plan under /tmp")
 	queueConnector := flag.String("queue-connector", "", "queue all supported chapters for URLs from this connector")
 	flag.Parse()
 	if strings.TrimSpace(*filePath) == "" {
@@ -32,6 +33,19 @@ func run() error {
 	contents, err := os.ReadFile(*filePath)
 	if err != nil {
 		return fmt.Errorf("read bookmark URL file: %w", err)
+	}
+	if strings.TrimSpace(*planPath) != "" {
+		plan, err := planBookmarkLinks(*filePath, contents)
+		if err != nil {
+			return fmt.Errorf("plan bookmark links: %w", err)
+		}
+		if err := writeBookmarkLinkPlan(*planPath, plan); err != nil {
+			return err
+		}
+		fmt.Printf("plan: path=%s links=%d supportedTitles=%d chapterLinks=%d unsupportedManga=%d other=%d hosts=%d\n",
+			*planPath, plan.Stats.UniqueURLs, plan.Stats.SupportedTitles, plan.Stats.ChapterLinks,
+			plan.Stats.UnsupportedManga, plan.Stats.OtherLinks, len(plan.ByHost))
+		return nil
 	}
 	fields := strings.Fields(string(contents))
 	if len(fields) == 0 {

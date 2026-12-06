@@ -15,4 +15,5 @@ help:
 	@printf '%s\n' '  make publish-stage-isolated  stage the modern app without unrelated index changes' '  make publish-review-isolated review the isolated staged paths' '  make publish-commit-isolated commit only the isolated modern app paths'
 	@printf '%s\n' '  make backfill-page-counts preview downloaded archive page counts' '  make backfill-page-counts-apply count and persist missing chapter page totals'
 	@printf '%s\n' '  make verify-browser     test the main UI flows with headless Chrome/Firefox' '  make verify-running-reader verify nHentai reader pages and saved progress' '  make verify-live-reader-toolbar check the compact two-row reader toolbar in a browser'
+	@printf '%s\n' '  make plan-bookmark-links LINK_FILE=... LINK_PLAN=/tmp/... classify HTML/Telegram exports by host before importing'
 	@printf '%s\n' '  make retry-failed-plan   preview a bounded connector/error retry plan' '  make retry-failed-apply  apply the reviewed retry plan from /tmp'
