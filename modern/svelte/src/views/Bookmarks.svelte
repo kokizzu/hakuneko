@@ -295,6 +295,10 @@
     }
   }
 
+  // Persist query/deep-link state immediately so returning from a title works
+  // even when the user never touched a filter on this visit.
+  syncBookmarkViewState();
+
   function setSort(key) {
     if (sortKey === key) sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
     else {

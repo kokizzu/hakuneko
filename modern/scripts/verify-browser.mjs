@@ -821,7 +821,13 @@ try {
         assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll(".removalActions .dangerButton")).find((button) => button.textContent.includes("Unbookmark"))?.disabled'), true, 'removal stays disabled until a reason is entered');
         await browserSession.evaluate(`document.querySelector('.removalActions .quietButton').click()`);
         const yourLibraryHref = await browserSession.evaluate('document.querySelector(".eyebrow .textLink")?.getAttribute("href") || ""');
-        assert.equal(yourLibraryHref, '/bookmarks.html', 'Your library link stays clean and view state is stored locally');
+        const yourLibraryURL = new URL(yourLibraryHref, url);
+        assert.equal(yourLibraryURL.pathname, '/bookmarks.html', 'Your library link returns to the bookmark list');
+        assert.equal(yourLibraryURL.searchParams.get('connector'), 'fixture', 'Your library link carries the selected connector');
+        assert.equal(yourLibraryURL.searchParams.get('sort'), 'source', 'Your library link carries the selected sort');
+        assert.equal(yourLibraryURL.searchParams.get('direction'), 'desc', 'Your library link carries the sort direction');
+        assert.equal(yourLibraryURL.searchParams.get('downloaded'), 'some', 'Your library link carries the download filter');
+        assert.equal(yourLibraryURL.searchParams.get('q'), 'Manga Alpha', 'Your library link carries the search');
         const yourLibraryState = JSON.parse(await browserSession.evaluate('localStorage.getItem("hakuneko:bookmark-view:v1") || "{}"'));
         assert.equal(yourLibraryState.query, 'Manga Alpha', 'Your library state restores the saved search');
         assert.equal(yourLibraryState.connector, 'fixture', 'Your library state restores the selected source');
@@ -845,6 +851,27 @@ try {
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by source\\"]").value'), 'fixture', 'source filter survives Reader → Chapters → Bookmarks');
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by download status\\"]").value'), 'some', 'download filter survives Reader → Chapters → Bookmarks');
         assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'descending', 'sort order survives Reader → Chapters → Bookmarks');
+
+        await browserSession.evaluate(`localStorage.removeItem('hakuneko:bookmark-view:v1')`);
+        await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?connector=fixture&sort=source&direction=desc` });
+        await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Source shortcut bookmark entry');
+        const shortcutState = JSON.parse(await browserSession.evaluate('localStorage.getItem("hakuneko:bookmark-view:v1") || "{}"'));
+        assert.equal(shortcutState.connector, 'fixture', 'source shortcut is persisted before any filter interaction');
+        assert.equal(shortcutState.sortKey, 'source', 'source shortcut preserves the incoming sort');
+        assert.equal(shortcutState.sortDirection, 'desc', 'source shortcut preserves the incoming sort direction');
+        await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
+        await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Source shortcut manga return');
+        const shortcutReturn = await browserSession.evaluate(`(() => {
+          const href = document.querySelector('.eyebrow .textLink')?.getAttribute('href') || '';
+          return Object.fromEntries(new URL(href, location.origin).searchParams.entries());
+        })()`);
+        assert.equal(shortcutReturn.connector, 'fixture', 'Your library carries the connector from a source shortcut');
+        assert.equal(shortcutReturn.sort, 'source', 'Your library carries sort from a source shortcut');
+        assert.equal(shortcutReturn.direction, 'desc', 'Your library carries sort direction from a source shortcut');
+        await browserSession.evaluate(`document.querySelector('.eyebrow .textLink').click()`);
+        await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Source shortcut library return');
+        assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by source\\"]").value'), 'fixture', 'source shortcut return restores its connector');
+        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'descending', 'source shortcut return restores its sort direction');
 
       await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
       await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Manga queue controls');

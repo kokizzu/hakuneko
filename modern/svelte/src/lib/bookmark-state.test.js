@@ -33,7 +33,7 @@ test('bookmark state rejects invalid options and omits default filters', () => {
   });
 });
 
-test('plain library links restore durable filters from local storage without URL parameters', () => {
+test('library links snapshot durable filters saved in local storage', () => {
   const storage = memoryStorage();
   const state = {
     query: 'alpha', connector: 'nhentai', downloaded: 'full',
@@ -43,7 +43,7 @@ test('plain library links restore durable filters from local storage without URL
 
   assert.ok(storage.getItem(bookmarkViewStateKey));
   assert.deepEqual(readBookmarkViewState('', storage), state);
-  assert.equal(bookmarkViewHref(storage), '/bookmarks.html');
+  assert.equal(bookmarkViewHref(storage), '/bookmarks.html?q=alpha&connector=nhentai&downloaded=full&sort=lastDownloaded&direction=desc&page=3');
 });
 
 test('bookmark preferences migrate from the previous tab-only storage', () => {
@@ -58,10 +58,10 @@ test('bookmark preferences migrate from the previous tab-only storage', () => {
   assert.equal(migrateBookmarkViewState(local, session), true);
   assert.deepEqual(readBookmarkViewState('', local), state);
   assert.deepEqual(readBookmarkViewState('?connector=fixture', local), { ...state, connector: 'fixture' });
-  assert.equal(bookmarkViewHref(local), '/bookmarks.html');
+  assert.equal(bookmarkViewHref(local), '/bookmarks.html?q=alpha&connector=nhentai&downloaded=full&sort=lastDownloaded&direction=desc&page=3');
 });
 
-test('source deep links override only the connector and stored sort survives a clean return link', () => {
+test('source deep links override connector and return links preserve saved sort', () => {
   const storage = memoryStorage();
   const state = {
     query: 'alpha', connector: 'nhentai', downloaded: 'full',
@@ -72,6 +72,6 @@ test('source deep links override only the connector and stored sort survives a c
   const sourceView = readBookmarkViewState('?connector=fixture', storage);
   assert.deepEqual(sourceView, { ...state, connector: 'fixture' });
   saveBookmarkViewState(sourceView, storage);
-  assert.equal(bookmarkViewHref(storage), '/bookmarks.html');
+  assert.equal(bookmarkViewHref(storage), '/bookmarks.html?q=alpha&connector=fixture&downloaded=full&sort=lastDownloaded&direction=desc&page=3');
   assert.deepEqual(readBookmarkViewState('', storage), sourceView);
 });

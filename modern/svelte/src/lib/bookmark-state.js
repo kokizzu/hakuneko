@@ -71,5 +71,18 @@ export function migrateBookmarkViewState(storage = null, legacyStorage = null) {
 
 export function bookmarkViewHref(storage = null, legacyStorage = null) {
   migrateBookmarkViewState(storage, legacyStorage);
-  return '/bookmarks.html';
+  const state = readStoredState(storage);
+  if (state.query === '' && state.connector === '' && state.downloaded === 'all'
+    && state.sortKey === 'title' && state.sortDirection === 'asc' && state.page === 1) {
+    return '/bookmarks.html';
+  }
+  const params = new URLSearchParams({
+    q: state.query,
+    connector: state.connector,
+    downloaded: state.downloaded,
+    sort: state.sortKey,
+    direction: state.sortDirection,
+    page: String(state.page),
+  });
+  return `/bookmarks.html?${params}`;
 }
