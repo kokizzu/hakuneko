@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
   import ConnectorHealth from './ConnectorHealth.svelte';
-  import { migrateBookmarkViewState, readBookmarkViewState, writeBookmarkViewState } from '../lib/bookmark-state.js';
+  import { migrateBookmarkViewState, readBookmarkViewState, saveBookmarkViewState } from '../lib/bookmark-state.js';
 
   let rows = [];
   let sources = [];
@@ -282,7 +282,7 @@
   }
 
   function syncBookmarkViewState() {
-    const search = writeBookmarkViewState(window.location.search, {
+    saveBookmarkViewState({
       query,
       connector,
       downloaded: downloadedFilter,
@@ -290,7 +290,9 @@
       sortDirection,
       page,
     }, window.localStorage);
-    window.history.replaceState(window.history.state, '', `${window.location.pathname}${search ? `?${search}` : ''}${window.location.hash}`);
+    if (window.location.search) {
+      window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.hash}`);
+    }
   }
 
   function setSort(key) {

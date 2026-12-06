@@ -6,7 +6,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readBookmarkViewState, writeBookmarkViewState } from '../svelte/src/lib/bookmark-state.js';
+import { readBookmarkViewState, saveBookmarkViewState } from '../svelte/src/lib/bookmark-state.js';
 import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout, saveReaderPreferences, sortChapters } from '../svelte/src/lib/reader-state.js';
 
 const numericChapters = ['Chapter 0', 'Chapter 1', 'Chapter 10', 'Chapter 11', 'Chapter 2', 'Chapter 20'].map((title) => ({ id: title, title }));
@@ -25,7 +25,10 @@ assert.equal(resolveReaderLayout('auto', 0.72, 1600, 900, 1.4), 'single', 'a lan
 assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900, 0.72), 'single', 'automatic mode does not pair a portrait and landscape page');
 assert.equal(resolveReaderLayout('auto', 1.4, 800, 1200), 'single', 'automatic mode uses a single page on portrait screens');
 const bookmarkState = { query: 'alpha', connector: 'nhentai', downloaded: 'full', sortKey: 'lastDownloaded', sortDirection: 'desc', page: 3 };
-assert.deepEqual(readBookmarkViewState(`?${writeBookmarkViewState('', bookmarkState)}`), bookmarkState, 'bookmark filters and sorting round-trip through the URL');
+const bookmarkPreferenceStorage = { value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } };
+saveBookmarkViewState(bookmarkState, bookmarkPreferenceStorage);
+assert.deepEqual(readBookmarkViewState('', bookmarkPreferenceStorage), bookmarkState, 'bookmark filters and sorting round-trip through local storage');
+assert.deepEqual(readBookmarkViewState('?connector=fixture', bookmarkPreferenceStorage), { ...bookmarkState, connector: 'fixture' }, 'a source shortcut overrides its connector and preserves stored filters and sorting');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const binary = path.join(root, 'build', 'hakuneko-go');
@@ -541,7 +544,7 @@ try {
       await writeFile(screenshotPath, Buffer.from(screenshot.data, 'base64'));
       await browserSession.evaluate('document.querySelector(".sourceRow a")?.click()');
       await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Filtered bookmarks from a source card');
-      assert.equal(await browserSession.evaluate('new URL(location.href).searchParams.get("connector")'), 'fixture', 'source card click navigates to the selected connector');
+      assert.equal(await browserSession.evaluate('location.search'), '', 'source shortcut state is consumed and saved locally instead of staying in the URL');
       assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by source\\"]")?.value'), 'fixture', 'the bookmarks source filter is preselected');
       await browserSession.command('Page.navigate', { url: `${url}/` });
       await waitForBody(browserSession, (body) => body.includes('Download queue'), 'Return to Overview after testing a source link');
@@ -588,15 +591,21 @@ try {
         downloaded.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
       await new Promise((resolve) => setTimeout(resolve, 350));
-      let persistedFilters = await browserSession.evaluate(`(() => ({
-        query: new URLSearchParams(location.search).get('q'),
-        connector: new URLSearchParams(location.search).get('connector'),
-        downloaded: new URLSearchParams(location.search).get('downloaded'),
-      }))()`);
-      assert.deepEqual(persistedFilters, { query: 'Manga Alpha', connector: 'fixture', downloaded: 'some' }, 'bookmark filters are written into the URL');
+      await browserSession.evaluate(`(() => {
+        const sourceSort = document.querySelector('thead th:nth-child(2) .sortHeader');
+        sourceSort.click();
+        sourceSort.click();
+      })()`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.equal(await browserSession.evaluate('location.search'), '', 'bookmark preferences are not serialized into GET query parameters');
+      const storedBookmarkStateBeforeRefresh = JSON.parse(await browserSession.evaluate('localStorage.getItem("hakuneko:bookmark-view:v1") || "{}"'));
+      assert.deepEqual(storedBookmarkStateBeforeRefresh, {
+        query: 'Manga Alpha', connector: 'fixture', downloaded: 'some',
+        sortKey: 'source', sortDirection: 'desc', page: 1,
+      }, 'filters and sort order are saved together in local storage');
       await browserSession.command('Page.reload');
       await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Bookmarks after refresh');
-      persistedFilters = await browserSession.evaluate(`(() => ({
+      const persistedFilters = await browserSession.evaluate(`(() => ({
         query: document.querySelector('[placeholder="Search title or ID"]')?.value,
         connector: document.querySelector('[aria-label="Filter by source"]')?.value,
         downloaded: document.querySelector('[aria-label="Filter by download status"]')?.value,
@@ -796,13 +805,12 @@ try {
           downloaded.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
         await new Promise((resolve) => setTimeout(resolve, 250));
-        const bookmarkStateURL = await browserSession.evaluate('location.search');
-        const persistedBookmarkState = new URLSearchParams(bookmarkStateURL);
-        assert.equal(persistedBookmarkState.get('q'), 'Manga Alpha');
-        assert.equal(persistedBookmarkState.get('connector'), 'fixture');
-        assert.equal(persistedBookmarkState.get('downloaded'), 'some');
-        assert.equal(persistedBookmarkState.get('sort'), 'source');
-        assert.equal(persistedBookmarkState.get('direction'), 'desc');
+        assert.equal(await browserSession.evaluate('location.search'), '', 'bookmark preferences are not serialized into GET query parameters');
+        const storedBookmarkStateBeforeReturn = JSON.parse(await browserSession.evaluate('localStorage.getItem("hakuneko:bookmark-view:v1") || "{}"'));
+        assert.deepEqual(storedBookmarkStateBeforeReturn, {
+          query: 'Manga Alpha', connector: 'fixture', downloaded: 'some',
+          sortKey: 'source', sortDirection: 'desc', page: 1,
+        }, 'filters and sort order are saved together in local storage');
 
         await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
         await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Manga return-navigation fixture');
@@ -822,6 +830,10 @@ try {
         assert.equal(yourLibraryState.sortDirection, 'desc', 'Your library state restores sort direction');
         await browserSession.evaluate(`document.querySelector('.eyebrow .textLink').click()`);
         await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Your library return');
+        assert.equal(await browserSession.evaluate('document.querySelector("[placeholder=\\"Search title or ID\\"]").value'), 'Manga Alpha', 'Your Library restores the saved search from local storage');
+        assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by source\\"]").value'), 'fixture', 'Your Library restores the saved connector from local storage');
+        assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by download status\\"]").value'), 'some', 'Your Library restores the saved download filter from local storage');
+        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'descending', 'Your Library restores the saved sort direction from local storage');
 
         await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
         await waitForBody(browserSession, (body) => body.includes('Page 1 of 2'), 'Reader return-navigation fixture');

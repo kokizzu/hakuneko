@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bookmarkViewHref, bookmarkViewStateKey, migrateBookmarkViewState, readBookmarkViewState, writeBookmarkViewState } from './bookmark-state.js';
+import { bookmarkViewHref, bookmarkViewStateKey, migrateBookmarkViewState, readBookmarkViewState, saveBookmarkViewState } from './bookmark-state.js';
 
 function memoryStorage() {
   const values = new Map();
@@ -10,7 +10,7 @@ function memoryStorage() {
   };
 }
 
-test('bookmark sort and filters survive refresh and return navigation', () => {
+test('explicit bookmark URL filters override stored preferences', () => {
   const state = readBookmarkViewState('?q=alpha&connector=nhentai&downloaded=full&sort=lastDownloaded&direction=desc&page=3');
   assert.deepEqual(state, {
     query: 'alpha',
@@ -20,7 +20,6 @@ test('bookmark sort and filters survive refresh and return navigation', () => {
     sortDirection: 'desc',
     page: 3,
   });
-  assert.equal(writeBookmarkViewState('', state), 'q=alpha&connector=nhentai&downloaded=full&sort=lastDownloaded&direction=desc&page=3');
 });
 
 test('bookmark state rejects invalid options and omits default filters', () => {
@@ -32,7 +31,6 @@ test('bookmark state rejects invalid options and omits default filters', () => {
     sortDirection: 'asc',
     page: 1,
   });
-  assert.equal(writeBookmarkViewState('', { query: '', connector: '', downloaded: 'all', sortKey: 'title', sortDirection: 'asc', page: 1 }), '');
 });
 
 test('plain library links restore durable filters from local storage without URL parameters', () => {
@@ -41,7 +39,7 @@ test('plain library links restore durable filters from local storage without URL
     query: 'alpha', connector: 'nhentai', downloaded: 'full',
     sortKey: 'lastDownloaded', sortDirection: 'desc', page: 3,
   };
-  writeBookmarkViewState('', state, storage);
+  saveBookmarkViewState(state, storage);
 
   assert.ok(storage.getItem(bookmarkViewStateKey));
   assert.deepEqual(readBookmarkViewState('', storage), state);
@@ -55,10 +53,25 @@ test('bookmark preferences migrate from the previous tab-only storage', () => {
     query: 'alpha', connector: 'nhentai', downloaded: 'full',
     sortKey: 'lastDownloaded', sortDirection: 'desc', page: 3,
   };
-  writeBookmarkViewState('', state, session);
+  saveBookmarkViewState(state, session);
 
   assert.equal(migrateBookmarkViewState(local, session), true);
   assert.deepEqual(readBookmarkViewState('', local), state);
   assert.deepEqual(readBookmarkViewState('?connector=fixture', local), { ...state, connector: 'fixture' });
   assert.equal(bookmarkViewHref(local), '/bookmarks.html');
+});
+
+test('source deep links override only the connector and stored sort survives a clean return link', () => {
+  const storage = memoryStorage();
+  const state = {
+    query: 'alpha', connector: 'nhentai', downloaded: 'full',
+    sortKey: 'lastDownloaded', sortDirection: 'desc', page: 3,
+  };
+  saveBookmarkViewState(state, storage);
+
+  const sourceView = readBookmarkViewState('?connector=fixture', storage);
+  assert.deepEqual(sourceView, { ...state, connector: 'fixture' });
+  saveBookmarkViewState(sourceView, storage);
+  assert.equal(bookmarkViewHref(storage), '/bookmarks.html');
+  assert.deepEqual(readBookmarkViewState('', storage), sourceView);
 });

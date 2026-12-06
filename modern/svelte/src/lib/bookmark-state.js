@@ -42,24 +42,16 @@ export function readBookmarkViewState(search, storage = null) {
   return hasStateInURL ? stateFromParams(params, fallback) : fallback;
 }
 
-export function writeBookmarkViewState(search, value, storage = null) {
+export function saveBookmarkViewState(value, storage = null) {
   const state = normalizeBookmarkViewState(value);
-  const params = new URLSearchParams(search || '');
-  for (const key of ['q', 'connector', 'downloaded', 'sort', 'direction', 'page']) params.delete(key);
-  if (state.query) params.set('q', state.query);
-  if (state.connector) params.set('connector', state.connector);
-  if (state.downloaded !== 'all') params.set('downloaded', state.downloaded);
-  if (state.sortKey !== 'title') params.set('sort', state.sortKey);
-  if (state.sortDirection !== 'asc') params.set('direction', state.sortDirection);
-  if (state.page > 1) params.set('page', String(state.page));
   if (storage && typeof storage.setItem === 'function') {
     try {
       storage.setItem(bookmarkViewStateKey, JSON.stringify(state));
     } catch {
-      // URL state still works when browser storage is unavailable.
+      // Keep the in-memory view usable when browser storage is unavailable.
     }
   }
-  return params.toString();
+  return state;
 }
 
 export function migrateBookmarkViewState(storage = null, legacyStorage = null) {
