@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -47,6 +48,56 @@ func TestMangaDexResolvesLegacyNumericBookmarkByUniqueExactTitle(t *testing.T) {
 	}
 	if chapters[0].MangaTitle != "Manga Alpha (Official)" || strings.Join(chapters[0].MangaTags, ",") != "Adventure,Fantasy" {
 		t.Fatalf("resolved manga metadata = title %q tags %v", chapters[0].MangaTitle, chapters[0].MangaTags)
+	}
+}
+
+func TestMangaDexResolvesLegacyNumericURLThroughMappingEndpoint(t *testing.T) {
+	const mangaUUID = "961358c8-fc5b-45ce-b1ff-d349affae601"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("User-Agent"); got != mangaDexUserAgent {
+			t.Errorf("MangaDex User-Agent = %q, want identifying app agent %q", got, mangaDexUserAgent)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/legacy/mapping":
+			if r.Method != http.MethodPost {
+				t.Errorf("legacy mapping method = %q, want POST", r.Method)
+			}
+			if got := r.Header.Get("Content-Type"); got != "application/json" {
+				t.Errorf("legacy mapping Content-Type = %q, want application/json", got)
+			}
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read legacy mapping request: %v", err)
+			}
+			if got := string(body); got != `{"type":"manga","ids":[22440]}` {
+				t.Errorf("legacy mapping request = %s", got)
+			}
+			_, _ = w.Write([]byte(`{"data":[{"attributes":{"newId":"` + mangaUUID + `"}}]}`))
+		case "/manga/" + mangaUUID:
+			_, _ = w.Write([]byte(`{"data":{"attributes":{"title":{"en":"Manga Alpha"},"tags":[]}}}`))
+		case "/chapter":
+			if got := r.URL.Query().Get("manga"); got != mangaUUID {
+				t.Errorf("chapter manga filter = %q, want resolved UUID", got)
+			}
+			_, _ = w.Write([]byte(`{"data":[{"id":"chapter-1","attributes":{"chapter":"1","translatedLanguage":"en"},"relationships":[]}],"total":1}`))
+		default:
+			t.Errorf("unexpected MangaDex path %q", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector := mangaDexConnector{apiBase: server.URL}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), model.Bookmark{
+		MangaID: "https://mangadex.org/title/22440/manga-alpha",
+		Title:   "Manga Alpha",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].ID != "chapter-1" {
+		t.Fatalf("chapters = %+v", chapters)
 	}
 }
 

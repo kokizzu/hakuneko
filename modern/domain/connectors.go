@@ -1553,6 +1553,15 @@ func (m mangaDexConnector) resolveMangaID(ctx context.Context, client *http.Clie
 	if id := mangaDexIDPattern.FindString(bookmark.MangaID); id != "" {
 		return id, nil
 	}
+	if legacyID, ok := mangaDexLegacyID(bookmark.MangaID); ok {
+		resolvedID, err := m.resolveLegacyMangaID(ctx, client, legacyID)
+		if err != nil {
+			return "", err
+		}
+		if resolvedID != "" {
+			return resolvedID, nil
+		}
+	}
 	title := strings.TrimSpace(bookmark.Title)
 	if title == "" {
 		return "", fmt.Errorf("bookmark ID %q is not a MangaDex UUID and has no title to search", bookmark.MangaID)
@@ -1591,6 +1600,66 @@ func (m mangaDexConnector) resolveMangaID(ctx context.Context, client *http.Clie
 		return id, nil
 	}
 	return "", errors.New("MangaDex exact title match disappeared")
+}
+
+func mangaDexLegacyID(raw string) (uint64, bool) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, false
+	}
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(segments) < 2 || (segments[0] != "title" && segments[0] != "manga") {
+		return 0, false
+	}
+	id, err := strconv.ParseUint(segments[1], 10, 64)
+	return id, err == nil && id > 0
+}
+
+func (m mangaDexConnector) resolveLegacyMangaID(ctx context.Context, client *http.Client, legacyID uint64) (string, error) {
+	payload, err := json.Marshal(struct {
+		Type string   `json:"type"`
+		IDs  []uint64 `json:"ids"`
+	}{Type: "manga", IDs: []uint64{legacyID}})
+	if err != nil {
+		return "", err
+	}
+	address := m.apiURL("/legacy/mapping")
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, address, strings.NewReader(string(payload)))
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("User-Agent", mangaDexUserAgent)
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Content-Type", "application/json")
+	if client == nil {
+		client = &http.Client{}
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("resolve legacy MangaDex manga ID %d: %w", legacyID, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return "", fmt.Errorf("resolve legacy MangaDex manga ID %d: API returned HTTP %d", legacyID, response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	if err != nil {
+		return "", fmt.Errorf("read legacy MangaDex mapping response: %w", err)
+	}
+	var result struct {
+		Data []struct {
+			Attributes struct {
+				NewID string `json:"newId"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if err := decodeJSONResponse(address, body, &result); err != nil {
+		return "", err
+	}
+	if len(result.Data) == 0 {
+		return "", nil
+	}
+	return strings.TrimSpace(result.Data[0].Attributes.NewID), nil
 }
 
 func sameMangaDexTitle(left, right string) bool {
