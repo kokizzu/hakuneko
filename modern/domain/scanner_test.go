@@ -157,6 +157,34 @@ func TestScannerQueuesSelectedChaptersAndPreviewsLivePages(t *testing.T) {
 	}
 }
 
+func TestScannerQueuesNHentaiChapterWithUnknownLanguageFromEnglishTag(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "nhentai", MangaID: "alpha", Title: "Alpha", Tags: []string{"english"}}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	chapters := []Chapter{{ID: "oneshot", Title: "Oneshot", Language: "other"}}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.connectors = map[string]Connector{"nhentai": fixtureConnector{chapters: &chapters}}
+
+	queued, err := scanner.QueueMangaChapters(ctx, bookmark, []string{"oneshot"})
+	if err != nil || queued != 1 {
+		t.Fatalf("QueueMangaChapters() = %d, %v; want 1 queued English chapter", queued, err)
+	}
+	state, _, found, err := store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, "oneshot", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || state != "queued" {
+		t.Fatalf("English chapter state = %q, found %v; want queued", state, found)
+	}
+}
+
 func TestQueueWorkerCapsParallelismToDistinctSourcesAndRoundRobins(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

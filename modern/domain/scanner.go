@@ -975,6 +975,16 @@ func connectorErrorCategory(err error) string {
 func scannerChapterLanguage(bookmark model.Bookmark, chapter Chapter) string {
 	rawLanguage := strings.ToLower(strings.TrimSpace(chapter.Language))
 	language := normalizeLanguage(chapter.Language)
+	if bookmark.Connector == "nhentai" && language == "" && (rawLanguage == "" || rawLanguage == "other" || rawLanguage == "unknown") {
+		for _, tag := range append(append([]string(nil), chapter.MangaTags...), bookmark.Tags...) {
+			switch strings.ToLower(strings.TrimSpace(tag)) {
+			case "english":
+				return "en"
+			case "indonesian", "bahasa indonesia":
+				return "id"
+			}
+		}
+	}
 	if rawLanguage == "" && bookmark.Connector != "mangadex" {
 		language = "en"
 	}
