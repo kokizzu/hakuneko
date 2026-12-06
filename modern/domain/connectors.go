@@ -61,7 +61,7 @@ func NewConnectors() map[string]Connector {
 		"mangahere":            siteConnector{id: "mangahere", base: "https://www.mangahere.cc", kind: "mangahere", defaultLanguage: "en"},
 		"mangahasu":            siteConnector{id: "mangahasu", base: "https://mangahasu.me", kind: "mangahasu", defaultLanguage: "en"},
 		"manganel":             siteConnector{id: "manganel", base: "https://www.manganato.gg", kind: "manganel", defaultLanguage: "en"},
-		"mangabat":             siteConnector{id: "mangabat", base: "https://www.mangabats.com", kind: "manganel", defaultLanguage: "en"},
+		"mangabat":             siteConnector{id: "mangabat", base: "https://www.mangabats.com", kind: "mangabat", defaultLanguage: "en"},
 		"mangakakalot":         siteConnector{id: "mangakakalot", base: "https://www.mangakakalot.gg", kind: "manganel", defaultLanguage: "en"},
 		"isekaiscan":           siteConnector{id: "isekaiscan", base: "https://isekaiscan.to", kind: "wordpress", defaultLanguage: "en"},
 		"manhwasmut":           siteConnector{id: "manhwasmut", base: "https://manhwasmut.com", kind: "flatmanga", defaultLanguage: "en"},
@@ -135,6 +135,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return mangaRawChapters(ctx, client, c.base, bookmark)
 	case "asura":
 		return asuraChapters(ctx, client, c.base, bookmark)
+	case "mangabat":
+		return mangaBatChapters(ctx, client, c.base, bookmark)
 	case "mangahere":
 		return mangaHereChapters(ctx, client, c.base, bookmark)
 	}
@@ -243,6 +245,10 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		return holyMangaPages(ctx, client, chapter.ID)
 	case "mangahere":
 		return mangaHerePages(ctx, client, c.base, chapter.ID)
+	case "mangabat":
+		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasAncestorClass(node, "container-chapter-reader")
+		})
 	case "mangahasu":
 		return mangaHasuPages(ctx, client, c.base, chapter.ID)
 	case "komiku":
