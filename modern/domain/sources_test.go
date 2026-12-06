@@ -24,6 +24,7 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 		"nhentai":         "https://nhentai.net",
 		"comick":          "https://comick.io",
 		"mangakakalotfun": "https://mangahub.io",
+		"komikindo":       "https://komikindo.ch",
 	} {
 		var found bool
 		for _, source := range sources {
@@ -56,6 +57,7 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://www.mangahere.cc/manga/example_title/", "mangahere", "example title"},
 		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed"},
 		{"https://mangahub.io/manga/a-title", "mangakakalotfun", "a title"},
+		{"https://komikindo.ch/komik/tada-de-wa-dakaremasen/", "komikindo", "tada de wa dakaremasen"},
 	}
 	for _, test := range cases {
 		t.Run(test.connector, func(t *testing.T) {

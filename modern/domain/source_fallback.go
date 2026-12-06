@@ -28,9 +28,21 @@ func newSourceFallbackConnector(sourceID string, primary, alternative Connector,
 	for mangaID, alternateMangaID := range routes {
 		configuredRoutes[mangaID] = sourceFallbackRoute{connectorID: alternative.ID(), mangaID: alternateMangaID}
 	}
+	return newSourceFallbackConnectorWithRoutes(sourceID, primary, map[string]Connector{alternative.ID(): alternative}, configuredRoutes)
+}
+
+func newSourceFallbackConnectorWithRoutes(sourceID string, primary Connector, alternatives map[string]Connector, routes map[string]sourceFallbackRoute) Connector {
+	configuredRoutes := make(map[string]sourceFallbackRoute, len(routes))
+	for mangaID, route := range routes {
+		configuredRoutes[mangaID] = route
+	}
+	configuredAlternatives := make(map[string]Connector, len(alternatives))
+	for connectorID, alternative := range alternatives {
+		configuredAlternatives[connectorID] = alternative
+	}
 	return sourceFallbackConnector{
 		sourceID: sourceID, primary: primary, routes: configuredRoutes,
-		alternatives: map[string]Connector{alternative.ID(): alternative},
+		alternatives: configuredAlternatives,
 	}
 }
 

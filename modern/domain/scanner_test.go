@@ -648,6 +648,37 @@ func TestMangaStreamAdapterReadsEmbeddedPageList(t *testing.T) {
 	}
 }
 
+func TestKomikIndoMangaStreamAdapterReadsChaptersAndPages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/komik/tada-de-wa-dakaremasen/":
+			_, _ = fmt.Fprint(w, `<html><h1>Tada de wa Dakaremasen</h1><div id="chapter_list"><a href="/tada-de-wa-dakaremasen-chapter-49/">Chapter 49</a></div></html>`)
+		case "/tada-de-wa-dakaremasen-chapter-49/":
+			_, _ = fmt.Fprint(w, `<script>ts_reader = {"sources":[{"images":["https://img.example/49-1.jpg","https://img.example/49-2.jpg"]}]};</script>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "komikindo", base: server.URL, kind: "mangastream", defaultLanguage: "id"}
+	bookmark := model.Bookmark{Connector: "komikindo", MangaID: "/komik/tada-de-wa-dakaremasen/", Title: "Tada de wa Dakaremasen"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].ID != server.URL+"/tada-de-wa-dakaremasen-chapter-49/" || chapters[0].Title != "Chapter 49" || chapters[0].Language != "id" {
+		t.Fatalf("chapters = %+v", chapters)
+	}
+	pages, err := connector.ListPages(context.Background(), server.Client(), chapters[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0].URL != "https://img.example/49-1.jpg" || pages[1].URL != "https://img.example/49-2.jpg" {
+		t.Fatalf("pages = %+v", pages)
+	}
+}
+
 func TestMangaJarAdapterWalksPaginatedChapterList(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/manga/alpha/chaptersList" {

@@ -169,6 +169,9 @@ func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
 			return true
 		}
 	}
+	if sourceID == "komikindo" && requestedHost == "komiksin.id" {
+		return true
+	}
 	return false
 }
 

@@ -107,17 +107,18 @@ func TestFallbackChapterNumber(t *testing.T) {
 }
 
 func TestNewConnectorsRegisterOnlyVerifiedFallbackRoutes(t *testing.T) {
-	expected := map[string]map[string]string{
+	expected := map[string]map[string]sourceFallbackRoute{
 		"batoto": {
-			"/series/97336/bondage-play":          "4dd06513-2bbb-4e0c-8313-d9e619afdfd2",
-			"/series/33411/love-junkies":          "15e5a10e-f9f6-4e0f-b0fb-b14171b9054d",
-			"/series/26511/the-ruler-of-the-land": "8d522601-dd9c-4f12-8cee-b918c8ae0539",
+			"/series/97336/bondage-play":            {connectorID: "mangadex", mangaID: "4dd06513-2bbb-4e0c-8313-d9e619afdfd2"},
+			"/series/33411/love-junkies":            {connectorID: "mangadex", mangaID: "15e5a10e-f9f6-4e0f-b0fb-b14171b9054d"},
+			"/series/26511/the-ruler-of-the-land":   {connectorID: "mangadex", mangaID: "8d522601-dd9c-4f12-8cee-b918c8ae0539"},
+			"/series/109915/tada-de-wa-dakaremasen": {connectorID: "komikindo", mangaID: "/komik/tada-de-wa-dakaremasen/"},
 		},
 		"mangakakalotfun": {
-			"astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem": "e5b86815-b2f6-4f3e-a5ac-374a9423235f",
+			"astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem": {connectorID: "mangadex", mangaID: "e5b86815-b2f6-4f3e-a5ac-374a9423235f"},
 		},
 		"mangant": {
-			"/manga/boys-abyss-32356": "5439fe65-5b3a-420e-9ef4-27c9bcc49c5a",
+			"/manga/boys-abyss-32356": {connectorID: "mangadex", mangaID: "5439fe65-5b3a-420e-9ef4-27c9bcc49c5a"},
 		},
 	}
 	connectors := NewConnectors()
@@ -130,10 +131,13 @@ func TestNewConnectorsRegisterOnlyVerifiedFallbackRoutes(t *testing.T) {
 			if configured.ID() != sourceID {
 				t.Fatalf("wrapper ID = %q, want %q", configured.ID(), sourceID)
 			}
-			for oldID, alternateID := range expectedRoutes {
+			for oldID, wantRoute := range expectedRoutes {
 				route, ok := configured.routes[oldID]
-				if !ok || route.connectorID != "mangadex" || route.mangaID != alternateID {
-					t.Errorf("route[%q] = %+v, present %v; want mangadex/%s", oldID, route, ok, alternateID)
+				if !ok || route != wantRoute {
+					t.Errorf("route[%q] = %+v, present %v; want %+v", oldID, route, ok, wantRoute)
+				}
+				if _, ok := configured.alternatives[wantRoute.connectorID]; !ok {
+					t.Errorf("alternate connector %q is not registered", wantRoute.connectorID)
 				}
 			}
 			if len(configured.routes) != len(expectedRoutes) {

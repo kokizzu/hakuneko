@@ -87,7 +87,7 @@ func NewConnectors() map[string]Connector {
 		"komikucom":            siteConnector{id: "komikucom", base: "https://komiku.com", kind: "mangastream", defaultLanguage: "id"},
 		"readkomik":            siteConnector{id: "readkomik", base: "https://www.readkomik.com", kind: "mangastream", defaultLanguage: "en"},
 		"cosmicscansid":        siteConnector{id: "cosmicscansid", base: "https://cosmicscans.id", kind: "mangastream", defaultLanguage: "id"},
-		"komikindo":            siteConnector{id: "komikindo", base: "https://komiksin.id", kind: "mangastream", defaultLanguage: "id"},
+		"komikindo":            siteConnector{id: "komikindo", base: "https://komikindo.ch", kind: "mangastream", defaultLanguage: "id"},
 		"komikindoid":          siteConnector{id: "komikindoid", base: "https://komikindo.id", kind: "mangastream", defaultLanguage: "id"},
 		"aquamanga":            siteConnector{id: "aquamanga", base: "https://aquamanga.com", kind: "wordpress", defaultLanguage: "en"},
 		"mangabuddy":           siteConnector{id: "mangabuddy", base: "https://mangabuddy.com", kind: "mangabuddy", defaultLanguage: "en"},
@@ -104,10 +104,14 @@ func NewConnectors() map[string]Connector {
 		"mangaraw":             siteConnector{id: "mangaraw", base: "https://www.mgeko.cc", kind: "mangaraw"},
 		"comick":               comicKConnector{apiURL: "https://api.comick.io", imageBase: "https://meo.comick.pictures"},
 	}
-	connectors["batoto"] = newSourceFallbackConnector("batoto", connectors["batoto"], connectors["mangadex"], map[string]string{
-		"/series/97336/bondage-play":          "4dd06513-2bbb-4e0c-8313-d9e619afdfd2",
-		"/series/33411/love-junkies":          "15e5a10e-f9f6-4e0f-b0fb-b14171b9054d",
-		"/series/26511/the-ruler-of-the-land": "8d522601-dd9c-4f12-8cee-b918c8ae0539",
+	connectors["batoto"] = newSourceFallbackConnectorWithRoutes("batoto", connectors["batoto"], map[string]Connector{
+		"mangadex":  connectors["mangadex"],
+		"komikindo": connectors["komikindo"],
+	}, map[string]sourceFallbackRoute{
+		"/series/97336/bondage-play":            {connectorID: "mangadex", mangaID: "4dd06513-2bbb-4e0c-8313-d9e619afdfd2"},
+		"/series/33411/love-junkies":            {connectorID: "mangadex", mangaID: "15e5a10e-f9f6-4e0f-b0fb-b14171b9054d"},
+		"/series/26511/the-ruler-of-the-land":   {connectorID: "mangadex", mangaID: "8d522601-dd9c-4f12-8cee-b918c8ae0539"},
+		"/series/109915/tada-de-wa-dakaremasen": {connectorID: "komikindo", mangaID: "/komik/tada-de-wa-dakaremasen/"},
 	})
 	connectors["mangakakalotfun"] = newSourceFallbackConnector("mangakakalotfun", connectors["mangakakalotfun"], connectors["mangadex"], map[string]string{
 		"astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem": "e5b86815-b2f6-4f3e-a5ac-374a9423235f",
