@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -48,6 +49,26 @@ func TestAsuraConnectorMigratesLegacySeriesURLsAndReadsChaptersAndPages(t *testi
 	}
 }
 
+type testHTTPHostRewrite struct {
+	host   string
+	target string
+	base   http.RoundTripper
+}
+
+func (transport testHTTPHostRewrite) RoundTrip(request *http.Request) (*http.Response, error) {
+	if normalizeSourceHost(request.URL.Hostname()) == transport.host {
+		target, err := url.Parse(transport.target)
+		if err != nil {
+			return nil, err
+		}
+		request = request.Clone(request.Context())
+		request.URL.Scheme = target.Scheme
+		request.URL.Host = target.Host
+		request.Host = target.Host
+	}
+	return transport.base.RoundTrip(request)
+}
+
 func TestAsuraConnectorUsesCurrentSiteBase(t *testing.T) {
 	connector, ok := NewConnectors()["asurascans"].(siteConnector)
 	if !ok {
@@ -55,6 +76,54 @@ func TestAsuraConnectorUsesCurrentSiteBase(t *testing.T) {
 	}
 	if connector.base != "https://asurascans.com" || connector.kind != "asura" {
 		t.Fatalf("asurascans config = %+v", connector)
+	}
+}
+
+func TestAsuraWornAndTornFallsBackToKomaScansWhenAsuraBlocks(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/comics/worn-and-torn-newbie":
+			http.Error(w, "blocked", http.StatusForbidden)
+		case r.URL.Path == "/en/series/worn-and-torn-newbie" && r.URL.Query().Get("chapters") == "":
+			_, _ = fmt.Fprint(w, `<a data-koma-chapter-navigation="document" href="/en/read/worn-and-torn-newbie/chapter-3">Chapter 3</a><a href="/en/series/worn-and-torn-newbie?chapters=2">2</a>`)
+		case r.URL.Path == "/en/series/worn-and-torn-newbie" && r.URL.Query().Get("chapters") == "2":
+			_, _ = fmt.Fprint(w, `<a data-koma-chapter-navigation="document" href="/en/read/worn-and-torn-newbie/chapter-2">Chapter 2</a><a href="/en/series/worn-and-torn-newbie?chapters=3">3</a>`)
+		case r.URL.Path == "/en/series/worn-and-torn-newbie" && r.URL.Query().Get("chapters") == "3":
+			_, _ = fmt.Fprint(w, `<a data-koma-chapter-navigation="document" href="/en/read/worn-and-torn-newbie/chapter-1">Chapter 1</a>`)
+		case r.URL.Path == "/en/read/worn-and-torn-newbie/chapter-3":
+			_, _ = fmt.Fprint(w, `<img src="/logo.webp"><figure class="reader-media-page"><picture><img src="https://media.komascans.com/chapter-3/page-1.webp"></picture></figure><figure class="reader-media-page"><img src="https://media.komascans.com/chapter-3/page-2.webp"></figure>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	bookmark := model.Bookmark{
+		Connector: "asurascans",
+		MangaID:   "https://www.asurascans.com/comics/worn-and-torn-newbie/",
+		Title:     "Worn and Torn Newbie",
+	}
+	client := &http.Client{Transport: testHTTPHostRewrite{host: "komascans.com", target: server.URL, base: http.DefaultTransport}}
+	chapters, err := asuraChapters(context.Background(), client, server.URL, bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 3 {
+		t.Fatalf("chapters = %+v, want all three paginated KOMA chapters", chapters)
+	}
+	if chapters[0].ID != "https://asurascans.com/comics/worn-and-torn-newbie-ce13e3a9/chapter/3" || chapters[0].Title != "Chapter 3" {
+		t.Fatalf("chapter 1 = %+v, want stable Asura chapter ID and KOMA title", chapters[0])
+	}
+	if chapters[1].ID != "https://asurascans.com/comics/worn-and-torn-newbie-ce13e3a9/chapter/2" || chapters[2].ID != "https://asurascans.com/comics/worn-and-torn-newbie-ce13e3a9/chapter/1" {
+		t.Fatalf("chapter IDs = %+v", []string{chapters[0].ID, chapters[1].ID, chapters[2].ID})
+	}
+
+	pages, err := asuraPages(context.Background(), client, server.URL, chapters[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 || pages[0].URL != "https://media.komascans.com/chapter-3/page-1.webp" || pages[0].Referer != "https://komascans.com/en/read/worn-and-torn-newbie/chapter-3" {
+		t.Fatalf("fallback pages = %+v", pages)
 	}
 }
 

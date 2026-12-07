@@ -32,6 +32,9 @@ func asuraChapters(ctx context.Context, client *http.Client, base string, bookma
 	}
 	doc, err := fetchHTML(ctx, client, mangaURL, base)
 	if err != nil {
+		if isWornAndTornAsuraBookmark(bookmark) {
+			return wornAndTornKomaChapters(ctx, client, bookmark)
+		}
 		return nil, err
 	}
 	mangaSlug := path.Base(strings.TrimRight(mangaURL, "/"))
@@ -64,6 +67,9 @@ func asuraChapters(ctx context.Context, client *http.Client, base string, bookma
 	})
 	chapters = uniqueChapters(chapters)
 	if len(chapters) == 0 {
+		if isWornAndTornAsuraBookmark(bookmark) {
+			return wornAndTornKomaChapters(ctx, client, bookmark)
+		}
 		return nil, errors.New("Asura series page has no chapter links")
 	}
 	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
@@ -72,6 +78,9 @@ func asuraChapters(ctx context.Context, client *http.Client, base string, bookma
 }
 
 func asuraPages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
+	if alternateURL, ok := wornAndTornKomaChapterURL(chapterURL); ok {
+		return komaScansPages(ctx, client, alternateURL)
+	}
 	doc, err := fetchHTML(ctx, client, chapterURL, base)
 	if err != nil {
 		return nil, err

@@ -63,6 +63,7 @@ func NewConnectors() map[string]Connector {
 		"manganel":             siteConnector{id: "manganel", base: "https://www.manganato.gg", kind: "manganel", defaultLanguage: "en"},
 		"mangabat":             siteConnector{id: "mangabat", base: "https://www.mangabats.com", kind: "mangabat", defaultLanguage: "en"},
 		"mangakakalot":         siteConnector{id: "mangakakalot", base: "https://www.mangakakalot.gg", kind: "manganel", defaultLanguage: "en"},
+		"komascans":            siteConnector{id: "komascans", base: "https://komascans.com", kind: "komascans", defaultLanguage: "en"},
 		"isekaiscan":           siteConnector{id: "isekaiscan", base: "https://isekaiscan.to", kind: "wordpress", defaultLanguage: "en"},
 		"manhwasmut":           siteConnector{id: "manhwasmut", base: "https://manhwasmut.com", kind: "flatmanga", defaultLanguage: "en"},
 		"manhuaus":             siteConnector{id: "manhuaus", base: "https://manhuaus.com", kind: "wordpress", defaultLanguage: "en"},
@@ -139,6 +140,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return mangaBatChapters(ctx, client, c.base, bookmark)
 	case "mangahere":
 		return mangaHereChapters(ctx, client, c.base, bookmark)
+	case "komascans":
+		return komaScansChapters(ctx, client, c.base, bookmark)
 	}
 	uri, err := siteURL(c.base, bookmark.MangaID)
 	if err != nil {
@@ -269,6 +272,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		})
 	case "mangakatana":
 		return mangaKatanaPages(ctx, client, chapter.ID)
+	case "komascans":
+		return komaScansPages(ctx, client, chapter.ID)
 	case "mangafreak":
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
 			return node.Type == html.ElementNode && (node.DataAtom == atom.Img || node.DataAtom == atom.Source) && hasAncestorClass(node, "read_image") && (hasClass(node, "mySlides") || hasAncestorClass(node, "mySlides"))

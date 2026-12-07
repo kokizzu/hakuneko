@@ -21,6 +21,7 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 	for id, wantURL := range map[string]string{
 		"mangadex":        "https://mangadex.org",
 		"asurascans":      "https://asurascans.com",
+		"komascans":       "https://komascans.com",
 		"nhentai":         "https://nhentai.net",
 		"comick":          "https://comick.io",
 		"mangakakalotfun": "https://mangahub.io",
@@ -53,6 +54,7 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://asuracomic.net/series/space-cheon-ma-3077", "asurascans", "space cheon ma 3077"},
 		{"https://asurascans.com/comics/the-ultimate-shut-in-ce13e3a9", "asurascans", "the ultimate shut in"},
 		{"https://asurascans.com/comics/murim-login-ce13e3a9", "asurascans", "murim login"},
+		{"https://komascans.com/en/series/worn-and-torn-newbie", "komascans", "worn and torn newbie"},
 		{"https://nhentai.net/g/529925/", "nhentai", "nHentai gallery 529925"},
 		{"https://www.mangahere.cc/manga/example_title/", "mangahere", "example title"},
 		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed"},
