@@ -116,3 +116,19 @@ func TestScanIntervalDefaultAndOverride(t *testing.T) {
 		t.Fatalf("configured scan interval = %s, want 2h", got)
 	}
 }
+
+func TestQueueWorkerEnabledDefaultAndOverride(t *testing.T) {
+	for _, test := range []struct {
+		value string
+		want  bool
+	}{
+		{value: "", want: true},
+		{value: "true", want: true},
+		{value: "false", want: false},
+		{value: " FALSE ", want: false},
+	} {
+		if got := queueWorkerEnabled(test.value); got != test.want {
+			t.Errorf("queueWorkerEnabled(%q) = %v, want %v", test.value, got, test.want)
+		}
+	}
+}

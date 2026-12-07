@@ -1,10 +1,13 @@
 .PHONY: web web-restart web-check inspect-library inspect-cbz audit-cbz-image-types
 
+HAKUNEKO_AUTO_SCAN ?= true
+HAKUNEKO_QUEUE_WORKER ?= true
+
 web: build
-	sh ./scripts/run-web.sh
+	HAKUNEKO_AUTO_SCAN="$(HAKUNEKO_AUTO_SCAN)" HAKUNEKO_QUEUE_WORKER="$(HAKUNEKO_QUEUE_WORKER)" sh ./scripts/run-web.sh
 
 web-restart: build
-	sh ./scripts/restart-web.sh
+	HAKUNEKO_AUTO_SCAN="$(HAKUNEKO_AUTO_SCAN)" HAKUNEKO_QUEUE_WORKER="$(HAKUNEKO_QUEUE_WORKER)" sh ./scripts/restart-web.sh
 
 web-check: build
 	HAKUNEKO_AUTO_SCAN=false HAKUNEKO_ADDR=127.0.0.1:41877 sh ./scripts/run-web.sh

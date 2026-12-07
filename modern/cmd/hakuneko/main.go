@@ -93,12 +93,20 @@ func main() {
 		}
 		go runScanSchedule(context.Background(), scanner, scanInterval())
 	} else {
-		scanner.StartQueueWorker()
+		if queueWorkerEnabled(os.Getenv("HAKUNEKO_QUEUE_WORKER")) {
+			scanner.StartQueueWorker()
+		} else {
+			slog.Info("download queue worker disabled")
+		}
 	}
 	if err := server.App().Listener(listener); err != nil {
 		slog.Error("serve local UI", "error", err)
 		os.Exit(1)
 	}
+}
+
+func queueWorkerEnabled(value string) bool {
+	return !strings.EqualFold(strings.TrimSpace(value), "false")
 }
 
 func listenForUIAndRecover(address string, store *model.Store) (net.Listener, error) {

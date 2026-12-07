@@ -27,6 +27,7 @@ const child = spawn('sh', [runner], {
     ...process.env,
     HAKUNEKO_ADDR: `127.0.0.1:${port}`,
     HAKUNEKO_AUTO_SCAN: 'false',
+    HAKUNEKO_QUEUE_WORKER: 'false',
     HAKUNEKO_DATA_DIR: path.join(tempDir, 'data'),
     HAKUNEKO_LEGACY_BOOKMARKS: legacyBookmarks,
     HAKUNEKO_LEGACY_SETTINGS: settingsPath,
@@ -56,6 +57,7 @@ async function waitForStatus() {
 
 try {
   const { address, status } = await waitForStatus();
+  assert.match(logs, /download queue worker disabled/);
   assert.equal(status.databaseMode, 'go-only');
   assert.equal(status.bookmarks?.bookmarks, 1507);
   assert.equal(status.scannerCoverage?.supported, 1507);

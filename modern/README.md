@@ -22,6 +22,8 @@ To inspect a Telegram or HTML link export before importing it, run `make plan-bo
 
 The download directory defaults to the legacy setting or `~/Documents/Mangas`. Set `HAKUNEKO_DOWNLOAD_DIR` to override it, including when no legacy settings file exists. Set `HAKUNEKO_SCAN_INTERVAL` to a duration of at least `1h` to change the recurring interval. Set `HAKUNEKO_AUTO_SCAN=false` to disable automatic scans.
 
+For queue maintenance, `make web-restart HAKUNEKO_AUTO_SCAN=false HAKUNEKO_QUEUE_WORKER=false` starts the UI without scanning or starting downloads. The queue worker defaults to enabled when automatic scanning is disabled; normal starts keep both automatic scanning and the worker enabled.
+
 ## Build, test, and run
 
 From this directory:
