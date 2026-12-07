@@ -1,6 +1,7 @@
 import esbuild from 'esbuild';
 import sveltePlugin from 'esbuild-svelte';
-import { cp, mkdir, readdir, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,12 +22,26 @@ await esbuild.build({
   plugins: [sveltePlugin()],
   sourcemap: true,
 });
-for (const page of pages) {
-  await cp(join(source, 'pages', `${page}.html`), join(output, `${page}.html`));
-}
 await cp(join(source, 'app.css'), join(output, 'assets', 'app.css'));
 try {
   for (const entry of await readdir(join(source, 'assets'))) {
     await cp(join(source, 'assets', entry), join(output, 'assets', entry), { recursive: true });
   }
 } catch {}
+
+const assetHash = createHash('sha256');
+for (const asset of [...pages.map((page) => `${page}.js`), 'app.css']) {
+  assetHash.update(asset).update(await readFile(join(output, 'assets', asset)));
+}
+const assetVersion = assetHash.digest('hex').slice(0, 12);
+
+for (const page of pages) {
+  // Version stable asset paths by their content so browsers cannot keep running
+  // an older frontend against a newer API after a rebuild.
+  const sourceHTML = await readFile(join(source, 'pages', `${page}.html`), 'utf8');
+  const entry = `/assets/${page}.js`;
+  const html = sourceHTML
+    .replaceAll(`${entry}"`, `${entry}?v=${assetVersion}"`)
+    .replaceAll('/assets/app.css"', `/assets/app.css?v=${assetVersion}"`);
+  await writeFile(join(output, `${page}.html`), html);
+}

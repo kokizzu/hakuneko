@@ -9,6 +9,7 @@ const temporary = await mkdtemp(path.join(os.tmpdir(), 'hakuneko-live-pages-'));
 let browserProcess;
 let socket;
 let browserLog = '';
+let activePageLabel = '';
 
 async function chromiumPath() {
   for (const name of ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']) {
@@ -71,19 +72,39 @@ try {
   let nextID = 0;
   const pending = new Map();
   const errors = [];
+  const requestOwners = new Map();
+  const completedPaths = new Set();
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data.toString());
     if (!message.id) {
+      if (message.method === 'Network.requestWillBeSent') {
+        try {
+          requestOwners.set(message.params.requestId, {
+            label: activePageLabel,
+            path: new URL(message.params.request.url).pathname,
+          });
+        } catch {}
+      }
+      if (message.method === 'Network.loadingFinished') {
+        const owner = requestOwners.get(message.params.requestId);
+        if (owner?.label === activePageLabel) completedPaths.add(owner.path);
+        requestOwners.delete(message.params.requestId);
+      }
       if (message.method === 'Runtime.exceptionThrown') {
         const details = message.params.exceptionDetails;
         const description = details.exception?.description || details.exception?.value || details.text || 'JavaScript exception';
         const location = details.url ? ` at ${details.url}:${details.lineNumber ?? 0}:${details.columnNumber ?? 0}` : '';
-        errors.push(`${description}${location}`.slice(0, 1000));
+        errors.push({ label: activePageLabel, message: `${description}${location}`.slice(0, 1000) });
       }
       if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') {
-        errors.push(message.params.args.map((arg) => arg.value ?? arg.description ?? '').filter(Boolean).join(' ').slice(0, 400) || 'console.error');
+        errors.push({ label: activePageLabel, message: message.params.args.map((arg) => arg.value ?? arg.description ?? '').filter(Boolean).join(' ').slice(0, 400) || 'console.error' });
       }
-      if (message.method === 'Network.loadingFailed') errors.push(`request failed: ${message.params.errorText}`);
+      if (message.method === 'Network.loadingFailed') {
+        const owner = requestOwners.get(message.params.requestId);
+        if (owner?.label === activePageLabel) completedPaths.add(owner.path);
+        requestOwners.delete(message.params.requestId);
+        errors.push({ label: activePageLabel, message: `request failed: ${message.params.errorText}` });
+      }
       return;
     }
     const waiting = pending.get(message.id);
@@ -107,14 +128,15 @@ try {
   await command('Runtime.enable');
   await command('Page.enable');
   const pages = [
-    { route: '/', label: 'overview', ready: (body) => body.includes('Overview') },
-    { route: '/bookmarks.html', label: 'bookmarks', ready: (body) => body.includes('Showing') && !body.includes('Loading bookmarks…') },
-    { route: '/settings.html', label: 'settings', ready: (body) => body.includes('Database size and table rows') },
-    { route: '/manga.html', label: 'manga', ready: (body) => body.length > 80 },
-    { route: '/reader.html', label: 'reader', ready: (body) => body.length > 80 },
+    { route: '/', label: 'overview', api: ['/api/status', '/api/queue'], ready: (body) => body.includes('Overview') },
+    { route: '/bookmarks.html', label: 'bookmarks', api: ['/api/status', '/api/sources', '/api/bookmarks'], ready: (body) => body.includes('Showing') && !body.includes('Loading bookmarks…') },
+    { route: '/settings.html', label: 'settings', api: ['/api/status', '/api/settings', '/api/database/usage'], ready: (body) => body.includes('Database size and table rows') },
+    { route: '/manga.html', label: 'manga', api: ['/api/manga/chapters'], ready: (body) => body.length > 80 },
+    { route: '/reader.html', label: 'reader', api: ['/api/reader/pages'], ready: (body) => body.length > 80 },
   ];
   for (const page of pages) {
-    const pageErrorsBefore = errors.length;
+    activePageLabel = page.label;
+    completedPaths.clear();
     await command('Page.navigate', { url: new URL(page.route, baseURL).toString() });
     let body;
     try {
@@ -132,11 +154,20 @@ try {
           alertCount: document.querySelectorAll('#app [role="alert"]').length,
         };
       })()`);
-      throw new Error(`${error.message} DOM=${JSON.stringify(diagnostic)} browserErrors=${JSON.stringify(errors.slice(pageErrorsBefore))}`);
+      const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
+      throw new Error(`${error.message} DOM=${JSON.stringify(diagnostic)} browserErrors=${JSON.stringify(pageErrors)}`);
     }
+    try {
+      await waitUntil(async () => [...completedPaths], (paths) => page.api.every((apiPath) => paths.includes(apiPath)), `${page.label} API responses`);
+    } catch (error) {
+      const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
+      throw new Error(`${error.message} completedAPI=${JSON.stringify([...completedPaths])} browserErrors=${JSON.stringify(pageErrors)}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    body = await evaluate('document.body?.innerText || ""');
     const mounted = await evaluate('Boolean(document.querySelector("#app")?.children.length)');
     assert.ok(mounted, `${page.label} page mounted its application view`);
-    const pageErrors = errors.slice(pageErrorsBefore);
+    const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
     assert.deepEqual(pageErrors, [], `${page.label} page has no JavaScript or resource errors`);
     process.stdout.write(`${page.label}: rendered (${body.length} characters), no browser errors\n`);
   }

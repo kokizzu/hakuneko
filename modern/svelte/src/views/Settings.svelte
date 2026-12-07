@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
+  import { normalizeStatusPayload } from '../lib/api-compat.js';
 
   let status = null;
   let loading = true;
@@ -22,7 +23,7 @@
     try {
       const response = await fetch('/api/status');
       if (!response.ok) throw new Error(`Status request failed (${response.status})`);
-      status = await response.json();
+      status = normalizeStatusPayload(await response.json());
       const settingsResponse = await fetch('/api/settings');
       if (!settingsResponse.ok) throw new Error(`Settings request failed (${settingsResponse.status})`);
       const settings = await settingsResponse.json();

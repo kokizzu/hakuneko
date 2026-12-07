@@ -3,6 +3,7 @@
   import Navigation from './Navigation.svelte';
   import ConnectorHealth from './ConnectorHealth.svelte';
   import { migrateBookmarkViewState, readBookmarkViewState, saveBookmarkViewState } from '../lib/bookmark-state.js';
+  import { normalizeBookmarkPage, normalizeStatusPayload } from '../lib/api-compat.js';
 
   let rows = [];
   let sources = [];
@@ -60,7 +61,7 @@
   async function loadSources() {
     const response = await fetchWithTimeout('/api/status');
     if (!response.ok) throw new Error(`Source status request failed (${response.status})`);
-    const status = await response.json();
+    const status = normalizeStatusPayload(await response.json());
     sources = status.bookmarks.byConnector || [];
     connectorOutcomes = status.connectorOutcomes || [];
   }
@@ -259,7 +260,7 @@
       const params = new URLSearchParams({ page: String(page), limit: String(limit), q: query, connector, sort: sortKey, direction: sortDirection, downloaded: downloadedFilter });
       const response = await fetchWithTimeout(`/api/bookmarks?${params}`);
       if (!response.ok) throw new Error(`Bookmark request failed (${response.status})`);
-      const result = await response.json();
+      const result = normalizeBookmarkPage(await response.json());
       rows = result.items;
       total = result.total;
       page = result.page;

@@ -3,6 +3,7 @@
   import Navigation from './Navigation.svelte';
   import ConnectorHealth from './ConnectorHealth.svelte';
   import { bookmarkViewHref } from '../lib/bookmark-state.js';
+  import { normalizeQueuePayload, normalizeStatusPayload } from '../lib/api-compat.js';
 
   let status = null;
   let error = '';
@@ -98,7 +99,7 @@
         } catch {}
         throw new Error(message || `Status request failed (${response.status})`);
       }
-      status = await response.json();
+      status = normalizeStatusPayload(await response.json());
       if (statusError) {
         statusSuccessesAfterError++;
         if (statusSuccessesAfterError >= 2) statusError = '';
@@ -129,7 +130,7 @@
         clearTimeout(timeout);
       }
       if (!response.ok) throw new Error(`Queue request failed (${response.status})`);
-      const result = await response.json();
+      const result = normalizeQueuePayload(await response.json());
       if (requestID !== queueRequestID) return;
       queueItems = result.items || [];
       queueTotal = result.total || 0;
