@@ -25,14 +25,14 @@ https://www.mangahere.cc/manga/example/
 	if plan.Stats.UniqueURLs != 9 {
 		t.Fatalf("unique URLs = %d, want 9", plan.Stats.UniqueURLs)
 	}
-	if plan.Stats.SupportedTitles != 2 {
-		t.Fatalf("supported titles = %d, want 2", plan.Stats.SupportedTitles)
+	if plan.Stats.SupportedTitles != 3 {
+		t.Fatalf("supported titles = %d, want 3", plan.Stats.SupportedTitles)
 	}
 	if plan.Stats.ChapterLinks != 3 {
 		t.Fatalf("chapter links = %d, want 3", plan.Stats.ChapterLinks)
 	}
-	if plan.Stats.UnsupportedManga != 1 {
-		t.Fatalf("unsupported manga links = %d, want 1", plan.Stats.UnsupportedManga)
+	if plan.Stats.UnsupportedManga != 0 {
+		t.Fatalf("unsupported manga links = %d, want 0", plan.Stats.UnsupportedManga)
 	}
 	if plan.Stats.OtherLinks != 3 {
 		t.Fatalf("other links = %d, want 3", plan.Stats.OtherLinks)
@@ -43,8 +43,8 @@ https://www.mangahere.cc/manga/example/
 	if got := plan.SupportedTitles[1].Connector; got != "mangahere" {
 		t.Fatalf("second supported connector = %q, want mangahere", got)
 	}
-	if got := plan.UnsupportedManga[0].Host; got != "manganelo.com" {
-		t.Fatalf("unsupported manga host = %q, want manganelo.com", got)
+	if got := plan.SupportedTitles[2].Connector; got != "manganel" {
+		t.Fatalf("third supported connector = %q, want manganel", got)
 	}
 	if got := plan.ChapterLinks[2].Host; got != "xbato.com" {
 		t.Fatalf("third chapter host = %q, want xbato.com", got)

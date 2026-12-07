@@ -147,6 +147,7 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 			return model.Bookmark{}, errors.New("manga URL does not contain a title")
 		}
 		parsed.Fragment = ""
+		canonicalizeSourceAlias(source.ID, base, parsed)
 		return model.Bookmark{
 			Connector:     source.ID,
 			ConnectorName: source.Name,
@@ -176,7 +177,32 @@ func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
 	if sourceID == "komikindo" && requestedHost == "komiksin.id" {
 		return true
 	}
+	switch sourceID {
+	case "isekaiscan":
+		return requestedHost == "isekaiscan.com"
+	case "manganel":
+		return requestedHost == "manganelo.com" || requestedHost == "readmanganato.com"
+	case "mangakakalot":
+		return requestedHost == "mangakakalots.com"
+	}
 	return false
+}
+
+func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
+	host := normalizeSourceHost(requested.Hostname())
+	canonicalize := false
+	switch sourceID {
+	case "isekaiscan":
+		canonicalize = host == "isekaiscan.com"
+	case "manganel":
+		canonicalize = host == "manganelo.com" || host == "readmanganato.com"
+	case "mangakakalot":
+		canonicalize = host == "mangakakalots.com"
+	}
+	if canonicalize {
+		requested.Scheme = base.Scheme
+		requested.Host = base.Host
+	}
 }
 
 func trimAsuraSlugSuffix(title string) string {

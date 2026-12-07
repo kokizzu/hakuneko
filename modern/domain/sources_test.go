@@ -50,16 +50,21 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		url       string
 		connector string
 		title     string
+		mangaID   string
 	}{
-		{"https://asuracomic.net/series/space-cheon-ma-3077", "asurascans", "space cheon ma 3077"},
-		{"https://asurascans.com/comics/the-ultimate-shut-in-ce13e3a9", "asurascans", "the ultimate shut in"},
-		{"https://asurascans.com/comics/murim-login-ce13e3a9", "asurascans", "murim login"},
-		{"https://komascans.com/en/series/worn-and-torn-newbie", "komascans", "worn and torn newbie"},
-		{"https://nhentai.net/g/529925/", "nhentai", "nHentai gallery 529925"},
-		{"https://www.mangahere.cc/manga/example_title/", "mangahere", "example title"},
-		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed"},
-		{"https://mangahub.io/manga/a-title", "mangakakalotfun", "a title"},
-		{"https://komikindo.ch/komik/tada-de-wa-dakaremasen/", "komikindo", "tada de wa dakaremasen"},
+		{"https://asuracomic.net/series/space-cheon-ma-3077", "asurascans", "space cheon ma 3077", ""},
+		{"https://asurascans.com/comics/the-ultimate-shut-in-ce13e3a9", "asurascans", "the ultimate shut in", ""},
+		{"https://asurascans.com/comics/murim-login-ce13e3a9", "asurascans", "murim login", ""},
+		{"https://isekaiscan.com/manga/damn-reincarnation/", "isekaiscan", "damn reincarnation", "https://isekaiscan.to/manga/damn-reincarnation/"},
+		{"https://manganelo.com/manga/isekai_ojisan", "manganel", "isekai ojisan", "https://www.manganato.gg/manga/isekai_ojisan"},
+		{"https://mangakakalots.com/manga/solo-leveling", "mangakakalot", "solo leveling", "https://www.mangakakalot.gg/manga/solo-leveling"},
+		{"https://readmanganato.com/manga/example", "manganel", "example", "https://www.manganato.gg/manga/example"},
+		{"https://komascans.com/en/series/worn-and-torn-newbie", "komascans", "worn and torn newbie", ""},
+		{"https://nhentai.net/g/529925/", "nhentai", "nHentai gallery 529925", ""},
+		{"https://www.mangahere.cc/manga/example_title/", "mangahere", "example title", ""},
+		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed", ""},
+		{"https://mangahub.io/manga/a-title", "mangakakalotfun", "a title", ""},
+		{"https://komikindo.ch/komik/tada-de-wa-dakaremasen/", "komikindo", "tada de wa dakaremasen", ""},
 	}
 	for _, test := range cases {
 		t.Run(test.connector, func(t *testing.T) {
@@ -67,8 +72,12 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if bookmark.Connector != test.connector || !strings.EqualFold(bookmark.Title, test.title) || bookmark.MangaID != test.url {
-				t.Fatalf("bookmark = %+v; want connector=%q title=%q url=%q", bookmark, test.connector, test.title, test.url)
+			wantMangaID := test.mangaID
+			if wantMangaID == "" {
+				wantMangaID = test.url
+			}
+			if bookmark.Connector != test.connector || !strings.EqualFold(bookmark.Title, test.title) || bookmark.MangaID != wantMangaID {
+				t.Fatalf("bookmark = %+v; want connector=%q title=%q url=%q", bookmark, test.connector, test.title, wantMangaID)
 			}
 		})
 	}
