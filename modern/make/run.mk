@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz audit-cbz-image-types
+.PHONY: web web-restart web-check inspect-library inspect-cbz audit-cbz-image-types repair-cbz-plan repair-cbz-apply
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -21,6 +21,15 @@ inspect-cbz:
 CBZ_AUDIT_REPORT ?=
 audit-cbz-image-types:
 	sh ./scripts/audit-cbz-image-types.sh "$(CBZ_AUDIT_REPORT)"
+
+REPAIR_PLAN ?=
+DOWNLOAD_ROOT ?=
+REPAIR_BACKUP_DIR ?=
+repair-cbz-plan:
+	go run ./cmd/repair-cbz --plan "$(REPAIR_PLAN)" --root "$(DOWNLOAD_ROOT)"
+
+repair-cbz-apply:
+	go run ./cmd/repair-cbz --plan "$(REPAIR_PLAN)" --root "$(DOWNLOAD_ROOT)" --backup "$(REPAIR_BACKUP_DIR)" --apply
 
 .PHONY: refresh-nhentai-metadata refresh-nhentai-metadata-apply backfill-page-counts backfill-page-counts-apply
 refresh-nhentai-metadata:
