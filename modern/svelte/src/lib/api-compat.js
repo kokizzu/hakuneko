@@ -12,6 +12,12 @@ function number(value, fallback = 0) {
   return Number.isFinite(result) ? result : fallback;
 }
 
+function optionalNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const result = Number(value);
+  return Number.isFinite(result) ? result : null;
+}
+
 function text(value, fallback = '') {
   return typeof value === 'string' ? value : fallback;
 }
@@ -98,17 +104,18 @@ export function normalizeStatusPayload(payload) {
 
 function normalizeBookmarkRow(row) {
   const item = record(row);
+  const connector = text(item.connector);
   return {
     ...item,
-    connector: text(item.connector),
+    connector,
     connectorName: text(item.connectorName),
     mangaId: text(item.mangaId),
     title: text(item.title),
     tags: list(item.tags),
     downloadedChapters: number(item.downloadedChapters),
-    knownChapters: number(item.knownChapters),
-    downloadedPages: number(item.downloadedPages),
-    pendingPageCounts: number(item.pendingPageCounts),
+    knownChapters: connector === 'nhentai' ? 1 : optionalNumber(item.knownChapters),
+    downloadedPages: optionalNumber(item.downloadedPages),
+    pendingPageCounts: optionalNumber(item.pendingPageCounts),
     downloadedBytes: number(item.downloadedBytes),
     lastReadPage: number(item.lastReadPage),
   };

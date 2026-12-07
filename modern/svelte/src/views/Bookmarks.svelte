@@ -506,8 +506,8 @@
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>
               <td class="sourceIdCell"><code>{row.mangaId}</code></td>
               <td class="usageCell">
-                <span>{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters</span>
-                {#if row.downloadedChapters}<small class="downloadedPageCount">{(row.downloadedPages || 0).toLocaleString()} pages{#if row.pageCountsReady === false} · {Number(row.pendingPageCounts || 0).toLocaleString()} page counts pending{/if}</small>{/if}
+                <span>{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters !== null && row.knownChapters > 0} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters</span>
+                {#if row.downloadedChapters}<small class="downloadedPageCount">{#if row.downloadedPages === null}Page count unavailable{:else}{row.downloadedPages.toLocaleString()} pages{/if}{#if row.pageCountsReady === false} · {#if row.pendingPageCounts === null}page counts pending{:else}{row.pendingPageCounts.toLocaleString()} page counts pending{/if}{/if}</small>{/if}
               </td>
               <td class="usageCell">{formatBytes(row.downloadedBytes)}</td>
               <td class="dateCell">{formatDateTime(row.lastDownloadedAt) || '—'}</td>

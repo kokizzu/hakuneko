@@ -361,6 +361,15 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 		}
 		key := downloadUsageKey(item.Connector, item.MangaID)
 		item.KnownChapters = knownCounts[key]
+		if item.Connector == "nhentai" {
+			// The gallery itself defines its single chapter even when an older
+			// bookmark has no cached chapter-list row. A verified local file is
+			// enough to count that one-shot as fully downloaded.
+			item.KnownChapters = 1
+			if item.DownloadedChapters > 0 {
+				matchedCounts[key] = 1
+			}
+		}
 		item.FullyDownloaded = isFullyDownloaded(item.KnownChapters, matchedCounts[key], diskUsage.DownloadedReady)
 		if item.Connector == "nhentai" && item.LastReadChapter != "" {
 			item.LastReadChapter = "Oneshot"

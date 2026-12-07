@@ -38,20 +38,26 @@ test('malformed status sections normalize without throwing and preserve explicit
   assert.deepEqual(status.connectorOutcomes, []);
 });
 
-test('bookmark pages normalize absent page-count fields without hiding the rest of each row', () => {
+test('bookmark pages keep absent counts unknown and enforce the nHentai one-shot total', () => {
   const result = normalizeBookmarkPage({
-    items: [{ connector: 'nhentai', mangaId: 'https://nhentai.net/g/1/', title: 'Example' }],
-    total: 1,
+    items: [
+      { connector: 'nhentai', mangaId: 'https://nhentai.net/g/1/', title: 'Example', downloadedChapters: 1, pageCountsReady: false },
+      { connector: 'mangadex', mangaId: 'other', title: 'Unknown counts' },
+    ],
+    total: 2,
     page: 1,
   });
 
   assert.equal(result.downloadedReady, true, 'legacy responses do not trigger endless readiness polling');
   assert.equal(result.items[0].title, 'Example');
-  assert.equal(result.items[0].downloadedChapters, 0);
-  assert.equal(result.items[0].downloadedPages, 0);
-  assert.equal(result.items[0].pendingPageCounts, 0);
+  assert.equal(result.items[0].downloadedChapters, 1);
+  assert.equal(result.items[0].knownChapters, 1, 'nHentai galleries have one one-shot chapter even when the old API omits the total');
+  assert.equal(result.items[0].downloadedPages, null, 'an absent page count is not a real zero');
+  assert.equal(result.items[0].pendingPageCounts, null, 'an absent pending count remains unknown');
   assert.equal(result.items[0].downloadedBytes, 0);
   assert.deepEqual(result.items[0].tags, []);
+  assert.equal(result.items[1].knownChapters, null);
+  assert.equal(result.items[1].downloadedPages, null);
 });
 
 test('queue responses normalize missing counts and connector summaries', () => {
