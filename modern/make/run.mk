@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz
+.PHONY: web web-restart web-check inspect-library inspect-cbz audit-cbz-image-types
 
 web: build
 	sh ./scripts/run-web.sh
@@ -14,6 +14,10 @@ inspect-library:
 
 inspect-cbz:
 	sh ./scripts/inspect-cbz.sh "$(ARCHIVE)" "$(ENTRY)" "$(PATTERN)"
+
+CBZ_AUDIT_REPORT ?=
+audit-cbz-image-types:
+	sh ./scripts/audit-cbz-image-types.sh "$(CBZ_AUDIT_REPORT)"
 
 .PHONY: refresh-nhentai-metadata refresh-nhentai-metadata-apply backfill-page-counts backfill-page-counts-apply
 refresh-nhentai-metadata:
