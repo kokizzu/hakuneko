@@ -982,7 +982,7 @@ func (s *Scanner) queueChapter(ctx context.Context, bookmark model.Bookmark, cha
 	if err != nil {
 		return fmt.Errorf("read chapter state: %w", err)
 	}
-	if found && (state == "queued" || state == "downloading") {
+	if found && (state == "queued" || state == "downloading" || state == "skipped") {
 		return nil
 	}
 	usable, err := s.hasUsableDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey, path)

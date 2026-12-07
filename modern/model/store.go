@@ -1179,7 +1179,7 @@ ORDER BY count(*) DESC,connector,error`)
 }
 
 func (s *Store) ListChapterQueueStates(ctx context.Context, connector, mangaID string) (map[string]ChapterQueueState, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT chapter_id,state,error FROM chapters WHERE connector=? AND manga_id=? AND state IN ('queued','downloading','error')`, connector, mangaID)
+	rows, err := s.db.QueryContext(ctx, `SELECT chapter_id,state,error FROM chapters WHERE connector=? AND manga_id=? AND state IN ('queued','downloading','error','skipped')`, connector, mangaID)
 	if err != nil {
 		return nil, err
 	}

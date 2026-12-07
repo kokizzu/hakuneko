@@ -372,7 +372,7 @@
                       <span class="chapterTitleText">{chapter.title}</span>
                     {/if}
                     <span class="chapterAvailability {chapter.downloaded ? 'downloaded' : chapter.queueState || (chapter.downloadable ? 'available' : 'cached')}" title={chapter.queueError || ''}>
-                      {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.downloadable ? 'Available' : 'Cached'}
+                      {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.queueState === 'skipped' ? 'Skipped' : chapter.downloadable ? 'Available' : 'Cached'}
                     </span>
                     {#if chapter.downloaded && chapter.pageCount}<span class="chapterAvailability pageCount">{chapter.pageCount.toLocaleString()} pages</span>{/if}
                     {#if isLastRead(chapter)}<a class="chapterAvailability lastRead" class:finished={lastReadMarker.status === 'read'} class:started={lastReadMarker.status !== 'read'} href={chapterReaderURL(chapter)}>{lastReadMarker.status === 'read' ? 'Finished' : lastReadMarker.page > 0 ? `Started · page ${lastReadMarker.page}` : 'Started'}</a>{/if}

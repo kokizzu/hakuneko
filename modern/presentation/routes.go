@@ -50,6 +50,7 @@ func (s *Server) App() *fiber.App {
 	app.Get("/api/database/usage", s.getDatabaseUsage)
 	app.Get("/api/queue", s.getQueue)
 	app.Post("/api/queue/retry", s.retryQueueItem)
+	app.Post("/api/queue/skip", s.skipQueueItems)
 	app.Get("/api/settings", s.getSettings)
 	app.Put("/api/settings", s.updateSettings)
 	app.Get("/api/bookmarks", s.getBookmarks)
