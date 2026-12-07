@@ -60,6 +60,32 @@ test('empty Asura titles with numeric legacy IDs match their alternate titles', 
   }]);
 });
 
+test('empty faulty bookmarks recognize known source title variants', () => {
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'asurascans', outcome: 'error', count: 861 }],
+    bookmarks: [
+      { connector: 'asurascans', mangaId: 'broken-30-years', title: '30 years since the prologue', downloadedChapters: 0 },
+      { connector: 'komascans', mangaId: 'working-30-years', title: '30 years have passed since the prologue', downloadedChapters: 0 },
+      { connector: 'asurascans', mangaId: 'broken-i-killed', title: '9331846205 i killed an academy player', downloadedChapters: 0 },
+      { connector: 'komiku', mangaId: 'working-i-killed', title: 'Komik I Killed An Academy Player', downloadedChapters: 144 },
+      { connector: 'asurascans', mangaId: 'broken-pick-me-up', title: '9331846205 pick me up infinite gacha', downloadedChapters: 0 },
+      { connector: '1stkissmanhua', mangaId: 'working-pick-me-up', title: 'Pick Me Up', downloadedChapters: 32 },
+      { connector: 'asurascans', mangaId: 'broken-return-1', title: 'return of the disaster class hero', downloadedChapters: 0 },
+      { connector: 'asurascans', mangaId: 'broken-return-2', title: 'Return of the Disaster-Class Hero', downloadedChapters: 0 },
+      { connector: 'xcomic', mangaId: 'working-return', title: 'The Return Of The Disaster-Class Hero', downloadedChapters: 73 },
+    ],
+  });
+
+  assert.deepEqual(plan.removeDuplicates.map(({ mangaId }) => mangaId).sort(), [
+    'broken-30-years',
+    'broken-i-killed',
+    'broken-pick-me-up',
+    'broken-return-1',
+    'broken-return-2',
+  ]);
+  assert.deepEqual(plan.findAlternates, []);
+});
+
 test('does not delete a title when every matching alternate is also faulty and empty', () => {
   const plan = buildFaultyConnectorPlan({
     outcomes: [

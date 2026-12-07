@@ -17,10 +17,18 @@ export function normalizeMangaTitle(value) {
 
 function normalizeBookmarkTitle(bookmark) {
   let title = String(bookmark?.title ?? '');
-  if (String(bookmark?.connector ?? '').trim().toLowerCase() === 'asurascans') {
+  const connector = String(bookmark?.connector ?? '').trim().toLowerCase();
+  if (connector === 'asurascans') {
     title = title.replace(/^\d{10}\s+/, '');
   }
-  return normalizeMangaTitle(title);
+  if (connector === 'komiku') title = title.replace(/^komik\s+/i, '');
+  const normalized = normalizeMangaTitle(title);
+  const aliases = {
+    '30 years since the prologue': '30 years have passed since the prologue',
+    'pick me up infinite gacha': 'pick me up',
+    'the return of the disaster class hero': 'return of the disaster class hero',
+  };
+  return aliases[normalized] ?? normalized;
 }
 
 export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = errorThreshold }) {
