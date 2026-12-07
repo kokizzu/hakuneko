@@ -202,6 +202,115 @@ func TestScannerQueuesSelectedChaptersAndPreviewsLivePages(t *testing.T) {
 	}
 }
 
+func TestQueueMangaChaptersRequeuesDownloadedRowsWithNoImagePages(t *testing.T) {
+	for _, archiveKind := range []string{"invalid zip", "valid zip without image pages"} {
+		t.Run(archiveKind, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			store, err := model.Open(filepath.Join(root, "library.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+			if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+				t.Fatal(err)
+			}
+			brokenPath := filepath.Join(root, "broken.cbz")
+			if archiveKind == "invalid zip" {
+				if err := os.WriteFile(brokenPath, []byte("not a zip archive"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				file, err := os.Create(brokenPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				archive := zip.NewWriter(file)
+				entry, err := archive.Create("0001.ehtml")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := entry.Write([]byte("<html>challenge</html>")); err != nil {
+					t.Fatal(err)
+				}
+				if err := archive.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := file.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			titleKey := ChapterTitleKey("Chapter 1", "en")
+			if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+				Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: "Chapter 1", Path: brokenPath,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", "Chapter 1", "en", "downloaded", brokenPath, ""); err != nil {
+				t.Fatal(err)
+			}
+			chapters := []Chapter{{ID: "chapter-1", Title: "Chapter 1", Language: "en"}}
+			scanner := NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+			scanner.connectors = map[string]Connector{"fixture": fixtureConnector{chapters: &chapters}}
+
+			queued, err := scanner.QueueMangaChapters(ctx, bookmark, []string{"chapter-1"})
+			if err != nil || queued != 1 {
+				t.Fatalf("QueueMangaChapters() = %d, %v; want the unusable archive queued for replacement", queued, err)
+			}
+			state, _, found, err := store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", "en")
+			if err != nil || !found || state != "queued" {
+				t.Fatalf("chapter state = %q, found %v, err %v; want queued", state, found, err)
+			}
+		})
+	}
+}
+
+func TestScannerReplacesInvalidDownloadedArchive(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(root, "downloads", "Alpha", "Chapter 1.cbz")
+	if err := os.MkdirAll(filepath.Dir(output), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(output, []byte("not a zip archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	titleKey := ChapterTitleKey("Chapter 1", "en")
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: "Chapter 1", Path: output,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("replacement image data"))
+	}))
+	defer pageServer.Close()
+	chapter := Chapter{ID: "chapter-1", Title: "Chapter 1", Language: "en"}
+	scanner := NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	if err := scanner.downloadChapter(ctx, fixtureConnector{pageURL: pageServer.URL + "/page.jpg"}, bookmark, chapter, titleKey); err != nil {
+		t.Fatalf("downloadChapter() replacing invalid archive: %v", err)
+	}
+	pageCount, err := CountCBZPages(output)
+	if err != nil || pageCount != 1 {
+		t.Fatalf("replacement archive pages = %d, err %v; want one image page", pageCount, err)
+	}
+	downloaded, err := store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+	if err != nil || downloaded.PageCount != 1 {
+		t.Fatalf("downloaded chapter metadata = %+v, err %v; want page count 1", downloaded, err)
+	}
+}
+
 func TestScannerQueuesNHentaiChapterWithUnknownLanguageFromEnglishTag(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))

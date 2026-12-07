@@ -69,6 +69,63 @@ func TestApplyPageCountBackfillReportsMissingArchive(t *testing.T) {
 	}
 }
 
+func TestInspectPageCountBackfillSeparatesImageArchivesFromInvalidArchives(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{{Connector: "fixture", MangaID: "manga-1", Title: "Fixture Manga"}}); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	validPath := filepath.Join(root, "valid.cbz")
+	writePageCountTestArchive(t, validPath)
+	htmlPath := filepath.Join(root, "html.cbz")
+	htmlFile, err := os.Create(htmlPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlArchive := zip.NewWriter(htmlFile)
+	htmlEntry, err := htmlArchive.Create("0001.ehtml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := htmlEntry.Write([]byte("<!doctype html><html><body>blocked</body></html>")); err != nil {
+		t.Fatal(err)
+	}
+	if err := htmlArchive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := htmlFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	invalidPath := filepath.Join(root, "invalid.cbz")
+	if err := os.WriteFile(invalidPath, []byte("not a zip archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for index, path := range []string{validPath, htmlPath, invalidPath} {
+		if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+			Connector: "fixture", MangaID: "manga-1", TitleKey: string(rune('a' + index)), Title: "Chapter", Path: path,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := store.ListDownloadedChapterFiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	report := inspectPageCountBackfill(files, domain.CountCBZPages)
+	if report.PageCountsMissing != 3 || report.PageCountsRepairable != 1 || report.Failed != 2 || report.MissingFiles != 0 {
+		t.Fatalf("audit report = %+v; want one repairable archive and two invalid archives", report)
+	}
+	if len(report.Errors) != 2 || report.TotalPages != 2 {
+		t.Fatalf("audit errors/pages = %d / %d; want two archive diagnostics and two pages", len(report.Errors), report.TotalPages)
+	}
+}
+
 func writePageCountTestArchive(t *testing.T, path string) {
 	t.Helper()
 	file, err := os.Create(path)

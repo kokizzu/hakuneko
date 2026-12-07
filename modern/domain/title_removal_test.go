@@ -189,3 +189,58 @@ func TestDeleteDownloadsOnlyKeepsBookmarkAndAllowsAutomaticRedownload(t *testing
 		t.Fatalf("bookmark should remain eligible for future downloads: %v", err)
 	}
 }
+
+func TestBookmarkRemovalDoesNotWaitForDownloadOfDifferentTitle(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmarks := []model.Bookmark{
+		{Connector: "fixture", MangaID: "active", Title: "Active download"},
+		{Connector: "fixture", MangaID: "target", Title: "Removal target"},
+	}
+	if _, err := store.AddBookmarks(ctx, bookmarks); err != nil {
+		t.Fatal(err)
+	}
+
+	scanner := NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	started := make(chan string, 1)
+	pageRelease := make(chan struct{})
+	connector := parallelQueueFixtureConnector{id: "fixture", started: started, release: pageRelease}
+	downloadContext, cancelDownload := context.WithCancel(ctx)
+	defer cancelDownload()
+	downloadDone := make(chan error, 1)
+	go func() {
+		downloadDone <- scanner.downloadChapter(downloadContext, connector, bookmarks[0], Chapter{ID: "chapter-1", Title: "Chapter 1"}, "chapter 1")
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("fixture download did not reach the in-progress page listing")
+	}
+
+	previewDone := make(chan error, 1)
+	go func() {
+		_, _, err := scanner.PreviewBookmarkRemoval(ctx, "fixture", "target")
+		previewDone <- err
+	}()
+	select {
+	case err := <-previewDone:
+		if err != nil {
+			t.Fatalf("PreviewBookmarkRemoval() = %v", err)
+		}
+	case <-time.After(250 * time.Millisecond):
+		cancelDownload()
+		<-downloadDone
+		<-previewDone
+		t.Fatal("removing another title waited behind the unrelated active download")
+	}
+
+	cancelDownload()
+	if err := <-downloadDone; err == nil {
+		t.Fatal("cancelled fixture download unexpectedly succeeded")
+	}
+}

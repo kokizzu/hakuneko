@@ -55,3 +55,9 @@ func TestCountCBZPagesRejectsInvalidArchive(t *testing.T) {
 		t.Fatal("CountCBZPages() accepted an invalid archive")
 	}
 }
+
+func TestJPEGMimeUsesRecognizedCBZPageExtension(t *testing.T) {
+	if got := pageExtension("https://images.example/page", "image/jpeg"); got != ".jpg" {
+		t.Fatalf("pageExtension() = %q; want .jpg", got)
+	}
+}

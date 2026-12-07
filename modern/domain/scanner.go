@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -35,7 +36,8 @@ type Scanner struct {
 	connectorRetryDelay time.Duration
 	rateLimitSkipDelay  time.Duration
 	mu                  sync.Mutex
-	downloadMu          sync.RWMutex
+	titleLocks          keyedLockSet
+	fileLocks           keyedLockSet
 	progressMu          sync.RWMutex
 	queueCursorMu       sync.Mutex
 	running             bool
@@ -375,17 +377,14 @@ func (s *Scanner) queueSelectedMangaChapters(ctx context.Context, bookmark model
 		if err != nil {
 			return queued, fmt.Errorf("read chapter state: %w", err)
 		}
-		if found && state == "downloaded" && pathExists(path) {
-			continue
-		}
 		if found && (state == "queued" || state == "downloading") {
 			continue
 		}
-		exists, err := s.store.HasDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+		usable, err := s.hasUsableDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey, path)
 		if err != nil {
 			return queued, fmt.Errorf("check local chapter: %w", err)
 		}
-		if exists {
+		if usable {
 			continue
 		}
 		if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, language, "queued", "", ""); err != nil {
@@ -394,6 +393,55 @@ func (s *Scanner) queueSelectedMangaChapters(ctx context.Context, bookmark model
 		queued++
 	}
 	return queued, nil
+}
+
+func (s *Scanner) hasUsableDownloadedChapter(ctx context.Context, connector, mangaID, titleKey, queuePath string) (bool, error) {
+	paths := []string{queuePath}
+	existing, err := s.store.GetDownloadedChapter(ctx, connector, mangaID, titleKey)
+	if err == nil {
+		paths = append(paths, existing.Path)
+	} else if !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	seen := make(map[string]struct{}, len(paths))
+	for _, path := range paths {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		if _, ok := seen[path]; ok {
+			continue
+		}
+		seen[path] = struct{}{}
+		pages, countErr := existingChapterPageCount(path)
+		if countErr != nil {
+			return false, countErr
+		}
+		if pages > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func existingChapterPageCount(path string) (int, error) {
+	if path == "" {
+		return 0, nil
+	}
+	if _, err := os.Stat(path); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	pages, err := CountCBZPages(path)
+	if errors.Is(err, zip.ErrFormat) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return pages, nil
 }
 
 // PreviewMangaChapter returns a connector's live page list for the local reader.
@@ -934,17 +982,14 @@ func (s *Scanner) queueChapter(ctx context.Context, bookmark model.Bookmark, cha
 	if err != nil {
 		return fmt.Errorf("read chapter state: %w", err)
 	}
-	if found && state == "downloaded" && pathExists(path) {
-		return nil
-	}
 	if found && (state == "queued" || state == "downloading") {
 		return nil
 	}
-	exists, err := s.store.HasDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+	usable, err := s.hasUsableDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey, path)
 	if err != nil {
 		return fmt.Errorf("check local chapter: %w", err)
 	}
-	if exists {
+	if usable {
 		return nil
 	}
 	if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, language, "queued", "", ""); err != nil {
@@ -1016,16 +1061,18 @@ func scannerChapterLanguage(bookmark model.Bookmark, chapter Chapter) string {
 }
 
 func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, bookmark model.Bookmark, chapter Chapter, titleKey string) error {
-	s.downloadMu.RLock()
-	defer s.downloadMu.RUnlock()
+	unlock := s.titleLocks.acquire(titleOperationKey(bookmark.Connector, bookmark.MangaID), false)
+	defer unlock()
 	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
 		return err
 	}
-	exists, err := s.store.HasDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+	_, queuePath, _, err := s.store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Language)
 	if err != nil {
-		return err
+		return fmt.Errorf("read chapter state: %w", err)
 	}
-	if exists {
+	if usable, err := s.hasUsableDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey, queuePath); err != nil {
+		return fmt.Errorf("check local chapter: %w", err)
+	} else if usable {
 		return nil
 	}
 	if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloading", "", ""); err != nil {
@@ -1070,12 +1117,23 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 	}
 	fileName := chapterName + s.chapterFormat
 	output := filepath.Join(directory, fileName)
+	absoluteOutput, err := filepath.Abs(output)
+	if err != nil {
+		return fmt.Errorf("resolve chapter output path: %w", err)
+	}
+	unlockFile := s.fileLocks.acquire(filepath.Clean(absoluteOutput), false)
+	defer unlockFile()
 	if pathExists(output) {
-		pageCount, _ := CountCBZPages(output)
-		if err := s.store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: pageCount}); err != nil {
-			return err
+		pageCount, countErr := existingChapterPageCount(output)
+		if countErr != nil {
+			return fmt.Errorf("inspect existing chapter archive: %w", countErr)
 		}
-		return s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", output, "")
+		if pageCount > 0 {
+			if err := s.store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: pageCount}); err != nil {
+				return err
+			}
+			return s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", output, "")
+		}
 	}
 	if err := writeCBZ(ctx, client, output, pages, func(done, total int) {
 		progress.PagesDone = done
@@ -1205,6 +1263,9 @@ func pageExtension(address, contentType string) string {
 		}
 	}
 	mediaType, _, _ := mime.ParseMediaType(contentType)
+	if mediaType == "image/jpeg" {
+		return ".jpg"
+	}
 	if extensions, _ := mime.ExtensionsByType(mediaType); len(extensions) > 0 {
 		return extensions[0]
 	}

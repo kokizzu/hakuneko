@@ -19,6 +19,7 @@ type backfillReport struct {
 	Files                int             `json:"files"`
 	PageCountsAlreadySet int             `json:"pageCountsAlreadySet"`
 	PageCountsMissing    int             `json:"pageCountsMissing"`
+	PageCountsRepairable int             `json:"pageCountsRepairable"`
 	TotalPages           int64           `json:"totalPages"`
 	Updated              int             `json:"updated"`
 	MissingFiles         int             `json:"missingFiles"`
@@ -61,7 +62,11 @@ func run(apply bool) error {
 		return err
 	}
 	report := inspectBackfill(files)
-	if !apply || report.PageCountsMissing == 0 {
+	if !apply {
+		report = inspectPageCountBackfill(files, domain.CountCBZPages)
+		return json.NewEncoder(os.Stdout).Encode(report)
+	}
+	if report.PageCountsMissing == 0 {
 		return json.NewEncoder(os.Stdout).Encode(report)
 	}
 
@@ -89,6 +94,34 @@ func inspectBackfill(files []model.DownloadedChapterFile) backfillReport {
 		} else {
 			report.PageCountsMissing++
 		}
+	}
+	return report
+}
+
+func inspectPageCountBackfill(files []model.DownloadedChapterFile, countPages func(string) (int, error)) backfillReport {
+	report := inspectBackfill(files)
+	for _, file := range files {
+		if file.PageCount > 0 {
+			continue
+		}
+		pageCount, err := countPages(file.Path)
+		if err == nil && pageCount == 0 {
+			err = errors.New("chapter contains no image pages")
+		}
+		if err != nil {
+			if os.IsNotExist(err) {
+				report.MissingFiles++
+			} else {
+				report.Failed++
+			}
+			report.Errors = append(report.Errors, backfillError{
+				Connector: file.Connector, MangaID: file.MangaID, Title: file.Title,
+				Path: file.Path, Error: err.Error(),
+			})
+			continue
+		}
+		report.PageCountsRepairable++
+		report.TotalPages += int64(pageCount)
 	}
 	return report
 }

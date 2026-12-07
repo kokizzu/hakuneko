@@ -13,8 +13,8 @@ import (
 )
 
 func (s *Scanner) PreviewBookmarkRemoval(ctx context.Context, connector, mangaID string) (model.Bookmark, []string, error) {
-	s.downloadMu.Lock()
-	defer s.downloadMu.Unlock()
+	unlock := s.titleLocks.acquire(titleOperationKey(connector, mangaID), true)
+	defer unlock()
 	return s.previewBookmarkRemovalLocked(ctx, connector, mangaID)
 }
 
@@ -50,8 +50,8 @@ func (s *Scanner) RemoveBookmark(ctx context.Context, connector, mangaID string,
 }
 
 func (s *Scanner) RemoveBookmarkWithReason(ctx context.Context, connector, mangaID string, expectedPaths []string, reason string) (model.DeletedTitle, []string, error) {
-	s.downloadMu.Lock()
-	defer s.downloadMu.Unlock()
+	unlock := s.titleLocks.acquire(titleOperationKey(connector, mangaID), true)
+	defer unlock()
 
 	_, currentPaths, err := s.previewBookmarkRemovalLocked(ctx, connector, mangaID)
 	if err != nil {
@@ -64,6 +64,8 @@ func (s *Scanner) RemoveBookmarkWithReason(ctx context.Context, connector, manga
 	if !samePaths(currentPaths, expected) {
 		return model.DeletedTitle{}, nil, errors.New("download files changed after the removal preview; review a fresh preview before deleting")
 	}
+	unlockFiles := s.lockRemovalFiles(expected)
+	defer unlockFiles()
 
 	deleted, paths, err := s.store.RemoveBookmarkWithReason(ctx, connector, mangaID, reason)
 	if err != nil {
@@ -102,8 +104,8 @@ func (s *Scanner) RemoveBookmarkWithReason(ctx context.Context, connector, manga
 // DeleteBookmarkDownloads removes only the files in a fresh preview but keeps
 // the bookmark. Automatic scans may queue the missing chapters again later.
 func (s *Scanner) DeleteBookmarkDownloads(ctx context.Context, connector, mangaID string, expectedPaths []string) (int, []string, error) {
-	s.downloadMu.Lock()
-	defer s.downloadMu.Unlock()
+	unlock := s.titleLocks.acquire(titleOperationKey(connector, mangaID), true)
+	defer unlock()
 
 	_, currentPaths, err := s.previewBookmarkRemovalLocked(ctx, connector, mangaID)
 	if err != nil {
@@ -116,6 +118,8 @@ func (s *Scanner) DeleteBookmarkDownloads(ctx context.Context, connector, mangaI
 	if !samePaths(currentPaths, expected) {
 		return 0, nil, errors.New("download files changed after the removal preview; review a fresh preview before deleting")
 	}
+	unlockFiles := s.lockRemovalFiles(expected)
+	defer unlockFiles()
 
 	count, err := s.store.ClearDownloadedChapters(ctx, connector, mangaID)
 	if err != nil {
