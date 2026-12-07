@@ -43,6 +43,23 @@ test('title matching folds punctuation and case without merging different words'
   assert.notEqual(normalizeMangaTitle('Story 2'), normalizeMangaTitle('Story 20'));
 });
 
+test('empty Asura titles with numeric legacy IDs match their alternate titles', () => {
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'asurascans', outcome: 'error', count: 861 }],
+    bookmarks: [
+      { connector: 'asurascans', mangaId: 'broken-academy', title: '2122552102 academys undercover professor', downloadedChapters: 0 },
+      { connector: 'mangahere', mangaId: 'working-academy', title: "Academy's Undercover Professor", downloadedChapters: 89 },
+    ],
+  });
+
+  assert.deepEqual(plan.removeDuplicates, [{
+    connector: 'asurascans',
+    mangaId: 'broken-academy',
+    title: '2122552102 academys undercover professor',
+    alternateSources: [{ connector: 'mangahere', mangaId: 'working-academy', title: "Academy's Undercover Professor", downloadedChapters: 89 }],
+  }]);
+});
+
 test('does not delete a title when every matching alternate is also faulty and empty', () => {
   const plan = buildFaultyConnectorPlan({
     outcomes: [

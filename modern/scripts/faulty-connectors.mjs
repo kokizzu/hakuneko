@@ -9,9 +9,18 @@ export function normalizeMangaTitle(value) {
   return String(value ?? '')
     .normalize('NFKC')
     .toLocaleLowerCase('en')
+    .replace(/['’‘]/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
     .replace(/\s+/g, ' ');
+}
+
+function normalizeBookmarkTitle(bookmark) {
+  let title = String(bookmark?.title ?? '');
+  if (String(bookmark?.connector ?? '').trim().toLowerCase() === 'asurascans') {
+    title = title.replace(/^\d{10}\s+/, '');
+  }
+  return normalizeMangaTitle(title);
 }
 
 export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = errorThreshold }) {
@@ -31,7 +40,7 @@ export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = erro
   const faultyIDs = new Set(faultyConnectors.map(({ connector }) => connector));
   const byTitle = new Map();
   for (const bookmark of bookmarks ?? []) {
-    const key = normalizeMangaTitle(bookmark.title);
+    const key = normalizeBookmarkTitle(bookmark);
     if (!key) continue;
     const matches = byTitle.get(key) ?? [];
     matches.push(bookmark);
@@ -49,7 +58,7 @@ export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = erro
       keepDownloaded.push({ ...base, downloadedChapters: Number(bookmark.downloadedChapters) });
       continue;
     }
-    const titleKey = normalizeMangaTitle(bookmark.title);
+    const titleKey = normalizeBookmarkTitle(bookmark);
     const alternateSources = (byTitle.get(titleKey) ?? [])
       .filter((alternate) => String(alternate.connector ?? '').trim().toLowerCase() !== connector)
       .map((alternate) => ({
