@@ -277,6 +277,16 @@ try {
 
   const initial = await waitForApp(url);
   assert.equal(initial.databaseMode, 'go-only');
+  for (const [route, entry] of [['/', 'index'], ['/bookmarks.html', 'bookmarks'], ['/settings.html', 'settings'], ['/manga.html', 'manga'], ['/reader.html', 'reader']]) {
+    const response = await fetch(new URL(route, url));
+    assert.equal(response.status, 200, `${route} returns its built HTML`);
+    const html = await response.text();
+    const version = html.match(/\/assets\/app\.css\?v=([a-f0-9]{12})/i)?.[1];
+    assert.ok(version, `${route} includes a content version for the stylesheet`);
+    assert.ok(html.includes(`/assets/${entry}.js?v=${version}`), `${route} loads a matching versioned entry point`);
+    const asset = await fetch(new URL(`/assets/${entry}.js?v=${version}`, url));
+    assert.equal(asset.status, 200, `${route} versioned entry point is available`);
+  }
   const completed = await waitForInitialScan(url);
   assert.equal(completed.scan.state, 'complete');
   assert.equal(completed.scan.total, 1);
@@ -367,6 +377,9 @@ try {
 
       await browserSession.command('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
         const originalFetch = window.fetch.bind(window);
+        const downloadStartedAt = Date.now() - 10000;
+        window.__connectorHealthFaultTest = new URL(location.href).searchParams.has('faultyConnectorTest');
+        window.__legacyApiTest = new URL(location.href).searchParams.has('legacyApiTest');
         let queueItems = [
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-2', title: 'Chapter 2', language: 'en', state: 'queued', updatedAt: '2026-12-05T01:00:00Z' },
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', title: 'Chapter 3', language: 'id', state: 'downloading', updatedAt: '2026-12-05T01:01:00Z' },
@@ -393,6 +406,21 @@ try {
           const requestURL = String(args[0]);
           if (requestURL.includes('/api/status') && window.__statusErrorTest) {
             return new Response('operation timed out', { status: 500 });
+          }
+          if (requestURL.includes('/api/bookmarks?') && window.__legacyApiTest) {
+            const response = await originalFetch(...args);
+            const result = await response.json();
+            result.downloadedReady = undefined;
+            result.items = [{
+              connector: 'nhentai',
+              connectorName: 'nHentai',
+              mangaId: 'https://nhentai.net/g/1/',
+              title: 'One-shot legacy fixture',
+              downloadedChapters: 1,
+              pageCountsReady: false,
+            }];
+            result.total = 1;
+            return new Response(JSON.stringify(result), { status: response.status, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/catalog/sync')) {
             const request = JSON.parse(args[1]?.body || '{}');
@@ -484,10 +512,10 @@ try {
           status.scan.rateLimitSkipped = 2;
           status.scan.deferred = 3;
           status.downloads = [
-            { active: true, connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', chapterTitle: 'Chapter 3', language: 'id', phase: 'downloading pages', pagesDone: 3, pagesTotal: 8, startedAt: '2026-12-05T01:01:00Z' },
-            { active: true, connector: 'alpha', mangaId: 'alpha-title', mangaTitle: 'Alpha Title', chapterId: 'chapter-7', chapterTitle: 'Chapter 7', language: 'en', phase: 'downloading pages', pagesDone: 4, pagesTotal: 10, startedAt: '2026-12-05T01:01:01Z' },
-            { active: true, connector: 'beta', mangaId: 'beta-title', mangaTitle: 'Beta Title', chapterId: 'chapter-8', chapterTitle: 'Chapter 8', language: 'en', phase: 'downloading pages', pagesDone: 2, pagesTotal: 6, startedAt: '2026-12-05T01:01:02Z' },
-            { active: true, connector: 'gamma', mangaId: 'gamma-title', mangaTitle: 'Chapter 9 title', chapterId: 'chapter-9', chapterTitle: 'Chapter 9', language: 'id', phase: 'listing pages', pagesDone: 0, pagesTotal: 0, startedAt: '2026-12-05T01:01:03Z' },
+            { active: true, connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', chapterTitle: 'Chapter 3', language: 'id', phase: 'downloading pages', pagesDone: 3, pagesTotal: 8, startedAt: new Date(downloadStartedAt).toISOString() },
+            { active: true, connector: 'alpha', mangaId: 'alpha-title', mangaTitle: 'Alpha Title', chapterId: 'chapter-7', chapterTitle: 'Chapter 7', language: 'en', phase: 'downloading pages', pagesDone: 4, pagesTotal: 10, startedAt: new Date(downloadStartedAt + 1000).toISOString() },
+            { active: true, connector: 'beta', mangaId: 'beta-title', mangaTitle: 'Beta Title', chapterId: 'chapter-8', chapterTitle: 'Chapter 8', language: 'en', phase: 'downloading pages', pagesDone: 2, pagesTotal: 6, startedAt: new Date(downloadStartedAt + 2000).toISOString() },
+            { active: true, connector: 'gamma', mangaId: 'gamma-title', mangaTitle: 'Chapter 9 title', chapterId: 'chapter-9', chapterTitle: 'Chapter 9', language: 'id', phase: 'listing pages', pagesDone: 0, pagesTotal: 0, startedAt: new Date(downloadStartedAt + 3000).toISOString() },
           ];
           status.download = status.downloads[0];
           status.diskUsage = {
@@ -499,15 +527,44 @@ try {
             filesystemReady: true,
             byConnector: [{ connector: 'fixture', titles: 1, chapters: 1, bytes: 1024 * 1024 * 48 }],
           };
-          status.connectorOutcomes = [
-            { connector: 'fixture', outcome: 'error', category: '404', count: 2, lastAt: '2026-12-05T01:00:00Z' },
-            { connector: 'fixture', outcome: 'ok', category: 'OK', count: 3, lastAt: '2026-12-05T01:05:00Z' },
-          ];
+          status.connectorOutcomes = window.__connectorHealthFaultTest
+            ? [{ connector: 'fixture', outcome: 'error', category: 'timeout', count: 101, lastAt: '2026-12-05T01:00:00Z' }]
+            : [
+                { connector: 'fixture', outcome: 'error', category: '404', count: 2, lastAt: '2026-12-05T01:00:00Z' },
+                { connector: 'fixture', outcome: 'ok', category: 'OK', count: 3, lastAt: '2026-12-05T01:05:00Z' },
+              ];
+          if (window.__legacyApiTest) {
+            delete status.scan.oneshotSkipped;
+            delete status.scan.rateLimitSkipped;
+            delete status.scan.deferred;
+            delete status.scannerCoverage;
+            delete status.diskUsage;
+            delete status.bookmarks.byConnector;
+            delete status.bookmarks.connectors;
+            delete status.connectorOutcomes;
+          }
           return new Response(JSON.stringify(status), { status: response.status, headers: { 'Content-Type': 'application/json' } });
         };
       })();` });
+      const legacyOverviewEvents = browserSession.browserEvents.length;
+      await browserSession.command('Page.navigate', { url: `${url}/?legacyApiTest=1` });
+      const legacyOverview = await waitForBody(browserSession, (body) => body.includes('0 oneshot skip'), 'Overview against a legacy status payload');
+      assert.match(legacyOverview, /0 oneshot skip/, 'missing additive scan fields default to zero');
+      assert.deepEqual(browserSession.browserEvents.slice(legacyOverviewEvents), [], 'legacy status fields do not throw frontend exceptions');
+      const legacyBookmarkEvents = browserSession.browserEvents.length;
+      await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?legacyApiTest=1` });
+      const legacyBookmarks = await waitForBody(browserSession, (body) => body.includes('Page count unavailable'), 'Bookmarks against a legacy bookmark payload');
+      assert.match(legacyBookmarks, /1\s*\/\s*1 chapters/, 'nHentai still displays its one-shot total when the older API omits it');
+      assert.match(legacyBookmarks, /Page count unavailable\s*·\s*page counts pending/, 'an absent page-count field is not presented as a real zero');
+      assert.doesNotMatch(legacyBookmarks, /0 pages/, 'unknown image counts are not shown as zero');
+      assert.deepEqual(browserSession.browserEvents.slice(legacyBookmarkEvents), [], 'legacy API payloads do not throw frontend exceptions');
+      await browserSession.command('Page.navigate', { url: `${url}/?faultyConnectorTest=1` });
+      const faultyOverview = await waitForBody(browserSession, (body) => body.includes('Broken only 1'), 'Overview connector health');
+      assert.match(faultyOverview, /Broken only 1 · Both 0 · Successful only 0 · Never checked 0/);
+      assert.equal(await browserSession.evaluate('document.querySelector(".connectorHealthFaulty")?.textContent?.trim()'), 'FAULTY', 'connectors with over 100 errors and no successes are marked faulty');
+      assert.match(await browserSession.evaluate('document.querySelector(".connectorHealthFaulty")?.title || ""'), /101 recorded errors and no successful checks/);
       await browserSession.command('Page.navigate', { url: `${url}/` });
-      const overview = await waitForBody(browserSession, (body) => body.includes('Both 1'), 'Overview connector health');
+      const overview = await waitForBody(browserSession, (body) => body.includes('Both 1'), 'Overview connector health after the fault-state check');
       assert.match(overview, /Broken only 0 · Both 1 · Successful only 0 · Never checked 0/);
       assert.match(overview, /2 oneshot skip/, 'dashboard reports completed nHentai one-shots skipped by the scanner');
       assert.match(overview, /1 queued · 4 downloading · 1 failed/);
@@ -517,7 +574,7 @@ try {
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".currentDownload").length'), 4, 'overview lists progress for all four active chapters');
       const downloadElapsed = await browserSession.evaluate('Array.from(document.querySelectorAll("[data-testid=download-elapsed]")).map((label) => label.textContent.trim())');
       assert.equal(downloadElapsed.length, 4, 'elapsed duration appears for every active chapter');
-      assert.ok(downloadElapsed.every((label) => label.startsWith('Elapsed ') && label.endsWith('s')), 'elapsed durations are readable');
+      assert.ok(downloadElapsed.every((label) => /^Elapsed (?:\d+d )?(?:\d+h )?(?:\d+m )?\d+s$/.test(label)), `elapsed durations are readable (${JSON.stringify(downloadElapsed)})`);
       assert.match(overview, /Storage used and available/);
       assert.match(overview, /Library files/);
       assert.match(overview, /Filesystem used/);
@@ -936,7 +993,7 @@ try {
       assert.notEqual(stripeColors[0], stripeColors[1], 'chapter rows alternate dark backgrounds');
       const mangaClip = await browserSession.evaluate(`(() => {
         const screenshotStyle = document.createElement('style');
-        screenshotStyle.textContent = '.topbar{display:none!important}.pageShell{padding-top:6px!important;padding-bottom:8px!important}';
+        screenshotStyle.textContent = '.topbar{display:none!important}.pageShell{padding-top:6px!important;padding-bottom:8px!important}.queueMessage{display:none!important}';
         document.head.append(screenshotStyle);
         const content = document.querySelector('.mangaChapterTable').getBoundingClientRect();
         return { x: 0, y: 0, width: document.documentElement.clientWidth, height: Math.min(700, Math.ceil(content.bottom + 10)) };
@@ -1093,5 +1150,5 @@ try {
     server.kill('SIGTERM');
     await new Promise((resolve) => server.once('exit', resolve));
   }
-  await rm(temporary, { recursive: true, force: true });
+  await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

@@ -29,6 +29,14 @@ retry-failed-plan:
 retry-failed-apply:
 	node ./scripts/retry-verified-failures.mjs apply "$(RETRY_PLAN)"
 
+.PHONY: faulty-connectors-plan faulty-connectors-apply
+FAULTY_CONNECTOR_PLAN ?= /tmp/hakuneko-faulty-connectors-plan.json
+faulty-connectors-plan:
+	node ./scripts/faulty-connectors.mjs plan "$(FAULTY_CONNECTOR_PLAN)"
+
+faulty-connectors-apply:
+	node ./scripts/faulty-connectors.mjs apply "$(FAULTY_CONNECTOR_PLAN)"
+
 .PHONY: worktree-status
 worktree-status:
 	sh ./scripts/worktree-status.sh

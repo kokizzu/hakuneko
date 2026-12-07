@@ -130,6 +130,7 @@ td code { color: #8391a2; font-size: 10px; }
 .mangaLink:hover { color: var(--accent); text-decoration: underline; }
 .coverageInfo { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 5px; padding: 0; vertical-align: 2px; border: 1px solid #687585; border-radius: 50%; color: #b9c7d6; background: transparent; font: 12px Georgia,serif; cursor: help; }
 .connectorHealth { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: middle; }
+.connectorHealthFaulty { display: inline-flex; align-items: center; padding: 2px 5px; border: 1px solid #9a4747; border-radius: 4px; color: #ffd5d1; background: #56292b; font-size: 8px; font-weight: 800; letter-spacing: .04em; line-height: 1.2; cursor: help; }
 .connectorHealthMarker { display: inline-grid; place-items: center; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 50%; font-family: inherit; font-size: 11px; font-weight: 700; line-height: 1; cursor: help; }
 .connectorHealthError { color: #ffb4aa; background: #522b2d; }
 .connectorHealthOK { color: #bde2cb; background: #243b30; }

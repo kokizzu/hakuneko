@@ -37,7 +37,7 @@ make verify-browser
 
 ![Overview page with source health and queued chapter counts](docs/screenshots/overview.png)
 
-The screenshot uses an isolated fixture library. The Overview shows the live page progress, searchable persistent queue, retryable failures, disk free space, and scan totals. Source coverage summarizes connectors as broken only, both successful and broken, successful only, or never checked.
+The screenshots are captured from the current Go/Svelte app with an isolated sample library, so they show the shipped interface without exposing the personal library. The Overview shows live page progress, the searchable persistent queue, retryable failures, disk free space, and scan totals. Source coverage summarizes connectors as broken only, both successful and broken, successful only, or never checked.
 
 The manga page reports downloaded, total, and not-downloaded chapter counts. It keeps a separate SQLite cache of the last successful source chapter list, so previously known chapters remain visible when a connector is temporarily unavailable; cached-only chapters are not queued until the live source can be checked again. Existing downloads are indexed on startup and used to avoid duplicate queue entries.
 

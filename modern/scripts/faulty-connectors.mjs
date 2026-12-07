@@ -1,0 +1,174 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+
+const address = process.env.HAKUNEKO_ADDR ?? '127.0.0.1:4077';
+const baseURL = `http://${address}`;
+const errorThreshold = 100;
+
+export function normalizeMangaTitle(value) {
+  return String(value ?? '')
+    .normalize('NFKC')
+    .toLocaleLowerCase('en')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = errorThreshold }) {
+  const totals = new Map();
+  for (const outcome of outcomes ?? []) {
+    const connector = String(outcome.connector ?? '').trim().toLowerCase();
+    if (!connector) continue;
+    const total = totals.get(connector) ?? { connector, errors: 0, successes: 0 };
+    if (outcome.outcome === 'error') total.errors += Number(outcome.count) || 0;
+    if (outcome.outcome === 'ok') total.successes += Number(outcome.count) || 0;
+    totals.set(connector, total);
+  }
+
+  const faultyConnectors = [...totals.values()]
+    .filter((connector) => connector.errors > minErrors && connector.successes === 0)
+    .sort((left, right) => right.errors - left.errors || left.connector.localeCompare(right.connector));
+  const faultyIDs = new Set(faultyConnectors.map(({ connector }) => connector));
+  const byTitle = new Map();
+  for (const bookmark of bookmarks ?? []) {
+    const key = normalizeMangaTitle(bookmark.title);
+    if (!key) continue;
+    const matches = byTitle.get(key) ?? [];
+    matches.push(bookmark);
+    byTitle.set(key, matches);
+  }
+
+  const removeCandidates = [];
+  const findAlternates = [];
+  const keepDownloaded = [];
+  for (const bookmark of bookmarks ?? []) {
+    const connector = String(bookmark.connector ?? '').trim().toLowerCase();
+    if (!faultyIDs.has(connector)) continue;
+    const base = { connector, mangaId: bookmark.mangaId, title: bookmark.title };
+    if ((Number(bookmark.downloadedChapters) || 0) > 0) {
+      keepDownloaded.push({ ...base, downloadedChapters: Number(bookmark.downloadedChapters) });
+      continue;
+    }
+    const titleKey = normalizeMangaTitle(bookmark.title);
+    const alternateSources = (byTitle.get(titleKey) ?? [])
+      .filter((alternate) => String(alternate.connector ?? '').trim().toLowerCase() !== connector)
+      .map((alternate) => ({
+        connector: alternate.connector,
+        mangaId: alternate.mangaId,
+        title: alternate.title,
+        downloadedChapters: Number(alternate.downloadedChapters) || 0,
+      }))
+      .sort((left, right) => left.connector.localeCompare(right.connector) || left.mangaId.localeCompare(right.mangaId));
+    if (alternateSources.length > 0) removeCandidates.push({ ...base, alternateSources });
+    else findAlternates.push(base);
+  }
+
+  const byTitleAndId = (left, right) => left.title.localeCompare(right.title) || left.connector.localeCompare(right.connector) || left.mangaId.localeCompare(right.mangaId);
+  const removeDuplicates = [];
+  for (const candidate of removeCandidates) {
+    const verifiedAlternate = candidate.alternateSources.some((alternate) =>
+      alternate.downloadedChapters > 0 || !faultyIDs.has(String(alternate.connector).trim().toLowerCase()));
+    if (verifiedAlternate) removeDuplicates.push(candidate);
+    else findAlternates.push({ connector: candidate.connector, mangaId: candidate.mangaId, title: candidate.title });
+  }
+  removeDuplicates.sort(byTitleAndId);
+  findAlternates.sort(byTitleAndId);
+  keepDownloaded.sort(byTitleAndId);
+  return { errorThreshold: minErrors, faultyConnectors, removeDuplicates, findAlternates, keepDownloaded };
+}
+
+async function getJSON(path) {
+  const response = await fetch(`${baseURL}${path}`, { signal: AbortSignal.timeout(30000) });
+  if (!response.ok) throw new Error(`HakuNeko returned HTTP ${response.status} from ${path}`);
+  return response.json();
+}
+
+async function fetchSnapshot() {
+  const status = await getJSON('/api/status');
+  const first = await getJSON('/api/bookmarks?page=1&limit=500');
+  const bookmarks = [...(first.items ?? [])];
+  const total = Number(first.total) || 0;
+  for (let page = 2; bookmarks.length < total; page++) {
+    const result = await getJSON(`/api/bookmarks?page=${page}&limit=500`);
+    if (!Array.isArray(result.items) || result.items.length === 0) {
+      throw new Error(`Bookmark listing stopped at ${bookmarks.length} of ${total}`);
+    }
+    bookmarks.push(...result.items);
+  }
+  if (bookmarks.length !== total) throw new Error(`Bookmark count changed during audit (${bookmarks.length} of ${total})`);
+  return { status, bookmarks };
+}
+
+async function createPlan(planPath) {
+  const { status, bookmarks } = await fetchSnapshot();
+  const plan = {
+    schemaVersion: 1,
+    baseURL,
+    createdAt: new Date().toISOString(),
+    ...buildFaultyConnectorPlan({ outcomes: status.connectorOutcomes, bookmarks }),
+  };
+  await writeFile(planPath, `${JSON.stringify(plan, null, 2)}\n`, { mode: 0o600 });
+  console.log(JSON.stringify({ planPath, baseURL, bookmarks: bookmarks.length, faultyConnectors: plan.faultyConnectors, removeDuplicates: plan.removeDuplicates, findAlternates: plan.findAlternates, keepDownloaded: plan.keepDownloaded }, null, 2));
+}
+
+async function applyPlan(planPath) {
+  const plan = JSON.parse(await readFile(planPath, 'utf8'));
+  if (plan.schemaVersion !== 1 || plan.baseURL !== baseURL || !Array.isArray(plan.removeDuplicates)) {
+    throw new Error('Faulty-connector plan is invalid or belongs to a different HakuNeko address');
+  }
+  const { status, bookmarks } = await fetchSnapshot();
+  const fresh = buildFaultyConnectorPlan({ outcomes: status.connectorOutcomes, bookmarks });
+  const candidates = new Map(fresh.removeDuplicates.map((item) => [`${item.connector}\0${item.mangaId}`, item]));
+  const results = [];
+  for (const planned of plan.removeDuplicates) {
+    const key = `${String(planned.connector).toLowerCase()}\0${planned.mangaId}`;
+    const current = candidates.get(key);
+    if (!current || current.title !== planned.title) {
+      results.push({ connector: planned.connector, mangaId: planned.mangaId, title: planned.title, removed: false, reason: 'no longer meets the faulty-empty-duplicate rule' });
+      continue;
+    }
+    const faultyIDs = new Set(fresh.faultyConnectors.map(({ connector }) => connector));
+    const alternate = current.alternateSources.find((source) =>
+      source.downloadedChapters > 0 || !faultyIDs.has(String(source.connector).trim().toLowerCase()));
+    if (!alternate) {
+      results.push({ connector: current.connector, mangaId: current.mangaId, title: current.title, removed: false, reason: 'no working or previously downloaded alternate remains' });
+      continue;
+    }
+    try {
+      const preview = await getJSON(`/api/bookmarks/removal-preview?connector=${encodeURIComponent(current.connector)}&mangaId=${encodeURIComponent(current.mangaId)}`);
+      if (preview.title !== current.title || !Array.isArray(preview.files) || preview.files.length !== 0) {
+        results.push({ connector: current.connector, mangaId: current.mangaId, title: current.title, removed: false, reason: 'removal preview found a title mismatch or downloaded file' });
+        continue;
+      }
+      const response = await fetch(`${baseURL}/api/bookmarks`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          connector: current.connector,
+          mangaId: current.mangaId,
+          reason: `Removed empty duplicate from faulty connector (${fresh.faultyConnectors.find((item) => item.connector === current.connector)?.errors ?? 0} recorded errors and no successes); same title is bookmarked on ${alternate.connector}.`,
+          expectedFiles: [],
+        }),
+        signal: AbortSignal.timeout(120000),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok || body.deleted !== true) {
+        results.push({ connector: current.connector, mangaId: current.mangaId, title: current.title, removed: false, reason: body.error ?? body.message ?? `HTTP ${response.status}` });
+        continue;
+      }
+      results.push({ connector: current.connector, mangaId: current.mangaId, title: current.title, removed: true, alternate: alternate.connector, deletedChapters: body.deletedChapters ?? 0 });
+    } catch (error) {
+      results.push({ connector: current.connector, mangaId: current.mangaId, title: current.title, removed: false, reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  console.log(JSON.stringify({ planPath, baseURL, planned: plan.removeDuplicates.length, results }, null, 2));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const mode = process.argv[2];
+  const planPath = process.argv[3];
+  if (!planPath) throw new Error('pass the private JSON plan path as the second argument');
+  if (mode === 'plan') await createPlan(planPath);
+  else if (mode === 'apply') await applyPlan(planPath);
+  else throw new Error('mode must be plan or apply');
+}

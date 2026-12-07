@@ -1,4 +1,6 @@
 <script>
+  import { summarizeConnectorOutcomes } from '../lib/connector-health.js';
+
   export let connector = '';
   export let outcomes = [];
 
@@ -14,9 +16,14 @@
   $: successes = connectorOutcomes.filter((item) => item.outcome === 'ok');
   $: errorTooltip = errors.map((item) => `${formatTime(item.lastAt)} x${item.count} ${item.category}`).join('\n');
   $: successTooltip = successes.map((item) => `${formatTime(item.lastAt)} x${item.count} OK`).join('\n');
+  $: health = summarizeConnectorOutcomes(connectorOutcomes);
+  $: faultyTooltip = `Faulty connector: ${health.errors} recorded errors and no successful checks (more than 100 errors).`;
 </script>
 
 <span class="connectorHealth" aria-label="Connector history">
+  {#if health.faulty}
+    <span class="connectorHealthFaulty" title={faultyTooltip} aria-label={faultyTooltip}>FAULTY</span>
+  {/if}
   {#if errors.length}
     <button type="button" class="connectorHealthMarker connectorHealthError" title={errorTooltip} aria-label={`Connector errors: ${errorTooltip}`}>!</button>
   {/if}
