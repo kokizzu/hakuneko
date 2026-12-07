@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const baseURL = process.env.HAKUNEKO_URL || 'http://127.0.0.1:4077';
+const readerURL = process.env.HAKUNEKO_READER_URL || '';
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'hakuneko-live-pages-'));
 let browserProcess;
 let socket;
@@ -127,12 +128,18 @@ try {
   await command('Network.enable');
   await command('Runtime.enable');
   await command('Page.enable');
+  if (readerURL) {
+    await command('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+    await command('Page.addScriptToEvaluateOnNewDocument', {
+      source: "(() => { const fetchOriginal = window.fetch.bind(window); window.fetch = (input, init) => { const url = new URL(typeof input === 'string' ? input : input.url, location.href); if (url.pathname !== '/api/reader/progress') return fetchOriginal(input, init); return Promise.resolve(new Response(JSON.stringify({ progress: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; })();",
+    });
+  }
   const pages = [
     { route: '/', label: 'overview', api: ['/api/status', '/api/queue'], ready: (body) => body.includes('Overview') },
     { route: '/bookmarks.html', label: 'bookmarks', api: ['/api/status', '/api/sources', '/api/bookmarks'], ready: (body) => body.includes('Showing') && !body.includes('Loading bookmarks…') },
     { route: '/settings.html', label: 'settings', api: ['/api/status', '/api/settings', '/api/database/usage'], ready: (body) => body.includes('Database size and table rows') },
     { route: '/manga.html', label: 'manga', api: ['/api/manga/chapters'], ready: (body) => body.length > 80 },
-    { route: '/reader.html', label: 'reader', api: ['/api/reader/pages'], ready: (body) => body.length > 80 },
+    { route: readerURL ? new URL(readerURL, baseURL).toString() : '/reader.html', label: 'reader', api: ['/api/reader/pages'], ready: (body) => body.length > 80 },
   ];
   for (const page of pages) {
     activePageLabel = page.label;
@@ -169,6 +176,41 @@ try {
     assert.ok(mounted, `${page.label} page mounted its application view`);
     const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
     assert.deepEqual(pageErrors, [], `${page.label} page has no JavaScript or resource errors`);
+    if (page.label === 'reader' && readerURL) {
+      const tallPageRatio = await evaluate(`(async () => {
+        const params = new URLSearchParams(window.location.search);
+        params.set('index', '1');
+        const response = await fetch('/api/reader/page?' + params.toString());
+        if (!response.ok) throw new Error('page 2 image returned HTTP ' + response.status);
+        const image = new Image();
+        image.src = URL.createObjectURL(await response.blob());
+        await image.decode();
+        const ratio = image.naturalHeight / image.naturalWidth;
+        URL.revokeObjectURL(image.src);
+        return ratio;
+      })()`);
+      assert.ok(tallPageRatio >= 1.8, `Expected page 2 to be detected as a tall manhwa page; height/width=${tallPageRatio}`);
+
+      const currentPosition = await waitUntil(
+        () => evaluate('document.querySelector(".readerPagePosition")?.textContent || ""'),
+        (value) => /^Pages? 3(?:[–-]\d+)? of /.test(value),
+        'reader page-three position',
+      );
+      const currentFirstPage = Number(currentPosition.match(/^Pages? (\d+)/)?.[1]);
+      assert.equal(currentFirstPage, 3, `Reader did not open at page 3: ${currentPosition}`);
+      await evaluate(`(() => {
+        const button = [...document.querySelectorAll('.readerPageControls button')].find((item) => item.textContent.trim() === 'Next page');
+        if (!button || button.disabled) throw new Error('Next page is unavailable from page 3');
+        button.click();
+      })()`);
+      const nextPosition = await waitUntil(
+        () => evaluate('document.querySelector(".readerPagePosition")?.textContent || ""'),
+        (value) => Number(value.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage,
+        'reader next-page navigation',
+      );
+      assert.ok(Number(nextPosition.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage, `Next from page 3 wrapped backward: ${currentPosition} → ${nextPosition}`);
+      process.stdout.write(`reader navigation: tall page ratio ${tallPageRatio.toFixed(2)}, ${currentPosition} → ${nextPosition}\n`);
+    }
     process.stdout.write(`${page.label}: rendered (${body.length} characters), no browser errors\n`);
   }
 } catch (error) {
