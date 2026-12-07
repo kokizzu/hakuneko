@@ -3,8 +3,10 @@
   import Navigation from './Navigation.svelte';
   import ConnectorHealth from './ConnectorHealth.svelte';
   import { bookmarkViewHref } from '../lib/bookmark-state.js';
+  import { elapsedDuration } from '../lib/download-time.js';
   import { normalizeQueuePayload, normalizeStatusPayload } from '../lib/api-compat.js';
 
+  let clockNow = Date.now();
   let status = null;
   let error = '';
   let statusError = '';
@@ -215,12 +217,16 @@
   onMount(() => {
     refresh();
     refreshQueue();
+    const elapsedTimer = setInterval(() => {
+      clockNow = Date.now();
+    }, 1000);
     const timer = setInterval(() => {
       refresh();
       if (!queueLoading) refreshQueue();
     }, 5000);
     return () => {
       clearInterval(timer);
+      clearInterval(elapsedTimer);
       clearTimeout(queueDebounce);
     };
   });
@@ -333,7 +339,7 @@
           {#each activeDownloads as download (`${download.connector}\u0000${download.mangaId}\u0000${download.chapterId}`)}
             <div class="currentDownload" data-testid="current-download">
               <div class="currentDownloadHeading">
-                <div><strong>{download.mangaTitle}</strong><span>{download.chapterTitle} · {download.language.toUpperCase()} · {download.connector} · {download.phase}</span></div>
+                <div><strong>{download.mangaTitle}</strong><span>{download.chapterTitle} · {download.language.toUpperCase()} · {download.connector} · {download.phase}</span><small data-testid="download-elapsed">Elapsed {elapsedDuration(download.startedAt, clockNow)}</small></div>
                 <strong>{download.pagesTotal ? `${download.pagesDone}/${download.pagesTotal} pages` : download.phase === 'progress unavailable' ? 'Progress unavailable' : 'Preparing'}</strong>
               </div>
               <div class="progressTrack downloadPageProgress" role="progressbar" aria-label={`Chapter page download progress for ${download.mangaTitle}`} aria-valuenow={download.pagesDone} aria-valuemin="0" aria-valuemax={Math.max(download.pagesTotal, 1)}>

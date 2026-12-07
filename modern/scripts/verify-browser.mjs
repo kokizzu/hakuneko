@@ -515,6 +515,9 @@ try {
       assert.match(overview, /Download queue/);
       assert.match(overview, /3\/8 pages/);
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".currentDownload").length'), 4, 'overview lists progress for all four active chapters');
+      const downloadElapsed = await browserSession.evaluate('Array.from(document.querySelectorAll("[data-testid=download-elapsed]")).map((label) => label.textContent.trim())');
+      assert.equal(downloadElapsed.length, 4, 'elapsed duration appears for every active chapter');
+      assert.ok(downloadElapsed.every((label) => label.startsWith('Elapsed ') && label.endsWith('s')), 'elapsed durations are readable');
       assert.match(overview, /Storage used and available/);
       assert.match(overview, /Library files/);
       assert.match(overview, /Filesystem used/);

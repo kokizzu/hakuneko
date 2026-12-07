@@ -260,6 +260,7 @@ td code { color: #8391a2; font-size: 10px; }
 .currentDownloadHeading { display: flex; justify-content: space-between; align-items: start; gap: 12px; color: #e2eaff; font-size: 11px; }
 .currentDownloadHeading > div { display: grid; gap: 4px; min-width: 0; }
 .currentDownloadHeading span { overflow: hidden; color: #a7b8d1; text-overflow: ellipsis; white-space: nowrap; }
+.currentDownloadHeading small { color: #d7c58d; font-size: 10px; font-variant-numeric: tabular-nums; }
 .currentDownloadHeading > strong:last-child { flex: none; color: #bcd2ff; font-variant-numeric: tabular-nums; }
 .downloadPageProgress { height: 6px; margin-top: 8px; background: #28344a; }
 .queueToolbar { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
