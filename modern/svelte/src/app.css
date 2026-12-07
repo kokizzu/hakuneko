@@ -322,25 +322,29 @@ td code { color: #8391a2; font-size: 10px; }
 .readerShell .readerToolbarPrimary { align-items: center; display: grid; gap: 0.45rem; grid-template-columns: auto minmax(8rem, 1fr) auto; min-width: 0; overflow-x: auto; }
 .readerShell .readerToolbarSecondary { min-width: 0; overflow-x: auto; }
 .readerShell .readerControls { align-items: center; display: flex; flex-wrap: nowrap; gap: 0.28rem; justify-content: flex-end; white-space: nowrap; width: max-content; }
-.readerShell .readerControls .quietButton { flex: 0 0 auto; font-size: 0.78rem; padding: 0.3rem 0.48rem; }
-.readerShell .readerToolbar .quietButton, .readerShell .readerLayoutControl select { box-sizing: border-box; height: 32px; line-height: 1; min-height: 32px; }
+.readerShell .readerControls .quietButton { flex: 0 0 auto; font-size: 0.78rem; padding: 0.2rem 0.48rem; }
+.readerShell .readerToolbar .quietButton, .readerShell .readerLayoutControl select { box-sizing: border-box; height: 28px; line-height: 1; min-height: 28px; }
 .readerShell .readerChapterControls { flex: 0 0 auto; }
 .readerShell .readerPageControls { justify-content: flex-start; min-width: 100%; }
 .readerShell .readerControlValue { color: var(--muted); font-size: 0.78rem; min-width: 2.5rem; text-align: center; }
 .readerShell .readerPagePosition { align-items: center; color: var(--muted); display: inline-flex; font-size: 0.76rem; min-width: 8.5rem; }
-.readerShell .readerLayoutControl { align-items: center; color: var(--muted); display: inline-flex; font-size: 0.76rem; gap: 0.35rem; height: 32px; line-height: 1; }
+.readerShell .readerLayoutControl { align-items: center; color: var(--muted); display: inline-flex; font-size: 0.76rem; gap: 0.35rem; height: 28px; line-height: 1; }
 .readerShell .readerLayoutControl select { min-width: 10rem; padding-block: 0; }
 .readerShell .readerStage { overflow: auto; width: 100%; }
 .readerShell .readerImage { margin-bottom: var(--reader-gap, 8px); max-width: none; width: var(--reader-width, 92%); }
 .readerShell .readerSpread { align-items: center; gap: var(--reader-gap, 8px); }
 .readerShell .readerSpread .readerImage { margin: 0; max-height: calc(100vh - 140px); width: calc(var(--reader-width, 92%) / 2); }
+.readerShell.readerFitSpread { box-sizing: border-box; display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+.readerShell.readerFitSpread .readerToolbar { flex: 0 0 auto; position: relative; }
+.readerShell.readerFitSpread .readerStage { box-sizing: border-box; flex: 1 1 auto; min-height: 0; padding: 0.5rem 1rem; }
+.readerShell.readerFitSpread .readerSpread .readerImage { max-height: 100%; }
 .readerShell .readerStack { align-items: center; display: flex; flex-direction: column; gap: var(--reader-gap, 8px); overflow: auto; padding: 0.4rem; width: 100%; }
 .readerShell .readerStack .readerImage { margin: 0; }
 @media (max-width: 700px) {
   .readerShell .readerToolbarPrimary { gap: 0.3rem; grid-template-columns: auto minmax(6rem, 1fr) auto; }
   .readerShell .readerTitle { align-items: center; font-size: 0.7rem; text-align: center; }
   .readerShell .readerChapterControls { gap: 0.2rem; }
-  .readerShell .readerControls .quietButton { font-size: 0.7rem; padding: 0.28rem 0.38rem; }
+  .readerShell .readerControls .quietButton { font-size: 0.7rem; padding: 0.2rem 0.38rem; }
 }
 .mangaTagList { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .45rem; }
 .mangaPageHeading { align-items: start; display: grid; gap: .42rem; grid-template-columns: minmax(0, 1fr); margin-bottom: .75rem; }

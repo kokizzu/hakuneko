@@ -285,7 +285,7 @@
   $: activePageLayout = resolveReaderLayout(layout, pageAspectRatios[index] || 0, viewportWidth, viewportHeight, pageAspectRatios[index + 1] || 0);
   $: isScroll = activePageLayout === 'scroll';
   $: isDouble = !isScroll && activeGroup.length === 2;
-  $: isRightToLeft = isDouble && layout === 'double-rtl';
+  $: isRightToLeft = layout === 'auto' || layout === 'double-rtl';
   $: resolvedLayout = isScroll ? 'scroll' : isDouble ? (isRightToLeft ? 'double-rtl' : 'double-ltr') : 'single';
   $: spreadPages = isDouble
     ? (isRightToLeft ? [...activeGroup].reverse() : activeGroup).map((pageIndex) => pages[pageIndex]).filter(Boolean)
@@ -317,7 +317,7 @@
   <title>HakuNeko Go · {title}</title>
 </svelte:head>
 
-<main class="readerShell">
+<main class:readerFitSpread={isDouble} class="readerShell">
   <header class="readerToolbar">
     <div class="readerToolbarPrimary">
       <a class="quietButton actionLink" href={`/manga.html?${new URLSearchParams({ connector, mangaId })}`}>← Chapters</a>
@@ -329,8 +329,13 @@
     </div>
     <div class="readerToolbarSecondary">
       <div class="readerControls readerPageControls">
-        <button class="quietButton" on:click={() => step(-1)} disabled={previousPageIndex === index}>Previous page</button>
-        <button class="quietButton" on:click={() => step(1)} disabled={nextPageIndex === index}>Next page</button>
+        {#if isRightToLeft}
+          <button class="quietButton" on:click={() => step(1)} disabled={nextPageIndex === index}>Next page</button>
+          <button class="quietButton" on:click={() => step(-1)} disabled={previousPageIndex === index}>Previous page</button>
+        {:else}
+          <button class="quietButton" on:click={() => step(-1)} disabled={previousPageIndex === index}>Previous page</button>
+          <button class="quietButton" on:click={() => step(1)} disabled={nextPageIndex === index}>Next page</button>
+        {/if}
         <span class="readerPagePosition">{pages.length ? `${isDouble && visiblePageEnd - activeGroup[0] > 1 ? `Pages ${activeGroup[0] + 1}–${visiblePageEnd}` : `Page ${activeGroup[0] + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span>
         <button class="quietButton" aria-label="Decrease page size" on:click={() => adjustPageWidth(-10)}>−</button>
         <span class="readerControlValue">{pageWidth}%</span>

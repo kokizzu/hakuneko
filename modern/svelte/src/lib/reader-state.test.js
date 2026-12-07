@@ -7,7 +7,7 @@ test('automatic layout keeps landscape pages single on a landscape screen', () =
 });
 
 test('automatic layout pairs only two portrait pages on a landscape screen', () => {
-  assert.equal(resolveReaderLayout('auto', 1.42, 1880, 1080, 1.38), 'double-ltr');
+  assert.equal(resolveReaderLayout('auto', 1.42, 1880, 1080, 1.38), 'double-rtl', 'manga spreads default to Japanese right-to-left reading order');
   assert.equal(resolveReaderLayout('auto', 1.42, 1880, 1080, 0.72), 'single');
 });
 

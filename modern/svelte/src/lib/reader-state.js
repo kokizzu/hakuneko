@@ -39,7 +39,7 @@ export function resolveReaderLayout(mode, pageAspectRatio, screenWidth, screenHe
     return 'single';
   }
   if (mode === 'double-ltr' || mode === 'double-rtl') return mode;
-  return 'double-ltr';
+  return 'double-rtl';
 }
 
 export function readerPageGroups(mode, pageAspectRatios, screenWidth, screenHeight) {

@@ -20,7 +20,7 @@ assert.deepEqual(loadReaderPreferences(readerPreferenceStorage), { pageWidth: 10
 assert.deepEqual(loadReaderPreferences({ getItem: () => '{bad json' }), { pageWidth: 92, pageGap: 8, layout: 'auto' });
 assert.equal(loadReaderPreferences({ getItem: () => '{"continuous":true}' }).layout, 'scroll', 'previous continuous-scroll setting migrates to the new layout selector');
 assert.equal(resolveReaderLayout('auto', 2.1, 1600, 900), 'scroll', 'automatic mode uses a continuous stack for tall webtoon pages');
-assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900, 1.4), 'double-ltr', 'automatic mode pairs two portrait pages on a landscape screen');
+assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900, 1.4), 'double-rtl', 'automatic manga spreads use right-to-left reading order');
 assert.equal(resolveReaderLayout('auto', 0.72, 1600, 900, 1.4), 'single', 'a landscape page stays single on a landscape screen');
 assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900, 0.72), 'single', 'automatic mode does not pair a portrait and landscape page');
 assert.equal(resolveReaderLayout('auto', 1.4, 800, 1200), 'single', 'automatic mode uses a single page on portrait screens');
@@ -991,6 +991,7 @@ try {
         return { heights: [back.height, button.height, select.height], nextPageRight: nextPage.right, positionLeft: position.left };
       })()`);
       assert.ok(Math.max(...readerControlSizes.heights) - Math.min(...readerControlSizes.heights) <= 1, `reader buttons and dropdown have consistent heights (${JSON.stringify(readerControlSizes)})`);
+      assert.ok(Math.max(...readerControlSizes.heights) <= 28, `reader buttons and dropdown use compact vertical padding (${JSON.stringify(readerControlSizes)})`);
       assert.ok(readerControlSizes.positionLeft >= readerControlSizes.nextPageRight - 1, 'page counter appears after the Next page control');
       let imageWidth = 0;
       const imageDeadline = Date.now() + 5000;
@@ -1013,7 +1014,37 @@ try {
       await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture` });
       await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Aligned double-page opening spread');
-      assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [0, 1], 'the first two portrait pages form the opening spread');
+      assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [1, 0], 'Japanese manga spreads show the right page first, then the left page');
+      assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerPageControls button")).slice(0, 2).map((button) => button.textContent.trim())'), ['Next page', 'Previous page'], 'right-to-left navigation places Next page on the left');
+      const spreadFit = await browserSession.evaluate(`(() => {
+        const shell = document.querySelector('.readerShell');
+        const toolbar = document.querySelector('.readerToolbar').getBoundingClientRect();
+        const stage = document.querySelector('.readerStage');
+        const stageBounds = stage.getBoundingClientRect();
+        const imageBounds = [...stage.querySelectorAll('.readerImage')].map((image) => image.getBoundingClientRect());
+        return {
+          viewportHeight: window.innerHeight,
+          shellHeight: shell.getBoundingClientRect().height,
+          shellDisplay: getComputedStyle(shell).display,
+          shellDirection: getComputedStyle(shell).flexDirection,
+          toolbarBottom: toolbar.bottom,
+          stageTop: stageBounds.top,
+          stageBottom: stageBounds.bottom,
+          stageClientHeight: stage.clientHeight,
+          stageScrollHeight: stage.scrollHeight,
+          imageBottoms: imageBounds.map((bounds) => bounds.bottom),
+        };
+      })()`);
+      assert.equal(spreadFit.shellHeight, spreadFit.viewportHeight, `double-page reader fills the available window height (${JSON.stringify(spreadFit)})`);
+      assert.equal(spreadFit.shellDisplay, 'flex', `double-page reader reserves the toolbar then fills the remaining window (${JSON.stringify(spreadFit)})`);
+      assert.equal(spreadFit.shellDirection, 'column', `reader toolbar and spread stack vertically (${JSON.stringify(spreadFit)})`);
+      assert.ok(spreadFit.stageTop >= spreadFit.toolbarBottom - 1, `spread starts below the toolbar (${JSON.stringify(spreadFit)})`);
+      assert.ok(spreadFit.stageBottom <= spreadFit.viewportHeight + 1, `spread stays inside the window (${JSON.stringify(spreadFit)})`);
+      assert.ok(spreadFit.imageBottoms.every((bottom) => bottom <= spreadFit.stageBottom + 1), `both pages fit the remaining reader height (${JSON.stringify(spreadFit)})`);
+      await browserSession.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`);
+      await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Left arrow advances in right-to-left mode');
+      await browserSession.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+      await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Right arrow returns to the previous right-to-left spread');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Standalone landscape page');
       const landscapePage = await browserSession.evaluate(`(() => {
@@ -1026,7 +1057,25 @@ try {
       assert.ok(Math.abs(landscapePage.naturalRatio - landscapePage.renderedRatio) < 0.02, `landscape page keeps its full aspect ratio (${JSON.stringify(landscapePage)})`);
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Pages 4–5 of 6'), 'Double-page spread after a standalone page');
-      assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [3, 4], 'next navigation resumes with the aligned portrait pair after a standalone page');
+      assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [4, 3], 'next navigation resumes with the aligned portrait pair in right-to-left reading order');
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 3199, height: 430, deviceScaleFactor: 1, mobile: false });
+      await waitForBody(browserSession, (body) => body.includes('Pages 4–5 of 6'), 'Short landscape double-page spread');
+      const shortSpreadFit = await browserSession.evaluate(`(() => {
+        const shell = document.querySelector('.readerShell');
+        const stage = document.querySelector('.readerStage');
+        return {
+          viewportHeight: window.innerHeight,
+          shellHeight: shell.getBoundingClientRect().height,
+          stageBottom: stage.getBoundingClientRect().bottom,
+          stageClientHeight: stage.clientHeight,
+          stageScrollHeight: stage.scrollHeight,
+          imageBottoms: [...stage.querySelectorAll('.readerImage')].map((image) => image.getBoundingClientRect().bottom),
+        };
+      })()`);
+      assert.equal(shortSpreadFit.shellHeight, shortSpreadFit.viewportHeight, `short landscape reader still fills the available window (${JSON.stringify(shortSpreadFit)})`);
+      assert.ok(shortSpreadFit.stageBottom <= shortSpreadFit.viewportHeight + 1, `short landscape spread stays in the viewport (${JSON.stringify(shortSpreadFit)})`);
+      assert.ok(shortSpreadFit.stageScrollHeight <= shortSpreadFit.stageClientHeight + 1, `short landscape spread does not require vertical scrolling (${JSON.stringify(shortSpreadFit)})`);
+      assert.ok(shortSpreadFit.imageBottoms.every((bottom) => bottom <= shortSpreadFit.stageBottom + 1), `short landscape pages fit below the toolbar (${JSON.stringify(shortSpreadFit)})`);
       process.stdout.write(`${browser.name} headless overview, settings, queue search/retry, manga filters/batch queue, live preview, reader controls, and disk usage checks passed.\n`);
     } finally {
       browserSession.socket.close();
