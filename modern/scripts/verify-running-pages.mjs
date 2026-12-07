@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const baseURL = process.env.HAKUNEKO_URL || 'http://127.0.0.1:4077';
+const temporary = await mkdtemp(path.join(os.tmpdir(), 'hakuneko-live-pages-'));
+let browserProcess;
+let socket;
+let browserLog = '';
+
+async function chromiumPath() {
+  for (const name of ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']) {
+    const result = spawnSync('which', [name], { encoding: 'utf8' });
+    if (result.status !== 0 || !result.stdout.trim()) continue;
+    const binary = result.stdout.trim();
+    const probeProfile = path.join(temporary, `${name}-probe-profile`);
+    await mkdir(probeProfile);
+    const probe = spawnSync(binary, [
+      '--headless', '--no-sandbox', '--disable-gpu', `--user-data-dir=${probeProfile}`, '--dump-dom', 'about:blank',
+    ], { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
+    if (probe.status === 0 && probe.stdout.includes('<html')) return binary;
+  }
+  throw new Error('No Chromium or Chrome executable is available for live-page verification.');
+}
+
+async function waitUntil(read, predicate, label, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  let value;
+  while (Date.now() < deadline) {
+    value = await read();
+    if (predicate(value)) return value;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`${label} did not become ready before timeout.`);
+}
+
+try {
+  const statusResponse = await fetch(new URL('/api/status', baseURL), { signal: AbortSignal.timeout(10000) });
+  assert.equal(statusResponse.status, 200, 'running app status endpoint returns HTTP 200');
+  const bookmarksResponse = await fetch(new URL('/api/bookmarks?page=1&limit=1', baseURL), { signal: AbortSignal.timeout(10000) });
+  assert.equal(bookmarksResponse.status, 200, 'running app bookmark endpoint returns HTTP 200');
+
+  const profile = path.join(temporary, 'profile');
+  await mkdir(profile);
+  browserProcess = spawn(await chromiumPath(), [
+    '--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+    '--disable-extensions', '--no-first-run', '--no-default-browser-check',
+    '--remote-allow-origins=*', '--remote-debugging-port=0',
+    `--user-data-dir=${profile}`, 'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+  browserProcess.stderr.on('data', (chunk) => { browserLog += chunk.toString(); });
+
+  const portFile = path.join(profile, 'DevToolsActivePort');
+  const portText = await waitUntil(async () => {
+    if (browserProcess.exitCode !== null) throw new Error(`Headless browser exited during startup (${browserProcess.exitCode}). ${browserLog}`);
+    try { return (await readFile(portFile, 'utf8')).split('\n')[0]; } catch { return ''; }
+  }, (value) => Number(value) > 0, 'headless browser startup');
+  const port = Number(portText.trim());
+  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const target = targets.find((item) => item.type === 'page');
+  assert.ok(target?.webSocketDebuggerUrl, 'headless browser exposes a page target');
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Timed out connecting to Chromium DevTools.')), 10000);
+    socket.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+    socket.addEventListener('error', () => { clearTimeout(timer); reject(new Error('Could not connect to Chromium DevTools.')); }, { once: true });
+  });
+
+  let nextID = 0;
+  const pending = new Map();
+  const errors = [];
+  socket.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data.toString());
+    if (!message.id) {
+      if (message.method === 'Runtime.exceptionThrown') {
+        const details = message.params.exceptionDetails;
+        const description = details.exception?.description || details.exception?.value || details.text || 'JavaScript exception';
+        const location = details.url ? ` at ${details.url}:${details.lineNumber ?? 0}:${details.columnNumber ?? 0}` : '';
+        errors.push(`${description}${location}`.slice(0, 1000));
+      }
+      if (message.method === 'Runtime.consoleAPICalled' && message.params.type === 'error') {
+        errors.push(message.params.args.map((arg) => arg.value ?? arg.description ?? '').filter(Boolean).join(' ').slice(0, 400) || 'console.error');
+      }
+      if (message.method === 'Network.loadingFailed') errors.push(`request failed: ${message.params.errorText}`);
+      return;
+    }
+    const waiting = pending.get(message.id);
+    if (!waiting) return;
+    pending.delete(message.id);
+    if (message.error) waiting.reject(new Error(message.error.message));
+    else waiting.resolve(message.result);
+  });
+  const command = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++nextID;
+    pending.set(id, { resolve, reject });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async (expression) => {
+    const result = await command('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+    return result.result?.value;
+  };
+
+  await command('Network.enable');
+  await command('Runtime.enable');
+  await command('Page.enable');
+  const pages = [
+    { route: '/', label: 'overview', ready: (body) => body.includes('Overview') },
+    { route: '/bookmarks.html', label: 'bookmarks', ready: (body) => body.includes('Showing') && !body.includes('Loading bookmarks…') },
+    { route: '/settings.html', label: 'settings', ready: (body) => body.includes('Database size and table rows') },
+    { route: '/manga.html', label: 'manga', ready: (body) => body.length > 80 },
+    { route: '/reader.html', label: 'reader', ready: (body) => body.length > 80 },
+  ];
+  for (const page of pages) {
+    const pageErrorsBefore = errors.length;
+    await command('Page.navigate', { url: new URL(page.route, baseURL).toString() });
+    let body;
+    try {
+      body = await waitUntil(() => evaluate('document.body?.innerText || ""'), page.ready, `${page.label} page render`);
+    } catch (error) {
+      const diagnostic = await evaluate(`(() => {
+        const body = document.body?.innerText || '';
+        return {
+          bodyLength: body.length,
+          appChildren: document.querySelector('#app')?.children.length || 0,
+          hasLoadingBookmarks: body.includes('Loading bookmarks'),
+          hasShowingSummary: body.includes('Showing'),
+          searchFieldPresent: Boolean(document.querySelector('[placeholder="Search title or ID"]')),
+          tableRowCount: document.querySelectorAll('#app table tbody tr').length,
+          alertCount: document.querySelectorAll('#app [role="alert"]').length,
+        };
+      })()`);
+      throw new Error(`${error.message} DOM=${JSON.stringify(diagnostic)} browserErrors=${JSON.stringify(errors.slice(pageErrorsBefore))}`);
+    }
+    const mounted = await evaluate('Boolean(document.querySelector("#app")?.children.length)');
+    assert.ok(mounted, `${page.label} page mounted its application view`);
+    const pageErrors = errors.slice(pageErrorsBefore);
+    assert.deepEqual(pageErrors, [], `${page.label} page has no JavaScript or resource errors`);
+    process.stdout.write(`${page.label}: rendered (${body.length} characters), no browser errors\n`);
+  }
+} catch (error) {
+  if (browserProcess?.exitCode !== null && browserProcess?.exitCode !== undefined) {
+    process.stderr.write(browserLog);
+  }
+  throw error;
+} finally {
+  socket?.close();
+  if (browserProcess && browserProcess.exitCode === null) {
+    browserProcess.kill('SIGTERM');
+    await new Promise((resolve) => browserProcess.once('exit', resolve));
+  }
+  await rm(temporary, { recursive: true, force: true });
+}

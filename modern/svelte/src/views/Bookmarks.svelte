@@ -506,7 +506,7 @@
               <td class="sourceIdCell"><code>{row.mangaId}</code></td>
               <td class="usageCell">
                 <span>{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters</span>
-                {#if row.downloadedChapters}<small class="downloadedPageCount">{(row.downloadedPages || 0).toLocaleString()} pages{#if !row.pageCountsReady} · {row.pendingPageCounts.toLocaleString()} page counts pending{/if}</small>{/if}
+                {#if row.downloadedChapters}<small class="downloadedPageCount">{(row.downloadedPages || 0).toLocaleString()} pages{#if row.pageCountsReady === false} · {Number(row.pendingPageCounts || 0).toLocaleString()} page counts pending{/if}</small>{/if}
               </td>
               <td class="usageCell">{formatBytes(row.downloadedBytes)}</td>
               <td class="dateCell">{formatDateTime(row.lastDownloadedAt) || '—'}</td>
