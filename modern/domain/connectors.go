@@ -54,6 +54,7 @@ func NewConnectors() map[string]Connector {
 		"mangadex":             mangaDexConnector{},
 		"mangafire":            mangaFireConnector{base: "https://mangafire.to"},
 		"webtoon":              siteConnector{id: "webtoon", base: "https://www.webtoons.com", kind: "webtoon", defaultLanguage: "en"},
+		"xoxocomic":            siteConnector{id: "xoxocomic", base: "https://xoxocomic.com", kind: "xoxocomic", defaultLanguage: "en"},
 		"batoto":               batotoConnector{base: "https://bato.to"},
 		"hentai2read":          hentai2ReadConnector{base: "https://hentai2read.com"},
 		"mangakakalotfun":      mangaHubConnector{base: "https://mangahub.io", apiURL: "https://api.mghcdn.com/graphql", cdnBase: "https://imgx.mghcdn.com", path: "m01", access: &mangaHubAccessState{}},
@@ -146,6 +147,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return mangaHereChapters(ctx, client, c.base, bookmark)
 	case "komascans":
 		return komaScansChapters(ctx, client, c.base, bookmark)
+	case "xoxocomic":
+		return xoxocomicChapters(ctx, client, c.base, bookmark)
 	}
 	uri, err := siteURL(c.base, bookmark.MangaID)
 	if err != nil {
@@ -272,6 +275,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
 			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasClass(node, "_images")
 		})
+	case "xoxocomic":
+		return xoxocomicPages(ctx, client, chapter.ID)
 	case "mangahasu":
 		return mangaHasuPages(ctx, client, c.base, chapter.ID)
 	case "komiku":
