@@ -30,6 +30,7 @@ export function normalizeReaderPreferences(value = {}) {
 export function resolveReaderLayout(mode, pageAspectRatio, screenWidth, screenHeight, nextPageAspectRatio = 0) {
   if (mode === 'scroll' || mode === 'single') return mode;
   if (mode === 'auto' && Number.isFinite(pageAspectRatio) && pageAspectRatio >= 1.8) return 'scroll';
+  if (mode === 'auto' && Number.isFinite(nextPageAspectRatio) && nextPageAspectRatio >= 1.8) return 'single';
   const explicitDouble = mode === 'double-ltr' || mode === 'double-rtl';
   const automaticDouble = mode === 'auto' && screenWidth >= 900 && screenWidth > screenHeight;
   if (!explicitDouble && !automaticDouble) {

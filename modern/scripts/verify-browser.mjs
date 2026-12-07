@@ -492,11 +492,13 @@ try {
           }
           if (requestURL.includes('/api/reader/pages') && new URL(requestURL, location.origin).searchParams.get('chapterId')) {
             const chapterId = new URL(requestURL, location.origin).searchParams.get('chapterId');
-            if (chapterId === 'layout-fixture') {
+            if (chapterId === 'layout-fixture' || chapterId === 'family-with-benefits-fixture') {
               const svg = (width, height, color) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '"><rect width="100%" height="100%" fill="' + color + '"/></svg>');
-              const sizes = [[500, 720], [500, 700], [1000, 600], [500, 700], [500, 720], [500, 700]];
+              const sizes = chapterId === 'family-with-benefits-fixture'
+                ? [[500, 720], [600, 1920], [500, 720], [500, 700], [500, 720], [500, 700]]
+                : [[500, 720], [500, 700], [1000, 600], [500, 700], [500, 720], [500, 700]];
               const pages = sizes.map(([width, height], index) => ({ index, url: svg(width, height, ['#a22', '#2a2', '#22a', '#aa2', '#a2a', '#2aa'][index]) }));
-              return new Response(JSON.stringify({ title: 'Reader layout fixture', live: true, pages }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+              return new Response(JSON.stringify({ title: chapterId === 'family-with-benefits-fixture' ? 'Family with Benefits' : 'Reader layout fixture', live: true, pages }), { status: 200, headers: { 'Content-Type': 'application/json' } });
             }
             return new Response(JSON.stringify({ title: (chapterId === 'chapter-2' ? 'Chapter 2' : 'Chapter 5') + ' live preview', live: true, pages: [{ index: 0, url: 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
@@ -1118,6 +1120,23 @@ try {
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Pages 4–5 of 6'), 'Double-page spread after a standalone page');
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [4, 3], 'next navigation resumes with the aligned portrait pair in right-to-left reading order');
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=family-with-benefits-fixture` });
+      await waitForBody(browserSession, (body) => body.includes('Family with Benefits') && body.includes('Page 1 of 6'), 'Family with Benefits opening page');
+      assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [0], 'a long following manhwa page is not paired with page 1');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Long manhwa page');
+      assert.equal(await browserSession.evaluate('Boolean(document.querySelector(".readerStack"))'), true, 'the long second manhwa page uses continuous scrolling');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Pages 3–4 of 6'), 'Next from the long second page');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Pages 5–6 of 6'), 'Next from page 3 advances instead of returning to page 1');
+      assert.ok(!await browserSession.evaluate('document.body.innerText.includes("Pages 1–2 of 6")'), 'long-page navigation does not jump back to the opening spread');
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture` });
+      await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Restore the mixed-aspect reader fixture');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Restore the standalone landscape page');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Pages 4–5 of 6'), 'Restore the aligned portrait spread');
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 3199, height: 430, deviceScaleFactor: 1, mobile: false });
       await waitForBody(browserSession, (body) => body.includes('Pages 4–5 of 6'), 'Short landscape double-page spread');
       const shortSpreadFit = await browserSession.evaluate(`(() => {
