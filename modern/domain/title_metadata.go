@@ -82,6 +82,41 @@ func attachMangaMetadata(chapters []Chapter, title string, tags []string) {
 	}
 }
 
+func webtoonGenreTags(doc *html.Node) []string {
+	var tags []string
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || !hasClass(node, "genre") || !hasAncestorClass(node, "detail_header") {
+			return
+		}
+		if value := strings.TrimSpace(cleanText(node)); plausibleMangaTag(value) {
+			tags = append(tags, value)
+		}
+	})
+	return mergeTags(tags)
+}
+
+func mergeTags(groups ...[]string) []string {
+	tags := make(map[string]string)
+	for _, group := range groups {
+		for _, tag := range group {
+			tag = strings.TrimSpace(tag)
+			if !plausibleMangaTag(tag) {
+				continue
+			}
+			key := strings.ToLower(tag)
+			if _, exists := tags[key]; !exists {
+				tags[key] = tag
+			}
+		}
+	}
+	values := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		values = append(values, tag)
+	}
+	sort.Slice(values, func(i, j int) bool { return strings.ToLower(values[i]) < strings.ToLower(values[j]) })
+	return values
+}
+
 func stripSiteSuffix(title string) string {
 	title = strings.TrimSpace(title)
 	for _, separator := range []string{" | ", " — ", " - "} {

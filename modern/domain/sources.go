@@ -106,6 +106,8 @@ func sourceDisplayName(id string) string {
 		return "MangaKakalot Fun"
 	case "comick":
 		return "Comick"
+	case "webtoon":
+		return "WEBTOON"
 	case "nhentai":
 		return "nHentai"
 	case "r34porn":
@@ -138,6 +140,8 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 		title := titleFromMangaURL(parsed)
 		if source.ID == "asurascans" {
 			title = trimAsuraSlugSuffix(title)
+		} else if source.ID == "webtoon" {
+			title = webtoonTitleFromURL(parsed)
 		} else if source.ID == "nhentai" {
 			if galleryID, idErr := nhentaiGalleryID(parsed.String()); idErr == nil {
 				title = "nHentai gallery " + galleryID
@@ -184,6 +188,11 @@ func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
 		return requestedHost == "manganelo.com" || requestedHost == "readmanganato.com"
 	case "mangakakalot":
 		return requestedHost == "mangakakalots.com"
+	case "webtoon":
+		switch requestedHost {
+		case "usw.webtoons.com", "usw-m.webtoons.com", "m.webtoons.com":
+			return true
+		}
 	}
 	return false
 }
@@ -198,11 +207,30 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 		canonicalize = host == "manganelo.com" || host == "readmanganato.com"
 	case "mangakakalot":
 		canonicalize = host == "mangakakalots.com"
+	case "webtoon":
+		canonicalize = host == "usw.webtoons.com" || host == "usw-m.webtoons.com" || host == "m.webtoons.com"
 	}
 	if canonicalize {
 		requested.Scheme = base.Scheme
 		requested.Host = base.Host
 	}
+}
+
+func webtoonTitleFromURL(parsed *url.URL) string {
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(segments) == 0 {
+		return ""
+	}
+	last := segments[len(segments)-1]
+	if strings.EqualFold(last, "list") && len(segments) >= 2 {
+		last = segments[len(segments)-2]
+	}
+	decoded, err := url.PathUnescape(last)
+	if err == nil {
+		last = decoded
+	}
+	last = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(last, "-", " "), "_", " "))
+	return strings.Join(strings.Fields(last), " ")
 }
 
 func trimAsuraSlugSuffix(title string) string {

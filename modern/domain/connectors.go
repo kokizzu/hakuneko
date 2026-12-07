@@ -53,6 +53,7 @@ func NewConnectors() map[string]Connector {
 	connectors := map[string]Connector{
 		"mangadex":             mangaDexConnector{},
 		"mangafire":            mangaFireConnector{base: "https://mangafire.to"},
+		"webtoon":              siteConnector{id: "webtoon", base: "https://www.webtoons.com", kind: "webtoon", defaultLanguage: "en"},
 		"batoto":               batotoConnector{base: "https://bato.to"},
 		"hentai2read":          hentai2ReadConnector{base: "https://hentai2read.com"},
 		"mangakakalotfun":      mangaHubConnector{base: "https://mangahub.io", apiURL: "https://api.mghcdn.com/graphql", cdnBase: "https://imgx.mghcdn.com", path: "m01", access: &mangaHubAccessState{}},
@@ -191,6 +192,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 			parentMatch = hasAncestorClass(node, "field-item") && hasAncestorClass(node, "chapter")
 		case "anyacg":
 			parentMatch = hasAncestorClass(node, "cl")
+		case "webtoon":
+			parentMatch = hasClass(node, "detail_list_link") && hasAncestorClass(node, "_episodeItem")
 		}
 		if !parentMatch {
 			return
@@ -218,6 +221,13 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 				title = cleanText(titleNode)
 			}
 		}
+		if c.kind == "webtoon" {
+			if titleNode := descendant(node, func(n *html.Node) bool {
+				return n.Type == html.ElementNode && hasClass(n, "subj")
+			}); titleNode != nil {
+				title = cleanText(titleNode)
+			}
+		}
 		title = strings.TrimSpace(strings.ReplaceAll(title, bookmark.Title, ""))
 		if c.kind == "manganel" {
 			title = regexp.MustCompile(`(?i)\s+(manga|webtoon|others)\s*$`).ReplaceAllString(title, "")
@@ -241,6 +251,9 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		}
 	}
 	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	if c.kind == "webtoon" {
+		tags = mergeTags(tags, webtoonGenreTags(doc))
+	}
 	attachMangaMetadata(result, title, tags)
 	return uniqueChapters(result), nil
 }
@@ -254,6 +267,10 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 	case "mangabat":
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
 			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasAncestorClass(node, "container-chapter-reader")
+		})
+	case "webtoon":
+		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasClass(node, "_images")
 		})
 	case "mangahasu":
 		return mangaHasuPages(ctx, client, c.base, chapter.ID)

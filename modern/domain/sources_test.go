@@ -24,6 +24,7 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 		"komascans":       "https://komascans.com",
 		"nhentai":         "https://nhentai.net",
 		"comick":          "https://comick.io",
+		"webtoon":         "https://www.webtoons.com",
 		"mangakakalotfun": "https://mangahub.io",
 		"komikindo":       "https://komikindo.ch",
 	} {
@@ -65,6 +66,7 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed", ""},
 		{"https://mangahub.io/manga/a-title", "mangakakalotfun", "a title", ""},
 		{"https://komikindo.ch/komik/tada-de-wa-dakaremasen/", "komikindo", "tada de wa dakaremasen", ""},
+		{"https://usw-m.webtoons.com/en/thriller/pigpen/list?title_no=2275", "webtoon", "pigpen", "https://www.webtoons.com/en/thriller/pigpen/list?title_no=2275"},
 	}
 	for _, test := range cases {
 		t.Run(test.connector, func(t *testing.T) {
