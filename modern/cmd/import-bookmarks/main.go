@@ -71,6 +71,7 @@ func run() error {
 	if len(bookmarks) == 0 {
 		return errors.New("bookmark URL file contains no supported URLs")
 	}
+	recognized := len(bookmarks)
 
 	connectorToQueue := strings.ToLower(strings.TrimSpace(*queueConnector))
 	if connectorToQueue != "" {
@@ -91,11 +92,18 @@ func run() error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
+	bookmarks, blocked, err := excludeDeletedBookmarks(ctx, store, bookmarks)
+	if err != nil {
+		return fmt.Errorf("check deleted-title records: %w", err)
+	}
+	for _, item := range blocked {
+		fmt.Fprintf(os.Stderr, "blocked deleted title: %s [%s]: %s\n", item.Bookmark.Title, item.Bookmark.Connector, item.Warning)
+	}
 	added, err := store.AddBookmarks(ctx, bookmarks)
 	if err != nil {
 		return fmt.Errorf("save bookmarks: %w", err)
 	}
-	fmt.Printf("bookmarks: requested=%d recognized=%d added=%d skipped=%d\n", len(fields), len(bookmarks), added, len(bookmarks)-added)
+	fmt.Printf("bookmarks: requested=%d recognized=%d added=%d skipped=%d blockedDeleted=%d\n", len(fields), recognized, added, len(bookmarks)-added, len(blocked))
 
 	if connectorToQueue != "" {
 		scanner := domain.NewScanner(store, cfg.DownloadDir, cfg.UseSubdirectory, cfg.ChapterFormat)
@@ -132,4 +140,26 @@ func run() error {
 		return fmt.Errorf("saved supported bookmarks, but rejected %d URL(s)", len(invalid))
 	}
 	return nil
+}
+
+type blockedDeletedBookmark struct {
+	Bookmark model.Bookmark
+	Warning  string
+}
+
+func excludeDeletedBookmarks(ctx context.Context, store *model.Store, bookmarks []model.Bookmark) ([]model.Bookmark, []blockedDeletedBookmark, error) {
+	active := make([]model.Bookmark, 0, len(bookmarks))
+	blocked := make([]blockedDeletedBookmark, 0)
+	for _, bookmark := range bookmarks {
+		deleted, found, err := store.GetDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if found {
+			blocked = append(blocked, blockedDeletedBookmark{Bookmark: bookmark, Warning: deleted.WarningAt(time.Now().UTC())})
+			continue
+		}
+		active = append(active, bookmark)
+	}
+	return active, blocked, nil
 }
