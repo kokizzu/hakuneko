@@ -90,6 +90,36 @@ func (c fixtureConnector) ListPages(context.Context, *http.Client, Chapter) ([]P
 	return []Page{{URL: c.pageURL}}, nil
 }
 
+func TestWriteCBZRejectsHTMLAndEmptyPageResponses(t *testing.T) {
+	cases := []struct {
+		name        string
+		contentType string
+		body        string
+	}{
+		{name: "HTML error page", contentType: "text/html; charset=utf-8", body: "<!doctype html><html><body>404 Not Found</body></html>"},
+		{name: "HTML body mislabeled as octet stream", contentType: "application/octet-stream", body: "<!doctype html><html><body>Image unavailable</body></html>"},
+		{name: "empty body", contentType: "application/octet-stream", body: ""},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", testCase.contentType)
+				_, _ = fmt.Fprint(w, testCase.body)
+			}))
+			defer server.Close()
+
+			destination := filepath.Join(t.TempDir(), "chapter.cbz")
+			err := writeCBZ(context.Background(), server.Client(), destination, []Page{{URL: server.URL}})
+			if err == nil {
+				t.Fatal("writeCBZ accepted a non-image page response")
+			}
+			if _, statErr := os.Stat(destination); !os.IsNotExist(statErr) {
+				t.Fatalf("invalid archive remains at %s (stat error: %v)", destination, statErr)
+			}
+		})
+	}
+}
+
 func TestListMangaChaptersPersistsAndIndexesFetchedMetadata(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
@@ -209,6 +239,7 @@ func TestQueueWorkerCapsParallelismToDistinctSourcesAndRoundRobins(t *testing.T)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
 		_, _ = w.Write([]byte("image bytes"))
 	}))
 	t.Cleanup(imageServer.Close)

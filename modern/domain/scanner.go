@@ -2,6 +2,8 @@ package domain
 
 import (
 	"archive/zip"
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -1125,6 +1127,17 @@ func writeCBZ(ctx context.Context, client *http.Client, destination string, page
 			_ = response.Body.Close()
 			return fmt.Errorf("download page %d returned HTTP %d", index+1, response.StatusCode)
 		}
+		mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+		if strings.HasPrefix(mediaType, "text/") || mediaType == "application/xhtml+xml" || mediaType == "application/json" {
+			_ = response.Body.Close()
+			return fmt.Errorf("download page %d returned %s instead of an image", index+1, mediaType)
+		}
+		body := bufio.NewReader(response.Body)
+		prefix, _ := body.Peek(512)
+		if looksLikeHTMLDocument(prefix) {
+			_ = response.Body.Close()
+			return fmt.Errorf("download page %d returned HTML instead of an image", index+1)
+		}
 		entryName := mangaFireImageName(index, page, response.Header.Get("Content-Type"))
 		header := &zip.FileHeader{Name: entryName, Method: zip.Store}
 		entry, createErr := archive.CreateHeader(header)
@@ -1135,15 +1148,18 @@ func writeCBZ(ctx context.Context, client *http.Client, destination string, page
 		var written int
 		var copyErr error
 		if page.Scramble > 0 {
-			written, copyErr = writeMangaFireImage(entry, response.Body, page.Scramble)
+			written, copyErr = writeMangaFireImage(entry, body, page.Scramble)
 		} else {
 			var count int64
-			count, copyErr = io.Copy(entry, io.LimitReader(response.Body, 80<<20+1))
+			count, copyErr = io.Copy(entry, io.LimitReader(body, 80<<20+1))
 			written = int(count)
 		}
 		_ = response.Body.Close()
 		if copyErr != nil {
 			return fmt.Errorf("write page %d: %w", index+1, copyErr)
+		}
+		if written == 0 {
+			return fmt.Errorf("download page %d returned an empty image", index+1)
 		}
 		if written > 80<<20 {
 			return fmt.Errorf("page %d exceeded 80 MiB", index+1)
@@ -1165,6 +1181,17 @@ func writeCBZ(ctx context.Context, client *http.Client, destination string, page
 		return fmt.Errorf("install chapter archive: %w", err)
 	}
 	return nil
+}
+
+func looksLikeHTMLDocument(data []byte) bool {
+	data = bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf}))
+	lower := bytes.ToLower(data)
+	for _, prefix := range [][]byte{[]byte("<!doctype html"), []byte("<html"), []byte("<head"), []byte("<body")} {
+		if bytes.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func pageExtension(address, contentType string) string {

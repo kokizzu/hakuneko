@@ -268,9 +268,7 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasClass(node, "page-image")
 		})
 	case "mangakatana":
-		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
-			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasAncestorID(node, "imgs") && hasAncestorClass(node, "wrap_img")
-		})
+		return mangaKatanaPages(ctx, client, chapter.ID)
 	case "mangafreak":
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
 			return node.Type == html.ElementNode && (node.DataAtom == atom.Img || node.DataAtom == atom.Source) && hasAncestorClass(node, "read_image") && (hasClass(node, "mySlides") || hasAncestorClass(node, "mySlides"))
@@ -697,13 +695,68 @@ func pagesFromHTML(ctx context.Context, client *http.Client, pageURL, referer st
 		if !match(node) {
 			return
 		}
-		if src := firstAttribute(node, "data-src", "data-url", "srcset", "src"); src != "" {
+		if src := firstAttribute(node, "data-src", "data-url", "srcset", "src"); isUsablePageSource(src) {
 			if absolute, err := siteURL(pageURL, src); err == nil {
 				pages = append(pages, Page{URL: absolute, Referer: pageURL})
 			}
 		}
 	})
 	return uniquePages(pages), nil
+}
+
+var mangaKatanaImageListPattern = regexp.MustCompile(`(?s)\bthzq\s*=\s*\[([^\]]*)\]`)
+
+func mangaKatanaPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {
+	doc, err := fetchHTML(ctx, client, chapterURL, chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	var scripts strings.Builder
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Script {
+			return
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			if child.Type == html.TextNode {
+				scripts.WriteString(child.Data)
+				scripts.WriteByte('\n')
+			}
+		}
+	})
+
+	pages := make([]Page, 0)
+	if match := mangaKatanaImageListPattern.FindStringSubmatch(scripts.String()); len(match) == 2 {
+		for _, image := range jsStringPattern.FindAllStringSubmatch(match[1], -1) {
+			if len(image) != 2 || !isUsablePageSource(image[1]) {
+				continue
+			}
+			if absolute, err := siteURL(chapterURL, image[1]); err == nil {
+				pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+			}
+		}
+	}
+	if len(pages) > 0 {
+		return uniquePages(pages), nil
+	}
+
+	// Keep compatibility with chapter pages that still render image URLs in
+	// their DOM, but skip the `data-src="#"` placeholders used by lazy loading.
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Img || !hasAncestorID(node, "imgs") || !hasAncestorClass(node, "wrap_img") {
+			return
+		}
+		if src := firstAttribute(node, "data-src", "data-url", "srcset", "src"); isUsablePageSource(src) {
+			if absolute, err := siteURL(chapterURL, src); err == nil {
+				pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+			}
+		}
+	})
+	return uniquePages(pages), nil
+}
+
+func isUsablePageSource(source string) bool {
+	source = strings.TrimSpace(source)
+	return source != "" && source != "#" && !strings.HasPrefix(strings.ToLower(source), "javascript:")
 }
 
 func wordpressPages(ctx context.Context, client *http.Client, chapterURL string) ([]Page, error) {

@@ -13,6 +13,36 @@ import (
 	"github.com/kokizzu/hakuneko-modern/model"
 )
 
+func TestMangaKatanaAdapterReadsScriptImageURLsAndIgnoresPlaceholders(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/manga/example/c1" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<div id="imgs" data-pages="2"><div class="wrap_img"><img data-src="#"></div><div class="wrap_img"><img data-src="#"></div></div><script>var thzq=['/token/0.jpg','https://cdn.example/1.webp','/token/0.jpg'];</script>`)
+	}))
+	defer server.Close()
+
+	chapterURL := server.URL + "/manga/example/c1"
+	connector := siteConnector{id: "mangakatana", base: server.URL, kind: "mangakatana"}
+	pages, err := connector.ListPages(context.Background(), server.Client(), Chapter{ID: chapterURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Page{
+		{URL: server.URL + "/token/0.jpg", Referer: chapterURL},
+		{URL: "https://cdn.example/1.webp", Referer: chapterURL},
+	}
+	if len(pages) != len(want) {
+		t.Fatalf("pages = %+v, want %d script image URLs", pages, len(want))
+	}
+	for index := range want {
+		if pages[index] != want[index] {
+			t.Fatalf("page %d = %+v, want %+v", index+1, pages[index], want[index])
+		}
+	}
+}
+
 func TestHentai2ReadAdapterReadsInertiaChaptersAndReaderPages(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
