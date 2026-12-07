@@ -92,6 +92,8 @@ func sourceDisplayName(id string) string {
 		return "MangaFire"
 	case "asurascans":
 		return "Asura Scans"
+	case "xcomic":
+		return "XComic"
 	case "mangabuddy":
 		return "MangaBuddy"
 	case "komascans":

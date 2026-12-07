@@ -73,6 +73,7 @@ func NewConnectors() map[string]Connector {
 		"komiku":               siteConnector{id: "komiku", base: "https://komiku.id", kind: "komiku", defaultLanguage: "id"},
 		"mangatown":            siteConnector{id: "mangatown", base: "https://www.mangatown.com", kind: "mangatown", defaultLanguage: "en"},
 		"asurascans":           siteConnector{id: "asurascans", base: "https://asurascans.com", kind: "asura", defaultLanguage: "en"},
+		"xcomic":               siteConnector{id: "xcomic", base: "https://xcomic.net", kind: "xcomic", defaultLanguage: "en"},
 		"nhentai":              &nhentaiConnector{base: "https://nhentai.net", minInterval: 3200 * time.Millisecond},
 		"1stkissmanhua":        siteConnector{id: "1stkissmanhua", base: "https://1stkissmanhua.com", kind: "wordpress", defaultLanguage: "en"},
 		"365manga":             siteConnector{id: "365manga", base: "https://365manga.com", kind: "wordpress", defaultLanguage: "en"},
@@ -136,6 +137,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return mangaRawChapters(ctx, client, c.base, bookmark)
 	case "asura":
 		return asuraChapters(ctx, client, c.base, bookmark)
+	case "xcomic":
+		return xcomicChapters(ctx, client, c.base, bookmark)
 	case "mangabat":
 		return mangaBatChapters(ctx, client, c.base, bookmark)
 	case "mangahere":
@@ -290,6 +293,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		})
 	case "asura":
 		return asuraPages(ctx, client, c.base, chapter.ID)
+	case "xcomic":
+		return xcomicPages(ctx, client, chapter.ID)
 	case "mangabuddy":
 		return mangaBuddyPages(ctx, client, c.base, chapter.ID)
 	case "comicextra":
