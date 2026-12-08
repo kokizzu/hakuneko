@@ -7,6 +7,7 @@ import path from 'node:path';
 const baseURL = process.env.HAKUNEKO_URL || 'http://127.0.0.1:4077';
 const readerURL = process.env.HAKUNEKO_READER_URL || '';
 const readerStartPage = Number(process.env.HAKUNEKO_READER_START_PAGE || 0);
+const auditAllPriorPages = process.env.HAKUNEKO_READER_AUDIT_ALL_PRIOR === '1';
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'hakuneko-live-pages-'));
 let browserProcess;
 let socket;
@@ -301,7 +302,8 @@ try {
       }
 
       const archiveEntries = readerData.pages.map((item) => ({ pageIndex: item.pageIndex ?? item.index, archiveIndex: item.index }));
-      const earlyPages = archiveEntries.slice(0, 8);
+      const earliestVisiblePage = Math.min(...currentIndices);
+      const comparisonPages = archiveEntries.filter((page) => page.pageIndex < earliestVisiblePage && (auditAllPriorPages || page.pageIndex < 8));
       const imageAudit = await evaluate(`(async () => {
         const params = new URLSearchParams(window.location.search);
         const archiveEntries = ${JSON.stringify(archiveEntries)};
@@ -337,14 +339,30 @@ try {
           const requestedIndex = new URL(image.currentSrc || image.src, location.href).searchParams.get('index');
           return { pageIndex, requestedIndex, archiveIndex: entry?.archiveIndex, signature: pixelSignature(image), archiveSignature: entry ? pixelSignature(await fetchImage(entry.archiveIndex)) : '' };
         }));
-        const early = await Promise.all(${JSON.stringify(earlyPages)}.map(async (page) => ({ pageIndex: page.pageIndex, signature: pixelSignature(await fetchImage(page.archiveIndex)) })));
-        return { rendered, duplicates: rendered.flatMap((page) => early.filter((item) => item.pageIndex !== page.pageIndex && item.signature === page.signature).map((item) => ({ page: page.pageIndex, repeatsEarlyPage: item.pageIndex }))) };
+        const compared = await Promise.all(${JSON.stringify(comparisonPages)}.map(async (page) => ({ pageIndex: page.pageIndex, signature: pixelSignature(await fetchImage(page.archiveIndex)) })));
+        return { rendered, comparedCount: compared.length, duplicates: rendered.flatMap((page) => compared.filter((item) => item.pageIndex !== page.pageIndex && item.signature === page.signature).map((item) => ({ page: page.pageIndex, repeatsEarlierPage: item.pageIndex }))) };
       })()`);
       assert.ok(imageAudit.rendered.every((image) => image.archiveIndex !== undefined && image.requestedIndex === String(image.archiveIndex) && image.signature === image.archiveSignature), `the visible spread does not match its raw archive entry responses: ${JSON.stringify(imageAudit)}`);
       const sourceDuplicates = imageAudit.duplicates.length ? `; source image duplicate(s) ${JSON.stringify(imageAudit.duplicates)}` : '';
-      process.stdout.write(`reader navigation: ${currentPosition} → ${nextPosition}; archive entries ${currentIndices.join(',')} → ${nextIndices.join(',')}; image URLs and pixels match the archive${sourceDuplicates}\n`);
+      process.stdout.write(`reader navigation: ${currentPosition} → ${nextPosition}; archive entries ${currentIndices.join(',')} → ${nextIndices.join(',')}; image URLs and pixels match the archive; compared ${imageAudit.comparedCount} earlier page(s)${sourceDuplicates}\n`);
     }
     process.stdout.write(`${page.label}: rendered (${body.length} characters), no browser errors\n`);
+  }
+  if (readerURL) {
+    const history = await command('Page.getNavigationHistory');
+    const currentEntry = history.entries?.[history.currentIndex];
+    const previousEntry = history.entries?.[history.currentIndex - 1];
+    assert.ok(previousEntry && new URL(previousEntry.url).pathname === '/manga.html', `the reader has a browser-history entry before it (${JSON.stringify({ currentEntry, previousEntry })})`);
+    const altLeftPrevented = await evaluate(`(() => {
+      const event = new KeyboardEvent('keydown', { key: 'ArrowLeft', code: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    })()`);
+    assert.equal(altLeftPrevented, false, 'the reader leaves Alt+Left unprevented for the browser');
+    await evaluate('history.back()');
+    const backPath = await waitUntil(() => evaluate('location.pathname'), (pathname) => pathname === '/manga.html', 'browser back navigation');
+    assert.equal(backPath, '/manga.html', 'the previous browser-history entry remains reachable from the reader');
+    process.stdout.write('Alt+Left passes through unprevented; previous browser entry is /manga.html\n');
   }
 } catch (error) {
   if (browserProcess?.exitCode !== null && browserProcess?.exitCode !== undefined) {
