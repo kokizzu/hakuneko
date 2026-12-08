@@ -1152,9 +1152,54 @@ try {
       assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).layout'), 'double-rtl', 'right-to-left double-page mode persists');
       assert.match(await browserSession.evaluate('document.body.innerText'), /Double page · right to left/);
 
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'single' }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=1` });
+      await waitForBody(browserSession, (body) => body.includes('Page 1 of 6'), 'Single-page reader before delayed navigation');
+      await waitForReaderImages(browserSession, [0], 'Single-page reader before delayed navigation');
+      await browserSession.evaluate(`(() => {
+        const NativeImage = window.Image;
+        window.__nativeReaderImage = NativeImage;
+        const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+        window.__delayNextReaderImage = true;
+        window.Image = function () {
+          const image = new NativeImage();
+          Object.defineProperty(image, 'src', {
+            configurable: true,
+            get() { return source.get.call(this); },
+            set(value) {
+              if (window.__delayNextReaderImage) {
+                window.__delayNextReaderImage = false;
+                window.__releaseReaderImage = () => source.set.call(this, value);
+                return;
+              }
+              source.set.call(this, value);
+            },
+          });
+          return image;
+        };
+      })()`);
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const delayedNavigation = await browserSession.evaluate(`({
+        loading: Boolean(document.querySelector('.readerPageLoading')),
+        loadingBesideLayout: Boolean(document.querySelector('.readerLayoutControl + .readerPageLoading')),
+        page: document.querySelector('.readerPagePosition')?.textContent.trim(),
+        visiblePages: Array.from(document.querySelectorAll('.readerImage')).map((image) => Number(image.dataset.pageIndex)),
+      })`);
+      assert.equal(delayedNavigation.loading, true, `page preloading shows a loading indicator (${JSON.stringify(delayedNavigation)})`);
+      assert.equal(delayedNavigation.loadingBesideLayout, true, 'page loading indicator appears beside the layout dropdown');
+      assert.match(delayedNavigation.page, /^Page 1 of 6/, 'the current page remains selected while the next image loads');
+      assert.deepEqual(delayedNavigation.visiblePages, [0], 'the current image remains visible until its replacement is ready');
+      await browserSession.evaluate('window.__releaseReaderImage()');
+      await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Single-page reader after delayed navigation');
+      await waitForReaderImages(browserSession, [1], 'Single-page reader after delayed navigation');
+      assert.equal(await browserSession.evaluate('Boolean(document.querySelector(".readerPageLoading"))'), false, 'page loading indicator clears after the replacement image renders');
+      await browserSession.evaluate('window.Image = window.__nativeReaderImage || window.Image');
+
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 1080, deviceScaleFactor: 1, mobile: false });
       await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
-      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture` });
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=1` });
       await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Aligned double-page opening spread');
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [1, 0], 'Japanese manga spreads show the right page first, then the left page');
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerPageControls button")).slice(0, 2).map((button) => button.textContent.trim())'), ['Next page', 'Previous page'], 'right-to-left navigation places Next page on the left');
@@ -1212,7 +1257,7 @@ try {
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Pages 5–6 of 6'), 'Next from page 3 advances instead of returning to page 1');
       assert.ok(!await browserSession.evaluate('document.body.innerText.includes("Pages 1–2 of 6")'), 'long-page navigation does not jump back to the opening spread');
-      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture` });
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=1` });
       await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Restore the mixed-aspect reader fixture');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Restore the standalone landscape page');

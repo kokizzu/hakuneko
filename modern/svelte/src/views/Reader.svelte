@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { chapterNeighborsDescending, loadReaderPreferences, nextReaderPageGroup, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
 
   const params = new URLSearchParams(window.location.search);
@@ -14,8 +14,10 @@
   let pageWidth = 92;
   let pageGap = 8;
   let layout = 'auto';
+  let pageNavigationLoading = false;
   let pageAspectRatios = [];
   const pageAspectLoads = new Map();
+  const pagePreloads = new Map();
   let viewportWidth = window.innerWidth;
   let viewportHeight = window.innerHeight;
   let previousChapter = null;
@@ -170,6 +172,55 @@
     requestAnimationFrame(checkLastPageReached);
   }
 
+  function preloadReaderPage(pageIndex) {
+    const page = pages[pageIndex];
+    if (!page) return Promise.reject(new Error(`Page ${pageIndex + 1} is unavailable.`));
+    if (pagePreloads.has(pageIndex)) return pagePreloads.get(pageIndex);
+
+    const promise = new Promise((resolve, reject) => {
+      const image = new Image();
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (typeof image.decode === 'function') {
+          image.decode().then(resolve, reject);
+        } else {
+          resolve();
+        }
+      };
+      const fail = () => {
+        if (settled) return;
+        settled = true;
+        reject(new Error(`Could not load page ${pageIndex + 1}.`));
+      };
+      image.onload = finish;
+      image.onerror = fail;
+      image.src = imageURL(page);
+      if (image.complete && image.currentSrc) {
+        if (image.naturalWidth > 0) finish();
+        else fail();
+      }
+    });
+    pagePreloads.set(pageIndex, promise);
+    promise.catch(() => pagePreloads.delete(pageIndex));
+    return promise;
+  }
+
+  async function waitForRenderedReaderPage(pageIndex) {
+    await tick();
+    const image = document.querySelector(`.readerImage[data-page-index="${pageIndex}"]`);
+    if (!image) throw new Error(`Page ${pageIndex + 1} did not appear in the reader.`);
+    if (image.complete) {
+      if (image.naturalWidth > 0) return;
+      throw new Error(`Page ${pageIndex + 1} could not be rendered.`);
+    }
+    await new Promise((resolve, reject) => {
+      image.addEventListener('load', resolve, { once: true });
+      image.addEventListener('error', () => reject(new Error(`Page ${pageIndex + 1} could not be rendered.`)), { once: true });
+    });
+  }
+
   async function checkLastPageReached() {
     if (loading || completionSaved || completionRequestInFlight || pages.length === 0) return;
     const lastPage = pages[pages.length - 1];
@@ -264,15 +315,29 @@
     return `/reader.html?${query}`;
   }
 
-  function step(delta) {
+  async function step(delta) {
+    if (pageNavigationLoading) return;
     const target = nextReaderPageGroup(pageGroups, index, delta);
     if (target < 0 || target >= pages.length) return;
     if (target === index) return;
-    index = target;
-    inspectActiveSpread(index);
-    saveCurrentPageImmediately();
-    if (resolvedLayout === 'scroll') requestAnimationFrame(() => document.querySelector(`[data-page-index="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
-    requestAnimationFrame(checkLastPageReached);
+    const targetGroup = readerPageGroup(pageGroups, target);
+    if (!targetGroup.length) return;
+    pageNavigationLoading = true;
+    pageError = '';
+    try {
+      await Promise.all(targetGroup.map(preloadReaderPage));
+      index = target;
+      await Promise.all(targetGroup.map(waitForRenderedReaderPage));
+      pagePreloads.clear();
+      inspectActiveSpread(index);
+      saveCurrentPageImmediately();
+      if (resolvedLayout === 'scroll') requestAnimationFrame(() => document.querySelector(`[data-page-index="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
+      requestAnimationFrame(checkLastPageReached);
+    } catch (cause) {
+      pageError = cause.message || String(cause);
+    } finally {
+      pageNavigationLoading = false;
+    }
   }
 
   function onKey(event) {
@@ -331,11 +396,11 @@
     <div class="readerToolbarSecondary">
       <div class="readerControls readerPageControls">
         {#if isRightToLeft}
-          <button class="quietButton" on:click={() => step(1)} disabled={nextPageIndex === index}>Next page</button>
-          <button class="quietButton" on:click={() => step(-1)} disabled={previousPageIndex === index}>Previous page</button>
+          <button class="quietButton" on:click={() => step(1)} disabled={pageNavigationLoading || nextPageIndex === index}>Next page</button>
+          <button class="quietButton" on:click={() => step(-1)} disabled={pageNavigationLoading || previousPageIndex === index}>Previous page</button>
         {:else}
-          <button class="quietButton" on:click={() => step(-1)} disabled={previousPageIndex === index}>Previous page</button>
-          <button class="quietButton" on:click={() => step(1)} disabled={nextPageIndex === index}>Next page</button>
+          <button class="quietButton" on:click={() => step(-1)} disabled={pageNavigationLoading || previousPageIndex === index}>Previous page</button>
+          <button class="quietButton" on:click={() => step(1)} disabled={pageNavigationLoading || nextPageIndex === index}>Next page</button>
         {/if}
         <span class="readerPagePosition">{pages.length ? `${isDouble && visiblePageEnd - activeGroup[0] > 1 ? `Pages ${activeGroup[0] + 1}–${visiblePageEnd}` : `Page ${activeGroup[0] + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span>
         <button class="quietButton" aria-label="Decrease page size" on:click={() => adjustPageWidth(-10)}>−</button>
@@ -345,7 +410,7 @@
         <span class="readerControlValue" aria-label="Page spacing">Gap {pageGap}px</span>
         <button class="quietButton" aria-label="Increase page spacing" on:click={() => adjustPageGap(4)}>Gap +</button>
         <label class="readerLayoutControl">Layout
-          <select aria-label="Reader page layout" value={layout} on:change={setLayout}>
+          <select aria-label="Reader page layout" value={layout} on:change={setLayout} disabled={pageNavigationLoading}>
             <option value="auto">Automatic</option>
             <option value="single">Single page</option>
             <option value="double-ltr">Double page · left to right</option>
@@ -353,6 +418,7 @@
             <option value="scroll">Continuous scroll</option>
           </select>
         </label>
+        {#if pageNavigationLoading}<span class="readerPageLoading" role="status" aria-live="polite"><span class="readerPageLoadingSpinner" aria-hidden="true"></span>Loading page…</span>{/if}
       </div>
     </div>
   </header>
