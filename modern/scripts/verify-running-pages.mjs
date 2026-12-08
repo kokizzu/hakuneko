@@ -232,6 +232,8 @@ try {
       const currentIndices = currentState.visible.map((image) => image.index).sort((left, right) => left - right);
       const currentFirstPage = Number(currentPosition.match(/^Pages? (\d+)/)?.[1]);
       assert.ok(currentIndices.includes(readerData.expectedStart), `Reader did not display requested page ${readerData.startPage} (${readerData.expectedStart}); visible=${JSON.stringify(currentState)}`);
+      const expectedNextStart = readerData.pages.find((page) => (page.pageIndex ?? page.index) === Math.max(...currentIndices) + 1)?.pageIndex ?? readerData.pages.find((page) => page.index === Math.max(...currentIndices) + 1)?.index;
+      if (process.env.HAKUNEKO_READER_DEBUG === '1') process.stdout.write(`reader before next: ${JSON.stringify({ currentState, currentIndices, expectedNextStart })}\n`);
       let nextState;
       let nextPosition = currentPosition;
       let nextIndices = currentIndices;
@@ -253,24 +255,49 @@ try {
         assert.equal(nextState.index, readerData.expectedStart, `the visible page remains the requested final page: ${JSON.stringify(nextState)}`);
         nextIndices = [nextState.index];
       } else {
+        assert.ok(Number.isInteger(expectedNextStart), `there is no archive entry after ${currentPosition}`);
         await evaluate(`(() => {
           const button = [...document.querySelectorAll('.readerPageControls button')].find((item) => item.textContent.trim() === 'Next page');
           if (!button || button.disabled) throw new Error('Next page is unavailable from ' + ${JSON.stringify(currentPosition)});
           button.click();
         })()`);
+        if (process.env.HAKUNEKO_READER_DEBUG === '1') {
+          const immediate = await evaluate(`(() => ({ position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', loading: Boolean(document.querySelector('.readerPageLoading')), stage: [...document.querySelectorAll('.readerStage > .readerImage')].map((image) => Number(image.dataset.pageIndex)), stack: [...document.querySelectorAll('.readerStack > .readerImage')].length, window: window.scrollY }))()`);
+          process.stdout.write(`reader immediately after next: ${JSON.stringify(immediate)}\n`);
+        }
         nextState = await waitUntil(
           () => evaluate(`(() => {
-            const visible = [...document.querySelectorAll('.readerStage > .readerImage')];
-            return { position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', visible: visible.map((image) => ({ index: Number(image.dataset.pageIndex), loaded: image.complete && image.naturalWidth > 0 })), loading: Boolean(document.querySelector('.readerPageLoading')), fallback: Boolean(document.querySelector('.readerFallbackFrame')) };
+            const stageImages = [...document.querySelectorAll('.readerStage > .readerImage')];
+            const scrollImages = [...document.querySelectorAll('.readerStack > .readerImage')];
+            const target = scrollImages.find((image) => Number(image.dataset.pageIndex) === ${expectedNextStart});
+            const bounds = target?.getBoundingClientRect();
+            const visible = stageImages.length ? stageImages : (bounds && bounds.top < innerHeight && bounds.bottom > 0 ? [target] : []);
+            return { position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', layout: scrollImages.length ? 'scroll' : 'paged', visible: visible.map((image) => ({ index: Number(image.dataset.pageIndex), loaded: image.complete && image.naturalWidth > 0 })), targetInViewport: stageImages.length > 0 || Boolean(bounds && bounds.top < innerHeight && bounds.bottom > 0), loading: Boolean(document.querySelector('.readerPageLoading')), fallback: Boolean(document.querySelector('.readerFallbackFrame')) };
           })()`),
-          (state) => Number(state.position.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage && state.visible.length > 0 && state.visible.every((image) => image.loaded) && !state.loading && !state.fallback,
+          (state) => Number(state.position.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage && state.visible.length > 0 && state.visible.every((image) => image.loaded) && state.targetInViewport && !state.loading && !state.fallback,
           'reader next-page navigation',
+          60000,
         );
         nextPosition = nextState.position;
         nextIndices = nextState.visible.map((image) => image.index).sort((left, right) => left - right);
-        const expectedNextStart = readerData.pages.find((page) => (page.pageIndex ?? page.index) === Math.max(...currentIndices) + 1)?.pageIndex ?? readerData.pages.find((page) => page.index === Math.max(...currentIndices) + 1)?.index;
         assert.ok(Number(nextPosition.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage, `Next from ${currentPosition} wrapped backward: ${nextPosition}`);
         assert.ok(Number.isInteger(expectedNextStart) && nextIndices.includes(expectedNextStart), `Next from ${currentPosition} did not display the next archive entry ${expectedNextStart}: ${JSON.stringify(nextState)}`);
+        if (nextState.layout === 'scroll' && expectedNextStart === (readerData.pages.at(-1)?.pageIndex ?? readerData.pages.at(-1)?.index)) {
+          const before = await evaluate('({ window: window.scrollY, stack: document.querySelector(".readerStack")?.scrollTop || 0 })');
+          await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+          await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+          nextState = await waitUntil(
+            () => evaluate(`(() => {
+              const image = document.querySelector('.readerStack .readerImage[data-page-index="${expectedNextStart}"]');
+              const bounds = image?.getBoundingClientRect();
+              return { position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', index: Number(image?.dataset.pageIndex), loaded: Boolean(image?.complete && image.naturalWidth > 0), inViewport: Boolean(bounds && bounds.top < innerHeight && bounds.bottom > 0), window: window.scrollY, stack: document.querySelector('.readerStack')?.scrollTop || 0 };
+            })()`),
+            (state) => state.loaded && state.inViewport && Math.max(state.window, state.stack) > Math.max(before.window, before.stack),
+            'PageDown within the newly entered final long page',
+          );
+          assert.equal(nextState.position, nextPosition, `PageDown within the final long page must not jump backward: ${JSON.stringify(nextState)}`);
+          assert.equal(nextState.index, expectedNextStart, `the visible page remains the final archive entry: ${JSON.stringify(nextState)}`);
+        }
       }
 
       const archiveEntries = readerData.pages.map((item) => ({ pageIndex: item.pageIndex ?? item.index, archiveIndex: item.index }));

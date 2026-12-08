@@ -1356,6 +1356,35 @@ try {
       assert.equal(afterLongPageDown.page.replace(' · live preview', ''), 'Page 191 of 191', 'PageDown does not jump from the resumed final page to an early page');
 
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=scroll-resume-fixture&page=189` });
+      await waitForBody(browserSession, (body) => body.includes('Pages 189–190 of 191'), 'Spread before entering the final long page');
+      await waitForReaderImages(browserSession, [189, 188], 'Spread before the final long page');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Page 191 of 191'), 'Advance from pages 189–190 to the final long page');
+      await waitForReaderIdle(browserSession, 'Transition from the final spread to continuous scrolling');
+      let finalPageTransition = {};
+      const finalPageTransitionDeadline = Date.now() + 15000;
+      while (Date.now() < finalPageTransitionDeadline) {
+        finalPageTransition = await browserSession.evaluate(`(() => {
+          const image = document.querySelector('.readerStack .readerImage[data-page-index="190"]');
+          const bounds = image?.getBoundingClientRect();
+          return { scrollMode: Boolean(document.querySelector('.readerStack')), loaded: Boolean(image?.complete && image.naturalWidth > 0), visible: Boolean(bounds && bounds.top < innerHeight && bounds.bottom > 0), index: Number(image?.dataset.pageIndex), page: (document.querySelector('.readerPagePosition')?.textContent.trim() || '').replace(' · live preview', '') };
+        })()`);
+        if (finalPageTransition.scrollMode && finalPageTransition.loaded && finalPageTransition.visible) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.deepEqual(finalPageTransition, { scrollMode: true, loaded: true, visible: true, index: 190, page: 'Page 191 of 191' }, 'changing from the preceding spread to the final long page keeps page 191 in view');
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal(await browserSession.evaluate('document.querySelector(".readerPagePosition")?.textContent.trim().replace(" · live preview", "")'), 'Page 191 of 191', 'late image loading does not reset the final-page transition');
+      const beforeTransitionPageDown = await browserSession.evaluate('({ top: window.scrollY, page: document.querySelector(".readerPagePosition")?.textContent.trim() })');
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const afterTransitionPageDown = await browserSession.evaluate('({ top: window.scrollY, page: document.querySelector(".readerPagePosition")?.textContent.trim() })');
+      assert.ok(afterTransitionPageDown.top > beforeTransitionPageDown.top, `PageDown scrolls inside the newly entered long page (${JSON.stringify({ before: beforeTransitionPageDown, after: afterTransitionPageDown })})`);
+      assert.equal(afterTransitionPageDown.page.replace(' · live preview', ''), 'Page 191 of 191', 'PageDown after entering page 191 does not jump to page 13 or another earlier page');
+
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
       await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=spread-loop-fixture&page=39` });
       await waitForBody(browserSession, (body) => body.includes('Pages 39–40 of 60'), 'Late-page spread before next-page navigation');

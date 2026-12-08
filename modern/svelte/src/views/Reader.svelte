@@ -15,6 +15,7 @@
   let pageGap = 8;
   let layout = 'auto';
   let pageNavigationLoading = false;
+  let scrollTrackingSuspended = false;
   let fallbackPages = [];
   let pageAspectRatios = [];
   const pageAspectLoads = new Map();
@@ -172,6 +173,7 @@
   }
 
   function handleReaderScroll() {
+    if (pageNavigationLoading || scrollTrackingSuspended) return;
     if (resolvedLayout === 'scroll') trackVisiblePage();
     checkLastPageReached();
   }
@@ -192,6 +194,7 @@
       const finish = () => {
         if (settled) return;
         settled = true;
+        setPageAspectRatio(pageIndex, image);
         if (typeof image.decode === 'function') {
           image.decode().then(resolve, reject);
         } else {
@@ -362,6 +365,7 @@
     if (target === index) return;
     const targetGroup = readerPageGroup(pageGroups, target);
     if (!targetGroup.length) return;
+    let targetUsesScroll = false;
     fallbackPages = resolvedLayout === 'scroll'
       ? []
       : readerPageGroup(pageGroups, index).map((pageIndex) => pages[pageIndex]).filter(Boolean);
@@ -369,15 +373,33 @@
     pageError = '';
     try {
       await Promise.all(targetGroup.map(preloadReaderPage));
+      targetUsesScroll = resolveReaderLayout(
+        layout,
+        pageAspectRatios[target] || 0,
+        viewportWidth,
+        viewportHeight,
+        pageAspectRatios[target + 1] || 0,
+      ) === 'scroll';
+      if (targetUsesScroll) scrollTrackingSuspended = true;
       index = target;
       await Promise.all(targetGroup.map(waitForRenderedReaderPage));
       await waitForReaderPaint();
       fallbackPages = [];
       await tick();
       pagePreloads.clear();
-      inspectActiveSpread(index);
+      if (targetUsesScroll) {
+        await inspectActiveSpread(index);
+        await tick();
+        const targetImage = document.querySelector(`.readerStack .readerImage[data-page-index="${index}"]`);
+        targetImage?.scrollIntoView({ block: 'start', behavior: 'auto' });
+        await waitForRenderedReaderPage(index);
+        await waitForReaderPaint();
+        targetImage?.scrollIntoView({ block: 'start', behavior: 'auto' });
+        await waitForReaderPaint();
+      } else {
+        inspectActiveSpread(index);
+      }
       saveCurrentPageImmediately();
-      if (resolvedLayout === 'scroll') requestAnimationFrame(() => document.querySelector(`[data-page-index="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
       requestAnimationFrame(checkLastPageReached);
     } catch (cause) {
       index = previousIndex;
@@ -385,6 +407,9 @@
       pageError = cause.message || String(cause);
     } finally {
       fallbackPages = [];
+      if (targetUsesScroll) {
+        scrollTrackingSuspended = false;
+      }
       pageNavigationLoading = false;
     }
   }
