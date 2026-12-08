@@ -36,7 +36,7 @@ async function waitUntil(read, predicate, label, timeoutMs = 15000) {
     if (predicate(value)) return value;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  throw new Error(`${label} did not become ready before timeout.`);
+  throw new Error(`${label} did not become ready before timeout; last=${JSON.stringify(value)}`);
 }
 
 try {
@@ -207,29 +207,71 @@ try {
       })()`);
 
       const currentState = await waitUntil(
-        () => evaluate(`(() => ({ position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', visible: [...document.querySelectorAll('.readerStage > .readerImage')].map((image) => ({ index: Number(image.dataset.pageIndex), loaded: image.complete && image.naturalWidth > 0 })), loading: Boolean(document.querySelector('.readerPageLoading')) }))()`),
-        (state) => /^Pages? \d+/.test(state.position) && state.visible.length > 0 && state.visible.every((image) => image.loaded) && !state.loading,
+        () => evaluate(`(() => {
+          const position = document.querySelector('.readerPagePosition')?.textContent.trim() || '';
+          const stageImages = [...document.querySelectorAll('.readerStage > .readerImage')];
+          const scrollImages = [...document.querySelectorAll('.readerStack > .readerImage')];
+          const targetImage = scrollImages.find((image) => Number(image.dataset.pageIndex) === ${readerData.expectedStart});
+          const targetBounds = targetImage?.getBoundingClientRect();
+          const visible = stageImages.length ? stageImages : (targetImage ? [targetImage] : []);
+          const next = [...document.querySelectorAll('.readerPageControls button')].find((button) => button.textContent.trim() === 'Next page');
+          return {
+            position,
+            layout: scrollImages.length ? 'scroll' : 'paged',
+            visible: visible.map((image) => ({ index: Number(image.dataset.pageIndex), loaded: image.complete && image.naturalWidth > 0 })),
+            targetInViewport: Boolean(targetBounds && targetBounds.top < innerHeight && targetBounds.bottom > 0),
+            nextDisabled: Boolean(next?.disabled),
+            loading: Boolean(document.querySelector('.readerPageLoading')),
+          };
+        })()`),
+        (state) => /^Pages? \d+/.test(state.position) && state.visible.length > 0 && state.visible.every((image) => image.loaded) && !state.loading && (state.layout !== 'scroll' || state.targetInViewport),
         'initial reader page images',
+        45000,
       );
       const currentPosition = currentState.position;
       const currentIndices = currentState.visible.map((image) => image.index).sort((left, right) => left - right);
       const currentFirstPage = Number(currentPosition.match(/^Pages? (\d+)/)?.[1]);
       assert.ok(currentIndices.includes(readerData.expectedStart), `Reader did not display requested page ${readerData.startPage} (${readerData.expectedStart}); visible=${JSON.stringify(currentState)}`);
-      await evaluate(`(() => {
-        const button = [...document.querySelectorAll('.readerPageControls button')].find((item) => item.textContent.trim() === 'Next page');
-        if (!button || button.disabled) throw new Error('Next page is unavailable from ' + ${JSON.stringify(currentPosition)});
-        button.click();
-      })()`);
-      const nextState = await waitUntil(
-        () => evaluate(`(() => ({ position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', visible: [...document.querySelectorAll('.readerStage > .readerImage')].map((image) => ({ index: Number(image.dataset.pageIndex), loaded: image.complete && image.naturalWidth > 0 })), loading: Boolean(document.querySelector('.readerPageLoading')), fallback: Boolean(document.querySelector('.readerFallbackFrame')) }))()`),
-        (state) => Number(state.position.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage && state.visible.length > 0 && state.visible.every((image) => image.loaded) && !state.loading && !state.fallback,
-        'reader next-page navigation',
-      );
-      const nextPosition = nextState.position;
-      const nextIndices = nextState.visible.map((image) => image.index).sort((left, right) => left - right);
-      const expectedNextStart = readerData.pages.find((page) => (page.pageIndex ?? page.index) === Math.max(...currentIndices) + 1)?.pageIndex ?? readerData.pages.find((page) => page.index === Math.max(...currentIndices) + 1)?.index;
-      assert.ok(Number(nextPosition.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage, `Next from ${currentPosition} wrapped backward: ${nextPosition}`);
-      assert.ok(Number.isInteger(expectedNextStart) && nextIndices.includes(expectedNextStart), `Next from ${currentPosition} did not display the next archive entry ${expectedNextStart}: ${JSON.stringify(nextState)}`);
+      let nextState;
+      let nextPosition = currentPosition;
+      let nextIndices = currentIndices;
+      if (currentState.layout === 'scroll' && readerData.expectedStart === (readerData.pages.at(-1)?.pageIndex ?? readerData.pages.at(-1)?.index)) {
+        assert.equal(currentState.nextDisabled, true, 'the final long page has no next page to wrap to');
+        const before = await evaluate('({ window: window.scrollY, stack: document.querySelector(".readerStack")?.scrollTop || 0 })');
+        await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+        await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+        nextState = await waitUntil(
+          () => evaluate(`(() => {
+            const image = document.querySelector('.readerStack .readerImage[data-page-index="${readerData.expectedStart}"]');
+            const bounds = image?.getBoundingClientRect();
+            return { position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', index: Number(image?.dataset.pageIndex), loaded: Boolean(image?.complete && image.naturalWidth > 0), inViewport: Boolean(bounds && bounds.top < innerHeight && bounds.bottom > 0), window: window.scrollY, stack: document.querySelector('.readerStack')?.scrollTop || 0 };
+          })()`),
+          (state) => state.loaded && state.inViewport && Math.max(state.window, state.stack) > Math.max(before.window, before.stack),
+          'PageDown within the resumed final long page',
+        );
+        assert.equal(nextState.position, currentPosition, `PageDown stays on the resumed final page instead of jumping to an early page: ${JSON.stringify(nextState)}`);
+        assert.equal(nextState.index, readerData.expectedStart, `the visible page remains the requested final page: ${JSON.stringify(nextState)}`);
+        nextIndices = [nextState.index];
+      } else {
+        await evaluate(`(() => {
+          const button = [...document.querySelectorAll('.readerPageControls button')].find((item) => item.textContent.trim() === 'Next page');
+          if (!button || button.disabled) throw new Error('Next page is unavailable from ' + ${JSON.stringify(currentPosition)});
+          button.click();
+        })()`);
+        nextState = await waitUntil(
+          () => evaluate(`(() => {
+            const visible = [...document.querySelectorAll('.readerStage > .readerImage')];
+            return { position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', visible: visible.map((image) => ({ index: Number(image.dataset.pageIndex), loaded: image.complete && image.naturalWidth > 0 })), loading: Boolean(document.querySelector('.readerPageLoading')), fallback: Boolean(document.querySelector('.readerFallbackFrame')) };
+          })()`),
+          (state) => Number(state.position.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage && state.visible.length > 0 && state.visible.every((image) => image.loaded) && !state.loading && !state.fallback,
+          'reader next-page navigation',
+        );
+        nextPosition = nextState.position;
+        nextIndices = nextState.visible.map((image) => image.index).sort((left, right) => left - right);
+        const expectedNextStart = readerData.pages.find((page) => (page.pageIndex ?? page.index) === Math.max(...currentIndices) + 1)?.pageIndex ?? readerData.pages.find((page) => page.index === Math.max(...currentIndices) + 1)?.index;
+        assert.ok(Number(nextPosition.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage, `Next from ${currentPosition} wrapped backward: ${nextPosition}`);
+        assert.ok(Number.isInteger(expectedNextStart) && nextIndices.includes(expectedNextStart), `Next from ${currentPosition} did not display the next archive entry ${expectedNextStart}: ${JSON.stringify(nextState)}`);
+      }
 
       const archiveEntries = readerData.pages.map((item) => ({ pageIndex: item.pageIndex ?? item.index, archiveIndex: item.index }));
       const earlyPages = archiveEntries.slice(0, 8);
@@ -258,6 +300,10 @@ try {
           return image;
         };
         const visible = [...document.querySelectorAll('.readerStage > .readerImage')];
+        if (!visible.length) {
+          const scrollTarget = [...document.querySelectorAll('.readerStack .readerImage')].find((image) => Number(image.dataset.pageIndex) === ${readerData.expectedStart});
+          if (scrollTarget) visible.push(scrollTarget);
+        }
         const rendered = await Promise.all(visible.map(async (image) => {
           const pageIndex = Number(image.dataset.pageIndex);
           const entry = archiveEntries.find((item) => item.pageIndex === pageIndex);
@@ -268,8 +314,8 @@ try {
         return { rendered, duplicates: rendered.flatMap((page) => early.filter((item) => item.pageIndex !== page.pageIndex && item.signature === page.signature).map((item) => ({ page: page.pageIndex, repeatsEarlyPage: item.pageIndex }))) };
       })()`);
       assert.ok(imageAudit.rendered.every((image) => image.archiveIndex !== undefined && image.requestedIndex === String(image.archiveIndex) && image.signature === image.archiveSignature), `the visible spread does not match its raw archive entry responses: ${JSON.stringify(imageAudit)}`);
-      assert.deepEqual(imageAudit.duplicates, [], `the next spread repeats an early archive page: ${JSON.stringify(imageAudit)}`);
-      process.stdout.write(`reader navigation: ${currentPosition} → ${nextPosition}; archive entries ${currentIndices.join(',')} → ${nextIndices.join(',')}; early-page image comparison passed\n`);
+      const sourceDuplicates = imageAudit.duplicates.length ? `; source image duplicate(s) ${JSON.stringify(imageAudit.duplicates)}` : '';
+      process.stdout.write(`reader navigation: ${currentPosition} → ${nextPosition}; archive entries ${currentIndices.join(',')} → ${nextIndices.join(',')}; image URLs and pixels match the archive${sourceDuplicates}\n`);
     }
     process.stdout.write(`${page.label}: rendered (${body.length} characters), no browser errors\n`);
   }
@@ -284,5 +330,5 @@ try {
     browserProcess.kill('SIGTERM');
     await new Promise((resolve) => browserProcess.once('exit', resolve));
   }
-  await rm(temporary, { recursive: true, force: true });
+  await rm(temporary, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

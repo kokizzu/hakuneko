@@ -79,7 +79,9 @@
   }
 
   async function inspectActiveSpread(pageIndex = index) {
-    if (livePreview) return Promise.all([inspectPageAspect(pageIndex), inspectPageAspect(pageIndex + 1)]);
+    await Promise.all([inspectPageAspect(pageIndex), inspectPageAspect(pageIndex + 1)]);
+    const needsScrollDimensions = layout === 'scroll' || (layout === 'auto' && pageAspectRatios[pageIndex] >= 1.8);
+    if ((livePreview || layout === 'single') && !needsScrollDimensions) return;
     const lastPageIndex = Math.min(pages.length - 1, pageIndex + 1);
     for (let first = 0; first <= lastPageIndex; first += 8) {
       const batch = [];
@@ -155,7 +157,13 @@
     const current = images.find((image) => {
       const bounds = image.getBoundingClientRect();
       return bounds.top <= readingLine && bounds.bottom > readingLine;
-    }) || images.find((image) => image.getBoundingClientRect().bottom > 0);
+    }) || images
+      .map((image) => ({ image, bounds: image.getBoundingClientRect() }))
+      .filter(({ bounds }) => bounds.bottom > 0 && bounds.top < viewportHeight)
+      .sort((left, right) => {
+        const distance = (bounds) => Math.min(Math.abs(bounds.top - readingLine), Math.abs(bounds.bottom - readingLine));
+        return distance(left.bounds) - distance(right.bounds);
+      })[0]?.image;
     if (!current) return;
     const visibleIndex = Number(current.dataset.pageIndex);
     if (!Number.isInteger(visibleIndex) || visibleIndex === index) return;
@@ -212,13 +220,27 @@
     await tick();
     const image = document.querySelector(`.readerImage[data-page-index="${pageIndex}"]`);
     if (!image) throw new Error(`Page ${pageIndex + 1} did not appear in the reader.`);
-    if (image.complete && image.currentSrc) {
-      if (image.naturalWidth > 0) return;
-      throw new Error(`Page ${pageIndex + 1} could not be rendered.`);
-    }
+    const expectedSource = new URL(imageURL(pages[pageIndex]), window.location.href).href;
+    const isExpectedImageReady = () => image.complete && image.naturalWidth > 0 && image.currentSrc === expectedSource;
+    if (isExpectedImageReady()) return;
+    if (image.complete && image.currentSrc === expectedSource) throw new Error(`Page ${pageIndex + 1} could not be rendered.`);
     await new Promise((resolve, reject) => {
-      image.addEventListener('load', resolve, { once: true });
-      image.addEventListener('error', () => reject(new Error(`Page ${pageIndex + 1} could not be rendered.`)), { once: true });
+      const cleanup = () => {
+        image.removeEventListener('load', check);
+        image.removeEventListener('error', fail);
+      };
+      const check = () => {
+        if (!isExpectedImageReady()) return;
+        cleanup();
+        resolve();
+      };
+      const fail = () => {
+        cleanup();
+        reject(new Error(`Page ${pageIndex + 1} could not be rendered.`));
+      };
+      image.addEventListener('load', check);
+      image.addEventListener('error', fail);
+      check();
     });
   }
 
@@ -288,6 +310,14 @@
       error = cause.message || String(cause);
     } finally {
       loading = false;
+      await tick();
+      if (resolvedLayout === 'scroll' && index > 0) {
+        const targetImage = document.querySelector(`.readerStack .readerImage[data-page-index="${index}"]`);
+        targetImage?.scrollIntoView({ block: 'start', behavior: 'auto' });
+        await waitForRenderedReaderPage(index);
+        await tick();
+        targetImage?.scrollIntoView({ block: 'start', behavior: 'auto' });
+      }
       requestAnimationFrame(checkLastPageReached);
     }
   }
@@ -497,7 +527,7 @@
       {#if resolvedLayout === 'scroll'}
         <section class="readerStack" aria-label="Manga pages" style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px`}>
           {#each pages as page, pageIndex}
-            <img class="readerImage" data-page-index={pageIndex} src={imageURL(page)} alt={`${title}, page ${pageIndex + 1}`} loading="lazy" on:load={(event) => handlePageLoad(pageIndex, event)} on:error={reportPageError} />
+            <img class="readerImage" data-page-index={pageIndex} style={`aspect-ratio:${pageAspectRatios[pageIndex] > 0 ? 1 / pageAspectRatios[pageIndex] : 'auto'}`} src={imageURL(page)} alt={`${title}, page ${pageIndex + 1}`} loading="lazy" on:load={(event) => handlePageLoad(pageIndex, event)} on:error={reportPageError} />
           {/each}
         </section>
       {:else}

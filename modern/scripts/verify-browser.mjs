@@ -537,6 +537,12 @@ try {
               const pages = sizes.map(([width, height], index) => ({ index, url: svg(width, height, ['#a22', '#2a2', '#22a', '#aa2', '#a2a', '#2aa'][index]) }));
               return new Response(JSON.stringify({ title: chapterId === 'family-with-benefits-fixture' ? 'Family with Benefits' : 'Reader layout fixture', live: true, pages }), { status: 200, headers: { 'Content-Type': 'application/json' } });
             }
+            if (chapterId === 'scroll-resume-fixture') {
+              const portrait = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="720"><rect width="100%" height="100%" fill="#a22"/></svg>');
+              const tall = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="2400"><rect width="100%" height="100%" fill="#2aa"/></svg>');
+              const pages = Array.from({ length: 191 }, (_, index) => ({ index, url: index === 190 ? tall : portrait }));
+              return new Response(JSON.stringify({ title: 'Scroll resume fixture', live: true, pages }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
             return new Response(JSON.stringify({ title: (chapterId === 'chapter-2' ? 'Chapter 2' : 'Chapter 5') + ' live preview', live: true, pages: [{ index: 0, url: 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/reader/preview-page')) {
@@ -1321,6 +1327,35 @@ try {
       await waitForBody(browserSession, (body) => body.includes('Pages 5–6 of 6'), 'Next from page 3 advances instead of returning to page 1');
       assert.ok(!await browserSession.evaluate('document.body.innerText.includes("Pages 1–2 of 6")'), 'long-page navigation does not jump back to the opening spread');
 
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=scroll-resume-fixture&page=191` });
+      await waitForBody(browserSession, (body) => body.includes('Page 191 of 191'), 'Resume directly at the final long page');
+      let resumedLongPage = {};
+      const resumedDeadline = Date.now() + 15000;
+      while (Date.now() < resumedDeadline) {
+        resumedLongPage = await browserSession.evaluate(`(() => {
+        const image = document.querySelector('.readerStack .readerImage[data-page-index="190"]');
+        const bounds = image?.getBoundingClientRect();
+        return { scrollMode: Boolean(document.querySelector('.readerStack')), loaded: Boolean(image?.complete && image.naturalWidth > 0), visible: Boolean(bounds && bounds.top < innerHeight && bounds.bottom > 0), index: Number(image?.dataset.pageIndex), page: (document.querySelector('.readerPagePosition')?.textContent.trim() || '').replace(' · live preview', '') };
+        })()`);
+        if (resumedLongPage.scrollMode && resumedLongPage.loaded && resumedLongPage.visible) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.deepEqual(resumedLongPage, { scrollMode: true, loaded: true, visible: true, index: 190, page: 'Page 191 of 191' }, 'resuming a long page scrolls that page into view');
+      assert.equal(await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page'))?.disabled`), true, 'the last long page has no next page to wrap to');
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const settledLongPage = await browserSession.evaluate('document.querySelector(".readerPagePosition")?.textContent.trim().replace(" · live preview", "")');
+      assert.equal(settledLongPage, 'Page 191 of 191', 'late image loading does not shift the reading position to an early page');
+      const beforeLongPageDown = await browserSession.evaluate('({ top: window.scrollY, page: document.querySelector(".readerPagePosition")?.textContent.trim() })');
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const afterLongPageDown = await browserSession.evaluate('({ top: window.scrollY, page: document.querySelector(".readerPagePosition")?.textContent.trim() })');
+      assert.ok(afterLongPageDown.top > beforeLongPageDown.top, `PageDown scrolls inside the resumed long page (${JSON.stringify({ before: beforeLongPageDown, after: afterLongPageDown })})`);
+      assert.equal(afterLongPageDown.page.replace(' · live preview', ''), 'Page 191 of 191', 'PageDown does not jump from the resumed final page to an early page');
+
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
       await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=spread-loop-fixture&page=39` });
       await waitForBody(browserSession, (body) => body.includes('Pages 39–40 of 60'), 'Late-page spread before next-page navigation');
