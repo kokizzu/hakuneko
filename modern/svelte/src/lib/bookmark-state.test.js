@@ -23,6 +23,12 @@ test('explicit bookmark URL filters override stored preferences', () => {
   });
 });
 
+test('last-read sort is accepted and preserved in the saved library view', () => {
+  const state = readBookmarkViewState('?sort=lastRead&direction=desc');
+  assert.equal(state.sortKey, 'lastRead');
+  assert.equal(state.sortDirection, 'desc');
+});
+
 test('bookmark state rejects invalid options and omits default filters', () => {
   assert.deepEqual(readBookmarkViewState('?downloaded=bad&reading=invalid&sort=invalid&direction=sideways&page=-8'), {
     query: '',

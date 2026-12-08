@@ -306,7 +306,7 @@
     if (sortKey === key) sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
     else {
       sortKey = key;
-      sortDirection = key === 'lastDownloaded' ? 'desc' : 'asc';
+      sortDirection = ['lastDownloaded', 'lastRead'].includes(key) ? 'desc' : 'asc';
     }
     page = 1;
     syncBookmarkViewState();
@@ -338,6 +338,17 @@
     else if (row.lastReadTitleKey) params.set('titleKey', row.lastReadTitleKey);
     if (row.lastReadPage > 0) params.set('page', String(row.lastReadPage));
     return `/reader.html?${params}`;
+  }
+
+  function lastReadLabel(row) {
+    if (row.readingState === 'finished' || (!row.readingState && row.lastReadStatus === 'read')) return 'Finished';
+    if (row.readingState === 'started' && row.lastReadStatus === 'read') return 'New chapter';
+    return row.lastReadPage > 0 ? `Started · page ${row.lastReadPage}` : 'Started';
+  }
+
+  function lastReadClass(row) {
+    const label = lastReadLabel(row);
+    return label === 'Finished' ? 'finished' : label === 'New chapter' ? 'newChapter' : 'started';
   }
 
   function formatDate(value) {
@@ -493,7 +504,7 @@
     {#if removalError}<div class="alert error inlineAlert" role="alert">{removalError}</div>{/if}
     {#if removalNotice}<div class="alert removalNotice" role="status">{removalNotice}</div>{/if}
     <div class="tableWrap">
-      <table>
+      <table class="bookmarkTable">
         <thead><tr>
           <th aria-sort={ariaSort('title', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('title')}>Manga <span>{sortIndicator('title', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('source', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('source')}>Source <span>{sortIndicator('source', sortKey, sortDirection)}</span></button></th>
@@ -501,6 +512,7 @@
           <th aria-sort={ariaSort('downloaded', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('downloaded')}>Downloaded <span>{sortIndicator('downloaded', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('size', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('size')}>Disk usage <span>{sortIndicator('size', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('lastDownloaded', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('lastDownloaded')}>Last downloaded <span>{sortIndicator('lastDownloaded', sortKey, sortDirection)}</span></button></th>
+          <th aria-sort={ariaSort('lastRead', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('lastRead')}>Last read <span>{sortIndicator('lastRead', sortKey, sortDirection)}</span></button></th>
           <th>Actions</th>
         </tr></thead>
         <tbody>
@@ -508,7 +520,6 @@
             <tr>
               <td class="titleCell">
                 <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
-                {#if row.lastReadChapter}<small class="smallMuted"><a class="readingProgressLink" class:finished={row.readingState === 'finished'} class:started={row.readingState === 'started'} href={lastReadURL(row)}>{row.readingState === 'finished' ? 'Finished' : row.lastReadStatus === 'read' ? 'New chapter' : row.lastReadPage > 0 ? `Started · page ${row.lastReadPage}` : 'Started'}: {row.lastReadChapter} · {formatDate(row.lastReadAt)}</a></small>{/if}
                 {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
               </td>
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>
@@ -519,10 +530,19 @@
               </td>
               <td class="usageCell">{formatBytes(row.downloadedBytes)}</td>
               <td class="dateCell">{formatDateTime(row.lastDownloadedAt) || '—'}</td>
+              <td class="lastReadCell">
+                {#if row.lastReadChapter}
+                  <a class="readingProgressLink" href={lastReadURL(row)}>
+                    <span class="readingStatusBadge" class:finished={lastReadClass(row) === 'finished'} class:started={lastReadClass(row) === 'started'} class:newChapter={lastReadClass(row) === 'newChapter'}>{lastReadLabel(row)}</span>
+                    <span class="lastReadChapter">{row.lastReadChapter}</span>
+                  </a>
+                  <small class="lastReadAt">{formatDateTime(row.lastReadAt) || '—'}</small>
+                {:else}<span class="smallMuted">—</span>{/if}
+              </td>
               <td class="bookmarkActions"><button class="quietButton" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button></td>
             </tr>
           {:else}
-            <tr><td class="emptyCell" colspan="7">{loading ? 'Loading bookmarks…' : error ? 'Bookmarks could not be loaded; see the error above.' : 'No matching bookmarks.'}</td></tr>
+            <tr><td class="emptyCell" colspan="8">{loading ? 'Loading bookmarks…' : error ? 'Bookmarks could not be loaded; see the error above.' : 'No matching bookmarks.'}</td></tr>
           {/each}
         </tbody>
       </table>

@@ -112,6 +112,16 @@ select { height: 38px; min-width: 180px; border: 1px solid #333b47; border-radiu
 .filterMeta { color: #8490a0; font-size: 11px; white-space: nowrap; }
 .tableWrap { width: 100%; overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; min-width: 700px; text-align: left; }
+table.bookmarkTable { table-layout: fixed; }
+table.bookmarkTable td.titleCell { min-width: 0; max-width: none; }
+table.bookmarkTable th:nth-child(1), table.bookmarkTable td:nth-child(1) { width: 20%; }
+table.bookmarkTable th:nth-child(2), table.bookmarkTable td:nth-child(2) { width: 8%; }
+table.bookmarkTable th:nth-child(3), table.bookmarkTable td:nth-child(3) { width: 17%; }
+table.bookmarkTable th:nth-child(4), table.bookmarkTable td:nth-child(4) { width: 11%; }
+table.bookmarkTable th:nth-child(5), table.bookmarkTable td:nth-child(5) { width: 7%; }
+table.bookmarkTable th:nth-child(6), table.bookmarkTable td:nth-child(6) { width: 13%; }
+table.bookmarkTable th:nth-child(7), table.bookmarkTable td:nth-child(7) { width: 12%; }
+table.bookmarkTable th:nth-child(8), table.bookmarkTable td:nth-child(8) { width: 12%; }
 th { color: #7e8999; font-size: 9px; text-transform: uppercase; letter-spacing: .1em; font-weight: 700; padding: 6px 8px; background: #171b21; }
 button.sortHeader { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; }
 button.sortHeader:hover, button.sortHeader:focus-visible { color: #dce7f4; }
@@ -319,6 +329,14 @@ td code { color: #8391a2; font-size: 10px; }
 .chapterAvailability.lastRead { display: inline-flex; padding: 2px 5px; text-decoration: none; }
 .chapterAvailability.lastRead:hover, .readingProgressLink:hover { text-decoration: underline; }
 .readingProgressLink { color: inherit; text-decoration: none; }
+.lastReadCell { min-width: 0; }
+.lastReadCell .readingProgressLink { align-items: flex-start; display: flex; flex-direction: column; gap: 0.22rem; }
+.readingStatusBadge { border: 1px solid transparent; border-radius: 0.35rem; display: inline-flex; font-size: 0.74rem; font-weight: 700; line-height: 1.3; padding: 0.08rem 0.35rem; }
+.readingStatusBadge.finished { background: #30274b; border-color: #66539b; color: #e0d5ff; }
+.readingStatusBadge.started { background: #40351f; border-color: #8a6c36; color: #ffe2a1; }
+.readingStatusBadge.newChapter { background: #173d56; border-color: #4688ad; color: #d8f2ff; }
+.lastReadChapter { overflow-wrap: anywhere; }
+.lastReadAt { color: var(--muted); display: block; font-size: 0.74rem; margin-top: 0.16rem; }
 .markerButton { font-size: 0.74rem; padding-left: 0.45rem; padding-right: 0.45rem; }
 
 .readerShell .readerToolbar { align-items: stretch; display: flex; flex-direction: column; flex-wrap: nowrap; gap: 0.35rem; padding: 0.4rem 0.65rem; }

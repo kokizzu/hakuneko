@@ -232,6 +232,7 @@
       error = cause.message || String(cause);
     } finally {
       loading = false;
+      requestAnimationFrame(checkLastPageReached);
     }
   }
 

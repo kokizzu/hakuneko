@@ -1,6 +1,6 @@
 export const bookmarkViewStateKey = 'hakuneko:bookmark-view:v1';
 
-const sortKeys = new Set(['title', 'source', 'id', 'downloaded', 'size', 'lastDownloaded']);
+const sortKeys = new Set(['title', 'source', 'id', 'downloaded', 'size', 'lastDownloaded', 'lastRead']);
 const downloadFilters = new Set(['all', 'some', 'full', 'none']);
 const readingFilters = new Set(['all', 'finished', 'started', 'not-finished']);
 

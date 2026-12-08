@@ -230,6 +230,17 @@ async function waitForBody(browserSession, predicate, label) {
   throw new Error(`${label} did not render before timeout. Current page text:\n${body}\nBrowser fetch diagnostic: ${JSON.stringify(api)}\nBrowser events: ${browserSession.browserEvents.join(' | ')}`);
 }
 
+async function waitForReaderImages(browserSession, expectedIndices, label) {
+  const deadline = Date.now() + 15000;
+  let current = [];
+  while (Date.now() < deadline) {
+    current = await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerImage')).map((image) => ({ index: Number(image.dataset.pageIndex), loaded: image.complete && image.naturalWidth > 0 }))`);
+    if (JSON.stringify(current.map((image) => image.index)) === JSON.stringify(expectedIndices) && current.every((image) => image.loaded)) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`${label} did not load the expected reader images: ${JSON.stringify(current)}`);
+}
+
 async function waitForProgressStatus(browserSession, status) {
   const deadline = Date.now() + 10000;
   let current = '';
@@ -414,12 +425,24 @@ try {
             result.items = [{
               connector: 'nhentai',
               connectorName: 'nHentai',
-              mangaId: 'https://nhentai.net/g/1/',
-              title: 'One-shot legacy fixture',
+              mangaId: 'https://nhentai.net/g/458849/',
+              title: '[Fanbox] [Mikemono Yuu] OneShota Manga P1-P3 (Mayoiga no Onee-san) [English] [syraku]',
+              lastReadChapter: 'Oneshot',
+              lastReadStatus: 'read',
+              lastReadAt: '2026-12-08T08:00:00Z',
               downloadedChapters: 1,
               pageCountsReady: false,
+            }, {
+              connector: 'fixture',
+              connectorName: 'Fixture',
+              mangaId: 'new-chapter',
+              title: 'New chapter fixture',
+              lastReadChapter: 'Chapter 1',
+              lastReadStatus: 'read',
+              readingState: 'started',
+              lastReadAt: '2026-12-08T09:00:00Z',
             }];
-            result.total = 1;
+            result.total = 2;
             return new Response(JSON.stringify(result), { status: response.status, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/catalog/sync')) {
@@ -559,6 +582,21 @@ try {
       assert.match(legacyBookmarks, /1\s*\/\s*1 chapters/, 'nHentai still displays its one-shot total when the older API omits it');
       assert.match(legacyBookmarks, /Page count unavailable\s*·\s*page counts pending/, 'an absent page-count field is not presented as a real zero');
       assert.doesNotMatch(legacyBookmarks, /0 pages/, 'unknown image counts are not shown as zero');
+      const legacyOneShotProgress = await browserSession.evaluate(`(() => {
+        const row = Array.from(document.querySelectorAll('tbody tr')).find((item) => item.textContent.includes('OneShota Manga P1-P3'));
+        return { label: row?.querySelector('.readingStatusBadge')?.textContent.trim(), chapter: row?.querySelector('.lastReadChapter')?.textContent.trim() };
+      })()`);
+      assert.deepEqual(legacyOneShotProgress, { label: 'Finished', chapter: 'Oneshot' }, 'a read nHentai one-shot remains Finished when an older API omits readingState');
+      const newChapterBadge = await browserSession.evaluate(`(() => {
+        const row = Array.from(document.querySelectorAll('tbody tr')).find((item) => item.textContent.includes('New chapter fixture'));
+        const badge = row?.querySelector('.readingStatusBadge');
+        const style = badge ? getComputedStyle(badge) : null;
+        return { text: badge?.textContent.trim(), className: badge?.className, background: style?.backgroundColor, color: style?.color };
+      })()`);
+      assert.equal(newChapterBadge.text, 'New chapter', 'new chapters have an explicit status label');
+      assert.match(newChapterBadge.className, /newChapter/, 'new chapter status uses its own badge class');
+      assert.equal(newChapterBadge.background, 'rgb(23, 61, 86)', 'new chapter status has a distinct dark blue background');
+      assert.equal(newChapterBadge.color, 'rgb(216, 242, 255)', 'new chapter status text contrasts with its background');
       assert.deepEqual(browserSession.browserEvents.slice(legacyBookmarkEvents), [], 'legacy API payloads do not throw frontend exceptions');
       await browserSession.command('Page.navigate', { url: `${url}/?faultyConnectorTest=1` });
       const faultyOverview = await waitForBody(browserSession, (body) => body.includes('Broken only 1'), 'Overview connector health');
@@ -663,6 +701,7 @@ try {
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".pager").length'), 2, 'bookmarks have pagination controls above and below the table');
       assert.match(bookmarks, /20\d{2}-\d{2}-\d{2}/, 'bookmark dates use YYYY-MM-DD');
       assert.match(bookmarks, /LAST DOWNLOADED/, 'bookmarks show the last downloaded column');
+      assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("table:not(.databaseTable) thead th")).some((cell) => cell.textContent.trim() === "Last read")'), true, 'bookmarks show last-read progress in its own column');
       assert.match(bookmarks, /20\d{2}-\d{2}-\d{2} \d{2}:\d{2}/, 'last downloaded timestamps use YYYY-MM-DD HH:MM');
       assert.match(bookmarks, /DOWNLOADED|DISK USAGE/);
       assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("table:not(.databaseTable) thead th")).some((cell) => cell.textContent.trim() === "Disk usage")'), true, 'bookmarks show per-title storage size');
@@ -710,6 +749,8 @@ try {
       await browserSession.evaluate(`Array.from(document.querySelectorAll('button.sortHeader')).find((button) => button.textContent.includes('Last downloaded'))?.click()`);
       await waitForBody(browserSession, (body) => body.includes('LAST DOWNLOADED'), 'Sort bookmarks by download time');
       assert.equal(await browserSession.evaluate('document.querySelector("th[aria-sort=descending] button.sortHeader")?.textContent.includes("Last downloaded")'), true, 'last-downloaded sort starts with newest first');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('button.sortHeader')).find((button) => button.textContent.includes('Last read'))?.click()`);
+      assert.equal(await browserSession.evaluate('document.querySelector("th[aria-sort=descending] button.sortHeader")?.textContent.includes("Last read")'), true, 'last-read sort starts with newest first');
       const sourceIDLayout = await browserSession.evaluate(`(() => {
         const shell = document.querySelector('.pageShell');
         shell.style.width = '860px';
@@ -720,8 +761,11 @@ try {
       })()`);
       assert.ok(sourceIDLayout.scrollWidth <= sourceIDLayout.clientWidth + 1, `long source IDs wrap without widening the bookmarks table (${sourceIDLayout.scrollWidth}px > ${sourceIDLayout.clientWidth}px)`);
       assert.equal(sourceIDLayout.overflowWrap, 'anywhere', 'source IDs break at arbitrary boundaries');
-      const bookmarkRowHeight = await browserSession.evaluate('document.querySelector("table:not(.databaseTable) tbody tr")?.getBoundingClientRect().height || 0');
-      assert.ok(bookmarkRowHeight <= 90, `bookmark table rows remain compact with a long source ID (${bookmarkRowHeight}px)`);
+      const bookmarkRowMetrics = await browserSession.evaluate(`(() => {
+        const row = document.querySelector('table:not(.databaseTable) tbody tr');
+        return { height: row?.getBoundingClientRect().height || 0, wrap: { clientWidth: document.querySelector('.tableWrap')?.clientWidth, scrollWidth: document.querySelector('.tableWrap')?.scrollWidth }, cells: Array.from(row?.cells || []).map((cell) => ({ className: cell.className, width: cell.getBoundingClientRect().width, height: cell.getBoundingClientRect().height, text: cell.innerText.slice(0, 90) })) };
+      })()`);
+      assert.ok(bookmarkRowMetrics.height <= 90, `bookmark table rows remain compact with a long source ID (${JSON.stringify(bookmarkRowMetrics)})`);
       const bookmarkStripeColors = await browserSession.evaluate(`(() => {
         const body = document.querySelector('table:not(.databaseTable) tbody');
         const duplicate = body.firstElementChild.cloneNode(true);
@@ -870,16 +914,17 @@ try {
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Reader page layout\\"]").value'), 'scroll');
 
        await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html` });
-       const savedLibraryProgress = await waitForBody(browserSession, (body) => body.includes('Finished: Chapter 2 live preview'), 'Completed library chapter');
-       assert.match(savedLibraryProgress, /Finished: Chapter 2 live preview/);
-       assert.match(await browserSession.evaluate('document.querySelector(".readingProgressLink")?.getAttribute("href") || ""'), /page=1/, 'finished label links to the saved last page');
-       assert.equal(await browserSession.evaluate('document.querySelector(".readingProgressLink")?.classList.contains("finished")'), true, 'finished reading progress has a distinct status style');
+       const savedLibraryProgress = await waitForBody(browserSession, (body) => body.includes('Finished') && body.includes('Chapter 2 live preview'), 'Completed library chapter');
+       assert.match(savedLibraryProgress, /Finished[\s\S]*Chapter 2 live preview/);
+       assert.match(await browserSession.evaluate('document.querySelector(".lastReadCell .readingProgressLink")?.getAttribute("href") || ""'), /page=1/, 'finished label links to the saved last page');
+       assert.equal(await browserSession.evaluate('document.querySelector(".lastReadCell .readingStatusBadge")?.classList.contains("finished")'), true, 'finished reading progress has a distinct status style');
+       assert.match(await browserSession.evaluate('document.querySelector(".lastReadCell")?.innerText || ""'), /Finished[\s\S]*Chapter 2 live preview[\s\S]*2026-/, 'last-read column shows status, chapter title, and timestamp');
         await browserSession.evaluate(`(() => {
           const filter = document.querySelector('[aria-label="Filter by reading status"]');
           filter.value = 'finished';
           filter.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
-        assert.match(await waitForBody(browserSession, (body) => body.includes('Finished: Chapter 2 live preview'), 'Finished bookmark filter'), /Manga Alpha/);
+        assert.match(await waitForBody(browserSession, (body) => body.includes('Finished') && body.includes('Chapter 2 live preview'), 'Finished bookmark filter'), /Manga Alpha/);
         await browserSession.evaluate(`(() => {
           const filter = document.querySelector('[aria-label="Filter by reading status"]');
           filter.value = 'started';
@@ -897,9 +942,9 @@ try {
           filter.value = 'all';
           filter.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
-        await waitForBody(browserSession, (body) => body.includes('Finished: Chapter 2 live preview'), 'All reading states filter');
+        await waitForBody(browserSession, (body) => body.includes('Finished') && body.includes('Chapter 2 live preview'), 'All reading states filter');
         assert.match(savedLibraryProgress, /Fully downloaded/);
-        assert.ok(await browserSession.evaluate('document.querySelectorAll(".sortHeader").length === 6'), 'bookmark columns expose sortable headers');
+        assert.ok(await browserSession.evaluate('document.querySelectorAll(".sortHeader").length === 7'), 'bookmark columns expose sortable headers');
         await browserSession.evaluate(`document.querySelector('thead th:nth-child(2) .sortHeader').click()`);
         await new Promise((resolve) => setTimeout(resolve, 80));
         assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'ascending', 'first source-header click sorts ascending');
@@ -1151,6 +1196,7 @@ try {
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [4, 3], 'next navigation resumes with the aligned portrait pair in right-to-left reading order');
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=family-with-benefits-fixture` });
       await waitForBody(browserSession, (body) => body.includes('Family with Benefits') && body.includes('Page 1 of 6'), 'Family with Benefits opening page');
+      await waitForReaderImages(browserSession, [0], 'Family with Benefits opening page');
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [0], 'a long following manhwa page is not paired with page 1');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Long manhwa page');
