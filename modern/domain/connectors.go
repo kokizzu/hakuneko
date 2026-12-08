@@ -76,6 +76,7 @@ func NewConnectors() map[string]Connector {
 		"mangatown":            siteConnector{id: "mangatown", base: "https://www.mangatown.com", kind: "mangatown", defaultLanguage: "en"},
 		"asurascans":           siteConnector{id: "asurascans", base: "https://asurascans.com", kind: "asura", defaultLanguage: "en"},
 		"xcomic":               siteConnector{id: "xcomic", base: "https://xcomic.net", kind: "xcomic", defaultLanguage: "en"},
+		"xcomicme":             siteConnector{id: "xcomicme", base: "https://xcomic.me", kind: "xcomic", defaultLanguage: "en"},
 		"nhentai":              &nhentaiConnector{base: "https://nhentai.net", minInterval: 3200 * time.Millisecond},
 		"1stkissmanhua":        siteConnector{id: "1stkissmanhua", base: "https://1stkissmanhua.com", kind: "wordpress", defaultLanguage: "en"},
 		"365manga":             siteConnector{id: "365manga", base: "https://365manga.com", kind: "wordpress", defaultLanguage: "en"},

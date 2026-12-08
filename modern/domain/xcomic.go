@@ -66,8 +66,11 @@ func xcomicChapters(ctx context.Context, client *http.Client, base string, bookm
 		return nil, errors.New("XComic source page has no chapter links")
 	}
 	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
-	if strings.HasSuffix(title, " :: COMIK.TO") {
-		title = strings.TrimSuffix(title, " :: COMIK.TO")
+	for _, suffix := range []string{" :: COMIK.TO", " :: XCOMIC.ME"} {
+		if strings.HasSuffix(strings.ToUpper(title), strings.ToUpper(suffix)) {
+			title = strings.TrimSpace(title[:len(title)-len(suffix)])
+			break
+		}
 	}
 	attachMangaMetadata(chapters, title, tags)
 	return chapters, nil
