@@ -18,6 +18,7 @@ export function chapterNeighborsDescending(chapters, chapterId, titleKey) {
 export function normalizeReaderPreferences(value = {}) {
   const width = Number(value.pageWidth);
   const gap = Number(value.pageGap);
+  const autoNextDelay = value.autoNextDelayMs === null ? Number.NaN : Number(value.autoNextDelayMs);
   const legacyLayout = value.continuous ? 'scroll' : 'auto';
   const layoutOptions = new Set(['auto', 'single', 'double-ltr', 'double-rtl', 'scroll']);
   return {
@@ -25,6 +26,8 @@ export function normalizeReaderPreferences(value = {}) {
     pageGap: Number.isFinite(gap) ? Math.min(48, Math.max(0, gap)) : 8,
     layout: layoutOptions.has(value.layout) ? value.layout : legacyLayout,
     waitForAnimation: value.waitForAnimation !== false,
+    autoNextEnabled: value.autoNextEnabled === true,
+    autoNextDelayMs: Number.isFinite(autoNextDelay) ? Math.min(5000, Math.max(0, Math.round(autoNextDelay / 100) * 100)) : 1000,
   };
 }
 

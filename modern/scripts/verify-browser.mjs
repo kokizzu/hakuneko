@@ -14,10 +14,10 @@ assert.deepEqual(sortChapters(numericChapters, 'ascending').map((chapter) => cha
 assert.deepEqual(chapterNeighborsDescending(numericChapters, 'Chapter 10').previousChapter?.title, 'Chapter 2', 'previous chapter moves older from descending order');
 assert.deepEqual(chapterNeighborsDescending(numericChapters, 'Chapter 10').nextChapter?.title, 'Chapter 11', 'next chapter moves newer from descending order');
 const readerPreferenceStorage = { value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } };
-assert.deepEqual(loadReaderPreferences(readerPreferenceStorage), { pageWidth: 92, pageGap: 8, layout: 'auto', waitForAnimation: true });
+assert.deepEqual(loadReaderPreferences(readerPreferenceStorage), { pageWidth: 92, pageGap: 8, layout: 'auto', waitForAnimation: true, autoNextEnabled: false, autoNextDelayMs: 1000 });
 saveReaderPreferences(readerPreferenceStorage, { pageWidth: 102, pageGap: 12, layout: 'double-rtl', waitForAnimation: false });
-assert.deepEqual(loadReaderPreferences(readerPreferenceStorage), { pageWidth: 102, pageGap: 12, layout: 'double-rtl', waitForAnimation: false });
-assert.deepEqual(loadReaderPreferences({ getItem: () => '{bad json' }), { pageWidth: 92, pageGap: 8, layout: 'auto', waitForAnimation: true });
+assert.deepEqual(loadReaderPreferences(readerPreferenceStorage), { pageWidth: 102, pageGap: 12, layout: 'double-rtl', waitForAnimation: false, autoNextEnabled: false, autoNextDelayMs: 1000 });
+assert.deepEqual(loadReaderPreferences({ getItem: () => '{bad json' }), { pageWidth: 92, pageGap: 8, layout: 'auto', waitForAnimation: true, autoNextEnabled: false, autoNextDelayMs: 1000 });
 assert.equal(loadReaderPreferences({ getItem: () => '{"continuous":true}' }).layout, 'scroll', 'previous continuous-scroll setting migrates to the new layout selector');
 assert.equal(resolveReaderLayout('auto', 2.1, 1600, 900), 'scroll', 'automatic mode uses a continuous stack for tall webtoon pages');
 assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900, 1.4), 'double-rtl', 'automatic manga spreads use right-to-left reading order');
@@ -1167,11 +1167,46 @@ try {
       const reader = await waitForBody(browserSession, (body) => body.includes('Page 1 of 2'), 'Manga reader');
       assert.match(reader, /Chapter 1/, 'reader shows the selected chapter title');
       assert.match(reader, /Previous page/, 'reader exposes page navigation');
+      assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.checked'), false, 'automatic page advance is off by default');
+      assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.value'), '1000', 'the delay starts at one second');
+      assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.disabled'), true, 'the delay control is disabled while auto-next is off');
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Wait for swipe animation\\"]")?.checked'), true, 'swipe animation waits by default');
       await browserSession.evaluate('document.querySelector("input[aria-label=\\"Wait for swipe animation\\"]")?.click()');
       assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).waitForAnimation'), false, 'disabling swipe waiting persists');
       await browserSession.evaluate('document.querySelector("input[aria-label=\\"Wait for swipe animation\\"]")?.click()');
       assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).waitForAnimation'), true, 'enabling swipe waiting persists');
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=1` });
+      await waitForBody(browserSession, (body) => body.includes('Page 1 of 6'), 'Auto-next reader fixture');
+      await browserSession.evaluate(`(() => {
+        document.querySelector('input[aria-label="Auto next page"]').click();
+        const delay = document.querySelector('input[aria-label="Auto-next delay in milliseconds"]');
+        delay.value = '5100';
+        delay.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).autoNextEnabled'), true, 'auto-next toggle persists when enabled');
+      assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.disabled'), false, 'the delay control is enabled with auto-next');
+      assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.value'), '5000', 'the delay is clamped to the 5000 ms maximum');
+      assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).autoNextDelayMs'), 5000, 'the clamped delay persists');
+      await browserSession.evaluate(`(() => {
+        const delay = document.querySelector('input[aria-label="Auto-next delay in milliseconds"]');
+        delay.value = '1000';
+        delay.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Auto-next advances after the delay and swipe transition');
+      await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.click()');
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      assert.match(await browserSession.evaluate('document.querySelector(".readerPagePosition")?.textContent || ""'), /^Page 2 of 6/, 'turning auto-next off stops further page advances');
+      assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).autoNextEnabled'), false, 'turning auto-next off persists');
+
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'single', waitForAnimation: false, autoNextEnabled: true, autoNextDelayMs: 100 }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=5` });
+      await waitForBody(browserSession, (body) => body.includes('Page 5 of 6'), 'Auto-next before the final page');
+      await waitForBody(browserSession, (body) => body.includes('Page 6 of 6'), 'Auto-next reaches the final page');
+      assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.checked'), false, 'auto-next unchecks itself on the last page');
+      assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).autoNextEnabled'), false, 'auto-next being disabled at the last page persists');
+
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
+      await waitForBody(browserSession, (body) => body.includes('Page 1 of 2'), 'Return to the reading progress fixture');
       await waitForProgressStatus(browserSession, 'started');
       const progressLayout = await browserSession.evaluate('document.querySelector("select[aria-label=\\\"Reader page layout\\\"]")?.value || "missing"');
       assert.equal(progressLayout, 'single', `progress test reads one page at a time (found ${progressLayout})`);
@@ -1572,15 +1607,36 @@ try {
       await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'single' }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=2` });
       await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Tall single-page reader before PageDown');
-      const scrollBeforePageDown = await browserSession.evaluate('({ top: window.scrollY, max: document.documentElement.scrollHeight - window.innerHeight, page: document.querySelector(".readerPagePosition")?.textContent.trim() })');
-      assert.ok(scrollBeforePageDown.max > 0, `the tall single page can scroll (${JSON.stringify(scrollBeforePageDown)})`);
+      await waitForReaderImages(browserSession, [1], 'Tall single-page reader before PageDown');
+      const scrollBeforePageDown = await browserSession.evaluate(`(() => {
+        const stage = document.querySelector('.readerStage');
+        return {
+          top: window.scrollY,
+          max: document.documentElement.scrollHeight - window.innerHeight,
+          stageTop: stage?.scrollTop || 0,
+          stageMax: stage ? stage.scrollHeight - stage.clientHeight : 0,
+          page: document.querySelector('.readerPagePosition')?.textContent.trim(),
+        };
+      })()`);
+      assert.ok(scrollBeforePageDown.max > 0 || scrollBeforePageDown.stageMax > 0, `the tall single page can scroll (${JSON.stringify(scrollBeforePageDown)})`);
       await browserSession.command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
       await browserSession.command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
       await new Promise((resolve) => setTimeout(resolve, 100));
-      const scrollAfterPageDown = await browserSession.evaluate('({ top: window.scrollY, page: document.querySelector(".readerPagePosition")?.textContent.trim() })');
-      assert.ok(scrollAfterPageDown.top > scrollBeforePageDown.top, `PageDown scrolls the current image first (${JSON.stringify({ before: scrollBeforePageDown, after: scrollAfterPageDown })})`);
+      const scrollAfterPageDown = await browserSession.evaluate(`(() => {
+        const stage = document.querySelector('.readerStage');
+        return {
+          top: window.scrollY,
+          stageTop: stage?.scrollTop || 0,
+          page: document.querySelector('.readerPagePosition')?.textContent.trim(),
+        };
+      })()`);
+      assert.ok(scrollAfterPageDown.top > scrollBeforePageDown.top || scrollAfterPageDown.stageTop > scrollBeforePageDown.stageTop, `PageDown scrolls the current image first (${JSON.stringify({ before: scrollBeforePageDown, after: scrollAfterPageDown })})`);
       assert.match(scrollAfterPageDown.page, /^Page 2 of 6/, 'PageDown does not advance while the current page still has scrollable content');
-      await browserSession.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)');
+      await browserSession.evaluate(`(() => {
+        const stage = document.querySelector('.readerStage');
+        if (stage) stage.scrollTo(0, stage.scrollHeight);
+        window.scrollTo(0, document.documentElement.scrollHeight);
+      })()`);
       await new Promise((resolve) => setTimeout(resolve, 100));
       await browserSession.command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
       await browserSession.command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });

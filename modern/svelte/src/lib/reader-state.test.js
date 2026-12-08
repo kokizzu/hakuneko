@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nextReaderPageGroup, readerPageGroup, readerPageGroups, resolveReaderLayout } from './reader-state.js';
+import { loadReaderPreferences, nextReaderPageGroup, normalizeReaderPreferences, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from './reader-state.js';
+
+test('auto-next is off by default and its delay persists within 0–5000 ms', () => {
+  const defaults = { pageWidth: 92, pageGap: 8, layout: 'auto', waitForAnimation: true, autoNextEnabled: false, autoNextDelayMs: 1000 };
+  assert.deepEqual(loadReaderPreferences(), defaults);
+  assert.deepEqual(normalizeReaderPreferences({ autoNextEnabled: true, autoNextDelayMs: -100 }), { ...defaults, autoNextEnabled: true, autoNextDelayMs: 0 });
+  assert.deepEqual(normalizeReaderPreferences({ autoNextEnabled: true, autoNextDelayMs: 5100 }), { ...defaults, autoNextEnabled: true, autoNextDelayMs: 5000 });
+
+  const storage = { value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } };
+  saveReaderPreferences(storage, { autoNextEnabled: true, autoNextDelayMs: 2300 });
+  assert.deepEqual(loadReaderPreferences(storage), { ...defaults, autoNextEnabled: true, autoNextDelayMs: 2300 });
+});
 
 test('automatic layout keeps landscape pages single on a landscape screen', () => {
   assert.equal(resolveReaderLayout('auto', 0.72, 1880, 1080, 1.42), 'single');

@@ -15,6 +15,8 @@
   let pageGap = 8;
   let layout = 'auto';
   let waitForAnimation = true;
+  let autoNextEnabled = false;
+  let autoNextDelayMs = 1000;
   let pageNavigationLoading = false;
   let scrollTrackingSuspended = false;
   let pageTransition = null;
@@ -32,12 +34,13 @@
   let completionSaved = false;
   let completionRequestInFlight = false;
   let pageProgressTimer;
+  let autoNextTimer;
   let progressSaveChain = Promise.resolve();
   let lastSavedPageNumber = 0;
   let lastQueuedPageNumber = 0;
 
   function savePreferences() {
-    saveReaderPreferences(window.localStorage, { pageWidth, pageGap, layout, waitForAnimation });
+    saveReaderPreferences(window.localStorage, { pageWidth, pageGap, layout, waitForAnimation, autoNextEnabled, autoNextDelayMs });
   }
 
   function adjustPageWidth(delta) {
@@ -59,6 +62,31 @@
   function setWaitForAnimation(event) {
     waitForAnimation = event.currentTarget.checked;
     savePreferences();
+  }
+
+  function setAutoNextEnabled(event) {
+    autoNextEnabled = event.currentTarget.checked;
+    savePreferences();
+  }
+
+  function setAutoNextDelay(event) {
+    const value = Number(event.currentTarget.value);
+    autoNextDelayMs = Number.isFinite(value) ? Math.min(5000, Math.max(0, Math.round(value / 100) * 100)) : 1000;
+    event.currentTarget.value = String(autoNextDelayMs);
+    savePreferences();
+  }
+
+  function scheduleAutoNext(enabled, delayMs, isLoading, isNavigating, hasError, currentIndex, targetIndex, pageCount) {
+    clearTimeout(autoNextTimer);
+    if (!enabled || isLoading || isNavigating || hasError || pageCount === 0) return;
+    if (targetIndex === currentIndex) {
+      autoNextEnabled = false;
+      savePreferences();
+      return;
+    }
+    autoNextTimer = setTimeout(() => {
+      if (autoNextEnabled && !pageNavigationLoading && nextPageIndex !== index) step(1);
+    }, delayMs);
   }
 
   function setPageAspectRatio(pageIndex, image) {
@@ -542,12 +570,15 @@
   $: visiblePageEnd = activeGroup.length ? activeGroup[activeGroup.length - 1] + 1 : Math.min(index + 1, pages.length);
   $: previousPageIndex = nextReaderPageGroup(pageGroups, index, -1);
   $: nextPageIndex = nextReaderPageGroup(pageGroups, index, 1);
+  $: scheduleAutoNext(autoNextEnabled, autoNextDelayMs, loading, pageNavigationLoading, error, index, nextPageIndex, pages.length);
   onMount(() => {
     const preferences = loadReaderPreferences(window.localStorage);
     pageWidth = preferences.pageWidth;
     pageGap = preferences.pageGap;
     layout = preferences.layout;
     waitForAnimation = preferences.waitForAnimation;
+    autoNextEnabled = preferences.autoNextEnabled;
+    autoNextDelayMs = preferences.autoNextDelayMs;
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', updateViewport);
     window.addEventListener('scroll', handleReaderScroll, { passive: true });
@@ -559,6 +590,7 @@
       window.removeEventListener('scroll', handleReaderScroll);
       window.removeEventListener('pagehide', flushCurrentPageProgress);
       clearTimeout(pageProgressTimer);
+      clearTimeout(autoNextTimer);
     };
   });
 </script>
@@ -601,6 +633,11 @@
             <option value="double-rtl">Double page · right to left</option>
             <option value="scroll">Continuous scroll</option>
           </select>
+        </label>
+        <label class="readerAnimationControl"><input type="checkbox" aria-label="Auto next page" checked={autoNextEnabled} on:change={setAutoNextEnabled} /> Auto next page</label>
+        <label class="readerAutoNextDelay">Delay
+          <input type="number" aria-label="Auto-next delay in milliseconds" min="0" max="5000" step="100" value={autoNextDelayMs} disabled={!autoNextEnabled} on:change={setAutoNextDelay} />
+          <span>ms</span>
         </label>
         <label class="readerAnimationControl"><input type="checkbox" aria-label="Wait for swipe animation" checked={waitForAnimation} on:change={setWaitForAnimation} /> Wait animation</label>
         {#if pageNavigationLoading}<span class="readerPageLoading" role="status" aria-live="polite"><span class="readerPageLoadingSpinner" aria-hidden="true"></span>Loading page…</span>{/if}
