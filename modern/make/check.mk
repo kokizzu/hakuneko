@@ -1,6 +1,9 @@
-.PHONY: test verify-http verify-built-http verify-sources
+.PHONY: test test-faulty-connectors verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
+
+test-faulty-connectors:
+	node --test ./scripts/faulty-connectors.test.mjs
 
 verify-http: verify-built-http
 

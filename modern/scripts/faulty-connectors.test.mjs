@@ -35,7 +35,26 @@ test('only empty titles with a same-title bookmark on another connector are dele
     alternateSources: [{ connector: 'backup', mangaId: 'working-1', title: 'The Great Story', downloadedChapters: 12 }],
   }]);
   assert.deepEqual(plan.findAlternates, [{ connector: 'dead', mangaId: 'broken-2', title: 'Only Here' }]);
-  assert.deepEqual(plan.keepDownloaded, [{ connector: 'dead', mangaId: 'broken-3', title: 'Already downloaded', downloadedChapters: 1 }]);
+  assert.deepEqual(plan.keepDownloaded, [{ connector: 'dead', mangaId: 'broken-3', title: 'Already downloaded', downloadedChapters: 1, alternateSources: [] }]);
+});
+
+test('downloaded faulty titles report same-title alternatives without becoming deletion candidates', () => {
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'dead', outcome: 'error', count: 150 }],
+    bookmarks: [
+      { connector: 'dead', mangaId: 'broken', title: 'Shared Story', downloadedChapters: 3 },
+      { connector: 'backup', mangaId: 'working', title: 'shared-story', downloadedChapters: 12 },
+    ],
+  });
+
+  assert.deepEqual(plan.keepDownloaded, [{
+    connector: 'dead',
+    mangaId: 'broken',
+    title: 'Shared Story',
+    downloadedChapters: 3,
+    alternateSources: [{ connector: 'backup', mangaId: 'working', title: 'shared-story', downloadedChapters: 12 }],
+  }]);
+  assert.deepEqual(plan.removeDuplicates, []);
 });
 
 test('deletion plans prefer an alternate with downloaded chapters', () => {

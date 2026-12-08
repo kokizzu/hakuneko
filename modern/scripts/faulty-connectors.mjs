@@ -80,10 +80,6 @@ export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = erro
     const connector = String(bookmark.connector ?? '').trim().toLowerCase();
     if (!faultyIDs.has(connector)) continue;
     const base = { connector, mangaId: bookmark.mangaId, title: bookmark.title };
-    if ((Number(bookmark.downloadedChapters) || 0) > 0) {
-      keepDownloaded.push({ ...base, downloadedChapters: Number(bookmark.downloadedChapters) });
-      continue;
-    }
     const titleKey = normalizeBookmarkTitle(bookmark);
     const alternateSources = (byTitle.get(titleKey) ?? [])
       .filter((alternate) => String(alternate.connector ?? '').trim().toLowerCase() !== connector)
@@ -94,6 +90,10 @@ export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = erro
         downloadedChapters: Number(alternate.downloadedChapters) || 0,
       }))
       .sort((left, right) => right.downloadedChapters - left.downloadedChapters || left.connector.localeCompare(right.connector) || left.mangaId.localeCompare(right.mangaId));
+    if ((Number(bookmark.downloadedChapters) || 0) > 0) {
+      keepDownloaded.push({ ...base, downloadedChapters: Number(bookmark.downloadedChapters), alternateSources });
+      continue;
+    }
     if (alternateSources.length > 0) removeCandidates.push({ ...base, alternateSources });
     else findAlternates.push(base);
   }
