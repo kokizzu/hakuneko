@@ -24,7 +24,7 @@ assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900, 1.4), 'double-rtl', 'au
 assert.equal(resolveReaderLayout('auto', 0.72, 1600, 900, 1.4), 'single', 'a landscape page stays single on a landscape screen');
 assert.equal(resolveReaderLayout('auto', 1.4, 1600, 900, 0.72), 'single', 'automatic mode does not pair a portrait and landscape page');
 assert.equal(resolveReaderLayout('auto', 1.4, 800, 1200), 'single', 'automatic mode uses a single page on portrait screens');
-const bookmarkState = { query: 'alpha', connector: 'nhentai', downloaded: 'full', sortKey: 'lastDownloaded', sortDirection: 'desc', page: 3 };
+const bookmarkState = { query: 'alpha', connector: 'nhentai', downloaded: 'full', reading: 'finished', sortKey: 'lastDownloaded', sortDirection: 'desc', page: 3 };
 const bookmarkPreferenceStorage = { value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } };
 saveBookmarkViewState(bookmarkState, bookmarkPreferenceStorage);
 assert.deepEqual(readBookmarkViewState('', bookmarkPreferenceStorage), bookmarkState, 'bookmark filters and sorting round-trip through local storage');
@@ -657,6 +657,9 @@ try {
       assert.match(bookmarks, /Manga Alpha/, 'bookmark title is rendered as a manga link');
       assert.match(bookmarks, /2 pages/, 'bookmark rows show the total downloaded pages');
       assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("[aria-label=\\"Filter by download status\\"] option")).some((option) => option.value === "none" && option.textContent.trim() === "Not downloaded")'), true, 'bookmarks offer a Not downloaded filter');
+      assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll("[aria-label=\\"Filter by reading status\\"] option")).map((option) => [option.value, option.textContent.trim()])'), [
+        ['all', 'All reading states'], ['finished', 'Finished'], ['started', 'Started'], ['not-finished', 'Not Finished'],
+      ], 'bookmarks offer Finished, Started, and Not Finished reading filters');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".pager").length'), 2, 'bookmarks have pagination controls above and below the table');
       assert.match(bookmarks, /20\d{2}-\d{2}-\d{2}/, 'bookmark dates use YYYY-MM-DD');
       assert.match(bookmarks, /LAST DOWNLOADED/, 'bookmarks show the last downloaded column');
@@ -693,7 +696,7 @@ try {
       const storedBookmarkStateBeforeRefresh = JSON.parse(await browserSession.evaluate('localStorage.getItem("hakuneko:bookmark-view:v1") || "{}"'));
       assert.deepEqual(storedBookmarkStateBeforeRefresh, {
         query: 'Manga Alpha', connector: 'fixture', downloaded: 'some',
-        sortKey: 'source', sortDirection: 'desc', page: 1,
+        reading: 'all', sortKey: 'source', sortDirection: 'desc', page: 1,
       }, 'filters and sort order are saved together in local storage');
       await browserSession.command('Page.reload');
       await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Bookmarks after refresh');
@@ -701,8 +704,9 @@ try {
         query: document.querySelector('[placeholder="Search title or ID"]')?.value,
         connector: document.querySelector('[aria-label="Filter by source"]')?.value,
         downloaded: document.querySelector('[aria-label="Filter by download status"]')?.value,
+        reading: document.querySelector('[aria-label="Filter by reading status"]')?.value,
       }))()`);
-      assert.deepEqual(persistedFilters, { query: 'Manga Alpha', connector: 'fixture', downloaded: 'some' }, 'search and both bookmark dropdown filters survive page refresh');
+      assert.deepEqual(persistedFilters, { query: 'Manga Alpha', connector: 'fixture', downloaded: 'some', reading: 'all' }, 'search, reading and download filters survive page refresh');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('button.sortHeader')).find((button) => button.textContent.includes('Last downloaded'))?.click()`);
       await waitForBody(browserSession, (body) => body.includes('LAST DOWNLOADED'), 'Sort bookmarks by download time');
       assert.equal(await browserSession.evaluate('document.querySelector("th[aria-sort=descending] button.sortHeader")?.textContent.includes("Last downloaded")'), true, 'last-downloaded sort starts with newest first');
@@ -870,6 +874,30 @@ try {
        assert.match(savedLibraryProgress, /Finished: Chapter 2 live preview/);
        assert.match(await browserSession.evaluate('document.querySelector(".readingProgressLink")?.getAttribute("href") || ""'), /page=1/, 'finished label links to the saved last page');
        assert.equal(await browserSession.evaluate('document.querySelector(".readingProgressLink")?.classList.contains("finished")'), true, 'finished reading progress has a distinct status style');
+        await browserSession.evaluate(`(() => {
+          const filter = document.querySelector('[aria-label="Filter by reading status"]');
+          filter.value = 'finished';
+          filter.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        assert.match(await waitForBody(browserSession, (body) => body.includes('Finished: Chapter 2 live preview'), 'Finished bookmark filter'), /Manga Alpha/);
+        await browserSession.evaluate(`(() => {
+          const filter = document.querySelector('[aria-label="Filter by reading status"]');
+          filter.value = 'started';
+          filter.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await waitForBody(browserSession, (body) => body.includes('No matching bookmarks.'), 'Started bookmark filter');
+        await browserSession.evaluate(`(() => {
+          const filter = document.querySelector('[aria-label="Filter by reading status"]');
+          filter.value = 'not-finished';
+          filter.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await waitForBody(browserSession, (body) => body.includes('No matching bookmarks.'), 'Not Finished bookmark filter');
+        await browserSession.evaluate(`(() => {
+          const filter = document.querySelector('[aria-label="Filter by reading status"]');
+          filter.value = 'all';
+          filter.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await waitForBody(browserSession, (body) => body.includes('Finished: Chapter 2 live preview'), 'All reading states filter');
         assert.match(savedLibraryProgress, /Fully downloaded/);
         assert.ok(await browserSession.evaluate('document.querySelectorAll(".sortHeader").length === 6'), 'bookmark columns expose sortable headers');
         await browserSession.evaluate(`document.querySelector('thead th:nth-child(2) .sortHeader').click()`);
@@ -902,7 +930,7 @@ try {
         const storedBookmarkStateBeforeReturn = JSON.parse(await browserSession.evaluate('localStorage.getItem("hakuneko:bookmark-view:v1") || "{}"'));
         assert.deepEqual(storedBookmarkStateBeforeReturn, {
           query: 'Manga Alpha', connector: 'fixture', downloaded: 'some',
-          sortKey: 'source', sortDirection: 'desc', page: 1,
+          reading: 'all', sortKey: 'source', sortDirection: 'desc', page: 1,
         }, 'filters and sort order are saved together in local storage');
 
         await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
@@ -920,6 +948,7 @@ try {
         assert.equal(yourLibraryURL.searchParams.get('sort'), 'source', 'Your library link carries the selected sort');
         assert.equal(yourLibraryURL.searchParams.get('direction'), 'desc', 'Your library link carries the sort direction');
         assert.equal(yourLibraryURL.searchParams.get('downloaded'), 'some', 'Your library link carries the download filter');
+        assert.equal(yourLibraryURL.searchParams.get('reading'), 'all', 'Your library link carries the reading filter');
         assert.equal(yourLibraryURL.searchParams.get('q'), 'Manga Alpha', 'Your library link carries the search');
         const yourLibraryState = JSON.parse(await browserSession.evaluate('localStorage.getItem("hakuneko:bookmark-view:v1") || "{}"'));
         assert.equal(yourLibraryState.query, 'Manga Alpha', 'Your library state restores the saved search');

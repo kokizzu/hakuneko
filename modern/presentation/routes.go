@@ -327,8 +327,10 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 	s.diskUsage.mu.Unlock()
 	knownCounts := make(map[string]int)
 	matchedCounts := make(map[string]int)
+	cachedByTitle := make(map[string][]model.CachedChapter)
 	for _, entry := range cachedChapters {
 		key := downloadUsageKey(entry.Connector, entry.MangaID)
+		cachedByTitle[key] = append(cachedByTitle[key], entry.Chapter)
 		knownCounts[key]++
 		chapterKey := domain.ChapterTitleKey(entry.Chapter.Title, entry.Chapter.Language)
 		_, found := downloadedKeys[key][chapterKey]
@@ -347,6 +349,10 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 	if downloadedFilter != "all" && downloadedFilter != "some" && downloadedFilter != "full" && downloadedFilter != "none" {
 		downloadedFilter = "all"
 	}
+	readingFilter := c.Query("reading", "all")
+	if readingFilter != "all" && readingFilter != "finished" && readingFilter != "started" && readingFilter != "not-finished" {
+		readingFilter = "all"
+	}
 	for index := range allItems {
 		item := &allItems[index]
 		item.PageCountsReady = diskUsage.DownloadedReady
@@ -362,6 +368,7 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 		}
 		key := downloadUsageKey(item.Connector, item.MangaID)
 		item.KnownChapters = knownCounts[key]
+		item.ReadingState = bookmarkReadingState(*item, cachedByTitle[key])
 		if item.Connector == "nhentai" {
 			// The gallery itself defines its single chapter even when an older
 			// bookmark has no cached chapter-list row. A verified local file is
@@ -382,6 +389,15 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 			continue
 		}
 		if downloadedFilter == "full" && !item.FullyDownloaded {
+			continue
+		}
+		if readingFilter == "finished" && item.ReadingState != bookmarkReadingFinished {
+			continue
+		}
+		if readingFilter == "started" && item.ReadingState != bookmarkReadingStarted {
+			continue
+		}
+		if readingFilter == "not-finished" && item.ReadingState == bookmarkReadingFinished {
 			continue
 		}
 		filtered = append(filtered, *item)

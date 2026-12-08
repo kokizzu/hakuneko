@@ -37,6 +37,7 @@
   let sortKey = initialViewState.sortKey;
   let sortDirection = initialViewState.sortDirection;
   let downloadedFilter = initialViewState.downloaded;
+  let readingFilter = initialViewState.reading;
   let downloadedReady = false;
   let loading = false;
   let error = '';
@@ -257,7 +258,7 @@
     loading = true;
     error = '';
     try {
-      const params = new URLSearchParams({ page: String(page), limit: String(limit), q: query, connector, sort: sortKey, direction: sortDirection, downloaded: downloadedFilter });
+      const params = new URLSearchParams({ page: String(page), limit: String(limit), q: query, connector, sort: sortKey, direction: sortDirection, downloaded: downloadedFilter, reading: readingFilter });
       const response = await fetchWithTimeout(`/api/bookmarks?${params}`);
       if (!response.ok) throw new Error(`Bookmark request failed (${response.status})`);
       const result = normalizeBookmarkPage(await response.json());
@@ -287,6 +288,7 @@
       query,
       connector,
       downloaded: downloadedFilter,
+      reading: readingFilter,
       sortKey,
       sortDirection,
       page,
@@ -473,6 +475,12 @@
         <option value="full">Fully downloaded</option>
         <option value="none">Not downloaded</option>
       </select>
+      <select bind:value={readingFilter} on:change={filterChanged} aria-label="Filter by reading status">
+        <option value="all">All reading states</option>
+        <option value="finished">Finished</option>
+        <option value="started">Started</option>
+        <option value="not-finished">Not Finished</option>
+      </select>
       <div class="pager topPager" aria-label="Bookmark pagination">
         <button class="quietButton" on:click={() => movePage(page - 1)} disabled={page <= 1 || loading}>Previous</button>
         <span class="filterMeta">Page {page} of {pageCount}</span>
@@ -500,7 +508,7 @@
             <tr>
               <td class="titleCell">
                 <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
-                {#if row.lastReadChapter}<small class="smallMuted"><a class="readingProgressLink" class:finished={row.lastReadStatus === 'read'} class:started={row.lastReadStatus !== 'read'} href={lastReadURL(row)}>{row.lastReadStatus === 'read' ? 'Finished' : row.lastReadPage > 0 ? `Started · page ${row.lastReadPage}` : 'Started'}: {row.lastReadChapter} · {formatDate(row.lastReadAt)}</a></small>{/if}
+                {#if row.lastReadChapter}<small class="smallMuted"><a class="readingProgressLink" class:finished={row.readingState === 'finished'} class:started={row.readingState === 'started'} href={lastReadURL(row)}>{row.readingState === 'finished' ? 'Finished' : row.lastReadStatus === 'read' ? 'New chapter' : row.lastReadPage > 0 ? `Started · page ${row.lastReadPage}` : 'Started'}: {row.lastReadChapter} · {formatDate(row.lastReadAt)}</a></small>{/if}
                 {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
               </td>
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>

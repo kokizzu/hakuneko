@@ -453,6 +453,110 @@ func TestBookmarkDownloadFiltersRequireMatchingCachedChapterFiles(t *testing.T) 
 	}
 }
 
+func TestBookmarkReadingFiltersAndNewChaptersResetFinished(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmarks := []model.Bookmark{
+		{Connector: "fixture", MangaID: "alpha", Title: "Alpha"},
+		{Connector: "fixture", MangaID: "beta", Title: "Beta"},
+		{Connector: "fixture", MangaID: "gamma", Title: "Gamma"},
+	}
+	if _, err := store.AddBookmarks(ctx, bookmarks); err != nil {
+		t.Fatal(err)
+	}
+	alphaChapters := []model.CachedChapter{
+		{ID: "alpha-1", Title: "Chapter 1", Language: "en"},
+		{ID: "alpha-2", Title: "Chapter 2", Language: "en"},
+		{ID: "alpha-10", Title: "Chapter 10", Language: "en"},
+	}
+	betaChapters := []model.CachedChapter{
+		{ID: "beta-1", Title: "Chapter 1", Language: "en"},
+		{ID: "beta-2", Title: "Chapter 2", Language: "en"},
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", alphaChapters); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "beta", betaChapters); err != nil {
+		t.Fatal(err)
+	}
+	alphaKey := domain.ChapterTitleKey("Chapter 10", "en")
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "alpha", "alpha-10", alphaKey, "Chapter 10", 12); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteReadingProgressAtPage(ctx, "fixture", "alpha", "alpha-10", alphaKey, "Chapter 10", 12); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "beta", "beta-1", domain.ChapterTitleKey("Chapter 1", "en"), "Chapter 1", 4); err != nil {
+		t.Fatal(err)
+	}
+	server := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, t.TempDir(), false, ".cbz"), t.TempDir(), "", t.TempDir())
+	server.diskUsage = diskUsageCache{
+		loaded: true, loadedAt: time.Now(), report: diskUsageReport{DownloadedReady: true},
+		byTitle: map[string]model.DownloadedUsage{}, byChapter: map[string]map[string]struct{}{},
+	}
+	app := server.App()
+	request := func(readingFilter string) struct {
+		Items []struct {
+			MangaID      string `json:"mangaId"`
+			ReadingState string `json:"readingState"`
+		} `json:"items"`
+		Total int `json:"total"`
+	} {
+		t.Helper()
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/bookmarks?reading="+url.QueryEscape(readingFilter), nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("GET reading=%s returned %d", readingFilter, response.StatusCode)
+		}
+		var result struct {
+			Items []struct {
+				MangaID      string `json:"mangaId"`
+				ReadingState string `json:"readingState"`
+			} `json:"items"`
+			Total int `json:"total"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	finished := request("finished")
+	if finished.Total != 1 || len(finished.Items) != 1 || finished.Items[0].MangaID != "alpha" || finished.Items[0].ReadingState != bookmarkReadingFinished {
+		t.Fatalf("finished filter = %+v, want Alpha completed at latest chapter 10", finished)
+	}
+	started := request("started")
+	if started.Total != 1 || len(started.Items) != 1 || started.Items[0].MangaID != "beta" || started.Items[0].ReadingState != bookmarkReadingStarted {
+		t.Fatalf("started filter = %+v, want only Beta", started)
+	}
+	notFinished := request("not-finished")
+	if notFinished.Total != 2 || len(notFinished.Items) != 2 {
+		t.Fatalf("not-finished filter = %+v, want Beta and unread Gamma", notFinished)
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", append(alphaChapters, model.CachedChapter{ID: "alpha-11", Title: "Chapter 11", Language: "en"})); err != nil {
+		t.Fatal(err)
+	}
+	finished = request("finished")
+	if finished.Total != 0 || len(finished.Items) != 0 {
+		t.Fatalf("finished filter after a new chapter = %+v, want no finished titles", finished)
+	}
+	started = request("started")
+	if started.Total != 2 || len(started.Items) != 2 {
+		t.Fatalf("started filter after a new chapter = %+v, want Alpha and Beta", started)
+	}
+	for _, item := range started.Items {
+		if item.MangaID == "alpha" && item.ReadingState != bookmarkReadingStarted {
+			t.Fatalf("Alpha status after adding Chapter 11 = %q, want started", item.ReadingState)
+		}
+	}
+}
+
 func TestNHentaiLegacyDownloadIsOneShotForFilterAndLastRead(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))

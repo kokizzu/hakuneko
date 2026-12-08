@@ -2,6 +2,7 @@ export const bookmarkViewStateKey = 'hakuneko:bookmark-view:v1';
 
 const sortKeys = new Set(['title', 'source', 'id', 'downloaded', 'size', 'lastDownloaded']);
 const downloadFilters = new Set(['all', 'some', 'full', 'none']);
+const readingFilters = new Set(['all', 'finished', 'started', 'not-finished']);
 
 function normalizeBookmarkViewState(value = {}) {
   const page = Number.parseInt(value.page, 10);
@@ -9,6 +10,7 @@ function normalizeBookmarkViewState(value = {}) {
     query: String(value.query || '').trim(),
     connector: String(value.connector || '').trim(),
     downloaded: downloadFilters.has(value.downloaded) ? value.downloaded : 'all',
+    reading: readingFilters.has(value.reading) ? value.reading : 'all',
     sortKey: sortKeys.has(value.sortKey) ? value.sortKey : 'title',
     sortDirection: value.sortDirection === 'desc' ? 'desc' : 'asc',
     page: Number.isFinite(page) && page > 0 ? page : 1,
@@ -29,6 +31,7 @@ function stateFromParams(params, fallback) {
     query: params.has('q') ? params.get('q') : fallback.query,
     connector: params.has('connector') ? params.get('connector') : fallback.connector,
     downloaded: params.has('downloaded') ? params.get('downloaded') : fallback.downloaded,
+    reading: params.has('reading') ? params.get('reading') : fallback.reading,
     sortKey: params.has('sort') ? params.get('sort') : fallback.sortKey,
     sortDirection: params.has('direction') ? params.get('direction') : fallback.sortDirection,
     page: params.has('page') ? params.get('page') : fallback.page,
@@ -37,7 +40,7 @@ function stateFromParams(params, fallback) {
 
 export function readBookmarkViewState(search, storage = null) {
   const params = new URLSearchParams(search || '');
-  const hasStateInURL = ['q', 'connector', 'downloaded', 'sort', 'direction', 'page'].some((key) => params.has(key));
+  const hasStateInURL = ['q', 'connector', 'downloaded', 'reading', 'sort', 'direction', 'page'].some((key) => params.has(key));
   const fallback = readStoredState(storage);
   return hasStateInURL ? stateFromParams(params, fallback) : fallback;
 }
@@ -72,7 +75,7 @@ export function migrateBookmarkViewState(storage = null, legacyStorage = null) {
 export function bookmarkViewHref(storage = null, legacyStorage = null) {
   migrateBookmarkViewState(storage, legacyStorage);
   const state = readStoredState(storage);
-  if (state.query === '' && state.connector === '' && state.downloaded === 'all'
+  if (state.query === '' && state.connector === '' && state.downloaded === 'all' && state.reading === 'all'
     && state.sortKey === 'title' && state.sortDirection === 'asc' && state.page === 1) {
     return '/bookmarks.html';
   }
@@ -80,6 +83,7 @@ export function bookmarkViewHref(storage = null, legacyStorage = null) {
     q: state.query,
     connector: state.connector,
     downloaded: state.downloaded,
+    reading: state.reading,
     sort: state.sortKey,
     direction: state.sortDirection,
     page: String(state.page),
