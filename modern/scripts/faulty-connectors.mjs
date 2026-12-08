@@ -25,6 +25,7 @@ function normalizeBookmarkTitle(bookmark) {
   const normalized = normalizeMangaTitle(title);
   const aliases = {
     '30 years since the prologue': '30 years have passed since the prologue',
+    'capture the golem to escape clutches of poverty': 'capture the golem and escape poverty',
     'pick me up infinite gacha': 'pick me up',
     'the return of the disaster class hero': 'return of the disaster class hero',
     '6 sai no kenja wa hikage no michi wo ayumitai': '6 sai no kenja wa hikage no michi o ayumitai',
@@ -33,12 +34,17 @@ function normalizeBookmarkTitle(bookmark) {
     'kill the hero official': 'kill the hero',
     'kimi shi ni tamafu koto nakare': 'kimi shi ni tamou koto nakare',
     'meikyuu metro mezametara saikyoushoku datta node shima risu wo tsurete shinsekai wo aruku': 'meikyuu metro mezametara saikyoushoku datta node shima risu o tsurete shinsekai o aruku',
+    'my s rank party fired me for being a curse artificer i can only make cursed items but they re class': 'my s rank party fired me for being a cursificer i can only make cursed items but theyre artifact class',
     'otome game no heroine de saikyou survival': 'otome game no heroine de saikyou survival comic',
     'sekai saikyou no majo hajimemashita watashidake kouryaku saito wo mireru sekai de jiyuu ni ikimasu': 'sekai saikyou no majo hajimemashita',
     'shachiku succubus no hanashi fan colored': 'shachiku succubus no hanashi',
     'shangri la frontier kusoge hunter kamige ni idoman to su': 'shangri la frontier',
     'solo bug player': 'bug player',
     'tsuihou sareru tabi ni skill o te ni ireta ore ga 100 no isekai de 2 shuume musou': 'skill wo te ni ireta ore ga 100 no isekai de 2 shuume musou',
+    'the witch and the knight will survive': 'witch and knight survive',
+    'villainess level 99': 'villainess level 99 i may be the hidden boss but im not the demon lord',
+    'watashi ga toriko ni natte yaru': 'ikumo taisuke watashi ga toriko ni natte yaru i became a sex slave english doujins com',
+    'weakest occupation blacksmith': 'the weakest occupation blacksmith but its actually the strongest',
   };
   return aliases[normalized] ?? normalized;
 }

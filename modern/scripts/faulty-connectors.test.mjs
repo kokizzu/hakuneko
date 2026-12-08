@@ -102,17 +102,23 @@ test('empty faulty bookmarks recognize known source title variants', () => {
 test('empty faulty bookmarks match verified cross-site title variants without merging sequels or spin-offs', () => {
   const verifiedPairs = [
     ['6 sai no kenja wa hikage no michi wo ayumitai', '6-sai no Kenja wa Hikage no Michi o Ayumitai'],
+    ['capture the golem to escape clutches of poverty', 'Capture the Golem and Escape Poverty'],
     ['I Want You To Make a Disgusted Face and Show Me Your Underwear: I Want to See Your Underwear', 'I Want You To Show Me Your Panties With a Disgusted Face'],
     ["I'm Working at the Church as a Priest, but I Want to be Cut Some Slack from the Mutilated Bodies of the Heroes that Keep Getting Sent to Me", 'I’m Working at the Church as a Priest, but I Want to be Cut Some Slack from the Mutilated Bodies of the Heroes that Keep Getting Sent to him'],
     ['Kill the Hero [Official]', 'Kill the Hero'],
     ['Kimi Shi ni Tamafu Koto Nakare', 'Kimi Shi ni Tamou Koto Nakare'],
     ['Meikyuu Metro ~Mezametara Saikyoushoku Datta node Shima Risu wo Tsurete Shinsekai wo Aruku~', 'Meikyuu Metro - Mezametara Saikyoushoku Datta node Shima Risu o Tsurete Shinsekai o Aruku'],
+    ['my s rank party fired me for being a curse artificer i can only make cursed items but they re class', 'My S-Rank Party Fired Me for Being a Cursificer ~ I Can Only Make “Cursed Items”, but They’re Artifact Class!'],
     ['Otome Game no Heroine de Saikyou Survival', 'Otome Game no Heroine de Saikyou Survival @COMIC'],
     ['Sekai Saikyou no Majo, Hajimemashita - Watashidake "Kouryaku Saito" wo Mireru Sekai de Jiyuu ni Ikimasu', 'Sekai Saikyou no Majo, Hajimemashita'],
     ['Shachiku Succubus no Hanashi (Fan Colored)', 'Shachiku Succubus no Hanashi'],
     ['Shangri-La Frontier ~ Kusoge Hunter, Kamige ni Idoman to su~', 'Shangri-La Frontier'],
     ['Solo Bug Player', 'Bug Player'],
     ['Tsuihou Sareru Tabi ni Skill o Te ni Ireta Ore ga, 100 no Isekai de 2-shuume Musou', 'skill wo te ni ireta ore ga 100 no isekai de 2 shuume musou'],
+    ['the witch and the knight will survive', 'Witch and Knight Survive'],
+    ['villainess level 99', 'Villainess Level 99 ~I may be the Hidden Boss but I’m not the Demon Lord~'],
+    ['Watashi ga Toriko ni Natte Yaru', '[Ikumo Taisuke] Watashi ga Toriko ni Natte Yaru | I Became A Sex Slave [English] [Doujins.com]'],
+    ['weakest occupation blacksmith', 'The Weakest Occupation “Blacksmith”, But it’s Actually the Strongest'],
   ];
   const distinctTitles = [
     ['Akame ga Kiru! 1.5', 'Akame ga Kiru!'],
