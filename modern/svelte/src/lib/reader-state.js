@@ -24,6 +24,7 @@ export function normalizeReaderPreferences(value = {}) {
     pageWidth: Number.isFinite(width) ? Math.min(140, Math.max(40, width)) : 92,
     pageGap: Number.isFinite(gap) ? Math.min(48, Math.max(0, gap)) : 8,
     layout: layoutOptions.has(value.layout) ? value.layout : legacyLayout,
+    waitForAnimation: value.waitForAnimation !== false,
   };
 }
 

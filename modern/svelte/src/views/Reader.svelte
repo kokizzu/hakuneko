@@ -14,10 +14,10 @@
   let pageWidth = 92;
   let pageGap = 8;
   let layout = 'auto';
+  let waitForAnimation = true;
   let pageNavigationLoading = false;
   let scrollTrackingSuspended = false;
-  let fallbackPages = [];
-  let fallbackSwipeDirection = '';
+  let pageTransition = null;
   let pageAspectRatios = [];
   const pageAspectLoads = new Map();
   const pagePreloads = new Map();
@@ -37,7 +37,7 @@
   let lastQueuedPageNumber = 0;
 
   function savePreferences() {
-    saveReaderPreferences(window.localStorage, { pageWidth, pageGap, layout });
+    saveReaderPreferences(window.localStorage, { pageWidth, pageGap, layout, waitForAnimation });
   }
 
   function adjustPageWidth(delta) {
@@ -54,6 +54,11 @@
     layout = event.currentTarget.value;
     savePreferences();
     inspectActiveSpread(index).then(() => requestAnimationFrame(checkLastPageReached));
+  }
+
+  function setWaitForAnimation(event) {
+    waitForAnimation = event.currentTarget.checked;
+    savePreferences();
   }
 
   function setPageAspectRatio(pageIndex, image) {
@@ -361,18 +366,20 @@
   async function step(delta) {
     if (pageNavigationLoading) return;
     const previousIndex = index;
-    const target = nextReaderPageGroup(pageGroups, index, delta);
+    const currentGroup = readerPageGroup(pageGroups, index);
+    const currentUsesScroll = resolvedLayout === 'scroll';
+    let target = nextReaderPageGroup(pageGroups, index, delta);
     if (target < 0 || target >= pages.length) return;
     if (target === index) return;
-    const targetGroup = readerPageGroup(pageGroups, target);
-    if (!targetGroup.length) return;
     let targetUsesScroll = false;
-    fallbackPages = resolvedLayout === 'scroll'
-      ? []
-      : readerPageGroup(pageGroups, index).map((pageIndex) => pages[pageIndex]).filter(Boolean);
     pageNavigationLoading = true;
     pageError = '';
     try {
+      await Promise.all([inspectPageAspect(target), inspectPageAspect(target + 1)]);
+      const preparedGroups = readerPageGroups(layout, pageAspectRatios, viewportWidth, viewportHeight);
+      target = nextReaderPageGroup(preparedGroups, index, delta);
+      const targetGroup = readerPageGroup(preparedGroups, target);
+      if (target < 0 || target >= pages.length || target === index || !targetGroup.length) return;
       await Promise.all(targetGroup.map(preloadReaderPage));
       targetUsesScroll = resolveReaderLayout(
         layout,
@@ -381,14 +388,11 @@
         viewportHeight,
         pageAspectRatios[target + 1] || 0,
       ) === 'scroll';
-      if (targetUsesScroll) scrollTrackingSuspended = true;
-      index = target;
-      await Promise.all(targetGroup.map(waitForRenderedReaderPage));
-      await waitForReaderPaint();
-      pagePreloads.clear();
       if (targetUsesScroll) {
-        fallbackPages = [];
-        fallbackSwipeDirection = '';
+        scrollTrackingSuspended = true;
+        index = target;
+        await Promise.all(targetGroup.map(waitForRenderedReaderPage));
+        await waitForReaderPaint();
         await tick();
         await inspectActiveSpread(index);
         await tick();
@@ -398,25 +402,36 @@
         await waitForReaderPaint();
         targetImage?.scrollIntoView({ block: 'start', behavior: 'auto' });
         await waitForReaderPaint();
+      } else if (currentUsesScroll || !waitForAnimation) {
+        index = target;
+        await Promise.all(targetGroup.map(waitForRenderedReaderPage));
+        await waitForReaderPaint();
+        inspectActiveSpread(index);
       } else {
-        fallbackSwipeDirection = (delta > 0) === isRightToLeft ? 'right' : 'left';
+        const targetSide = (delta > 0) === isRightToLeft ? 'left' : 'right';
+        const currentPanel = { role: 'current', pages: orderedPanelPages(currentGroup) };
+        const incomingPanel = { role: 'incoming', pages: orderedPanelPages(targetGroup) };
+        const panels = targetSide === 'left' ? [incomingPanel, currentPanel] : [currentPanel, incomingPanel];
+        pageTransition = { targetSide, panels, playing: false };
         await tick();
-        await waitForFallbackSwipe();
-        fallbackPages = [];
-        fallbackSwipeDirection = '';
+        await waitForSwipeImages();
+        pageTransition = { ...pageTransition, playing: true };
+        await tick();
+        await waitForSwipeTrack();
+        index = target;
+        pageTransition = null;
         await tick();
         inspectActiveSpread(index);
       }
+      pagePreloads.clear();
       saveCurrentPageImmediately();
       requestAnimationFrame(checkLastPageReached);
     } catch (cause) {
       index = previousIndex;
-      fallbackPages = [];
-      fallbackSwipeDirection = '';
+      pageTransition = null;
       pageError = cause.message || String(cause);
     } finally {
-      fallbackPages = [];
-      fallbackSwipeDirection = '';
+      pageTransition = null;
       if (targetUsesScroll) {
         scrollTrackingSuspended = false;
       }
@@ -424,10 +439,44 @@
     }
   }
 
-  async function waitForFallbackSwipe() {
-    const frame = document.querySelector('.readerFallbackFrame');
-    if (!frame?.getAnimations) return;
-    const animations = frame.getAnimations();
+  function orderedPanelPages(group) {
+    const indices = isRightToLeft ? [...group].reverse() : group;
+    return indices.map((pageIndex) => pages[pageIndex]).filter(Boolean);
+  }
+
+  async function waitForSwipeImages() {
+    const images = [...document.querySelectorAll('.readerSwipeImage')];
+    await Promise.all(images.map(async (image) => {
+      if (!image.hasAttribute('src')) {
+        await new Promise((resolve, reject) => {
+          const observer = new MutationObserver(() => {
+            if (!image.hasAttribute('src')) return;
+            clearTimeout(timeout);
+            observer.disconnect();
+            resolve();
+          });
+          const timeout = setTimeout(() => {
+            observer.disconnect();
+            reject(new Error(`Page ${Number(image.dataset.pageIndex) + 1} did not receive an image source.`));
+          }, 10000);
+          observer.observe(image, { attributes: true, attributeFilter: ['src'] });
+        });
+      }
+      if (!image.complete) {
+        await new Promise((resolve, reject) => {
+          image.addEventListener('load', resolve, { once: true });
+          image.addEventListener('error', () => reject(new Error(`Could not render spread page ${Number(image.dataset.pageIndex) + 1}.`)), { once: true });
+        });
+      }
+      if (image.naturalWidth <= 0) throw new Error(`Could not render spread page ${Number(image.dataset.pageIndex) + 1}.`);
+      if (typeof image.decode === 'function') await image.decode();
+    }));
+  }
+
+  async function waitForSwipeTrack() {
+    const track = document.querySelector('.readerSwipeTrack');
+    if (!track?.getAnimations) return;
+    const animations = track.getAnimations();
     if (!animations.length) return;
     await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
   }
@@ -498,6 +547,7 @@
     pageWidth = preferences.pageWidth;
     pageGap = preferences.pageGap;
     layout = preferences.layout;
+    waitForAnimation = preferences.waitForAnimation;
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', updateViewport);
     window.addEventListener('scroll', handleReaderScroll, { passive: true });
@@ -552,6 +602,7 @@
             <option value="scroll">Continuous scroll</option>
           </select>
         </label>
+        <label class="readerAnimationControl"><input type="checkbox" aria-label="Wait for swipe animation" checked={waitForAnimation} on:change={setWaitForAnimation} /> Wait animation</label>
         {#if pageNavigationLoading}<span class="readerPageLoading" role="status" aria-live="polite"><span class="readerPageLoadingSpinner" aria-hidden="true"></span>Loading page…</span>{/if}
       </div>
     </div>
@@ -575,11 +626,17 @@
         </section>
       {:else}
         <section class:readerSpread={isDouble} class="readerStage" aria-label={isDouble ? 'Manga page spread' : 'Manga page'} style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px;--reader-aspect:${pageAspectRatios[pageDisplayIndex(activePage)] || 1}`}>
-          {#if fallbackPages.length}
-            <div class:readerFallbackSpread={fallbackPages.length === 2} class:readerFallbackSwipeLeft={fallbackSwipeDirection === 'left'} class:readerFallbackSwipeRight={fallbackSwipeDirection === 'right'} class="readerFallbackFrame" aria-hidden="true">
-              {#each fallbackPages as page}
-                <img class="readerFallbackImage" data-page-index={pageDisplayIndex(page)} style={`--reader-aspect:${pageAspectRatios[pageDisplayIndex(page)] || 1}`} src={imageURL(page)} alt="" />
-              {/each}
+          {#if pageTransition}
+            <div class="readerSwipeViewport" data-target-side={pageTransition.targetSide} aria-hidden="true">
+              <div class:readerSwipeTrackStartLeft={pageTransition.targetSide === 'left' && !pageTransition.playing} class:readerSwipeTrackRevealLeft={pageTransition.targetSide === 'left' && pageTransition.playing} class:readerSwipeTrackRevealRight={pageTransition.targetSide === 'right' && pageTransition.playing} class="readerSwipeTrack">
+                {#each pageTransition.panels as panel (panel.role)}
+                  <div class:readerSwipePanelSpread={panel.pages.length === 2} class:readerSwipePanelFitSolo={panel.pages.length === 1 && ['auto', 'double-ltr', 'double-rtl'].includes(layout)} class="readerSwipePanel" data-transition-role={panel.role}>
+                    {#each panel.pages as page (page.index)}
+                      <img class="readerSwipeImage" data-page-index={pageDisplayIndex(page)} style={`--reader-aspect:${pageAspectRatios[pageDisplayIndex(page)] || 1}`} src={imageURL(page)} alt="" />
+                    {/each}
+                  </div>
+                {/each}
+              </div>
             </div>
           {/if}
           {#each spreadPages as page (page.index)}
