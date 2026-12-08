@@ -359,8 +359,8 @@ td code { color: #8391a2; font-size: 10px; }
 @media (prefers-reduced-motion: reduce) { .readerPageLoadingSpinner { animation: none; } }
 .readerShell .readerStage { overflow: auto; position: relative; width: 100%; }
 .readerShell .readerImage { margin-bottom: var(--reader-gap, 8px); max-width: none; width: var(--reader-width, 92%); }
-.readerShell .readerSpread { align-items: center; gap: var(--reader-gap, 8px); }
-.readerShell .readerSpread .readerImage { margin: 0; max-height: calc(100vh - 140px); width: calc(var(--reader-width, 92%) / 2); }
+.readerShell .readerSpread { align-items: center; display: flex; gap: var(--reader-gap, 8px); justify-content: center; }
+.readerShell .readerSpread .readerImage { flex: 0 1 auto; margin: 0; max-height: calc(100vh - 140px); max-width: calc((var(--reader-width, 92%) - var(--reader-gap, 8px)) / 2); width: auto; }
 .readerShell.readerFitSpread { box-sizing: border-box; display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
 .readerShell.readerFitSpread .readerToolbar { flex: 0 0 auto; position: relative; }
 .readerShell.readerFitSpread .readerStage { box-sizing: border-box; flex: 1 1 auto; min-height: 0; padding: 0.5rem 1rem; }
@@ -376,7 +376,7 @@ td code { color: #8391a2; font-size: 10px; }
 .readerShell .readerSwipeTrackRevealRight { animation: readerSwipeRevealRight 360ms cubic-bezier(.22,.8,.2,1) forwards; }
 .readerShell .readerSwipePanel { align-items: center; box-sizing: border-box; display: flex; flex: 0 0 50%; gap: var(--reader-gap, 8px); height: 100%; justify-content: center; overflow: hidden; width: 50%; }
 .readerShell .readerSwipeImage { display: block; margin: 0; max-height: 100%; max-width: min(100%, 1100px); object-fit: contain; width: var(--reader-width, 92%); }
-.readerShell .readerSwipePanelSpread .readerSwipeImage { width: calc(var(--reader-width, 92%) / 2); }
+.readerShell .readerSwipePanelSpread .readerSwipeImage { flex: 0 1 auto; max-width: calc((var(--reader-width, 92%) - var(--reader-gap, 8px)) / 2); width: auto; }
 .readerShell .readerSwipePanelFitSolo .readerSwipeImage { max-width: 100%; width: min(var(--reader-width, 92%), calc((100dvh - 110px) / var(--reader-aspect, 1))); }
 @keyframes readerSwipeRevealLeft { from { transform: translate3d(-50%, 0, 0); } to { transform: translate3d(0, 0, 0); } }
 @keyframes readerSwipeRevealRight { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-50%, 0, 0); } }

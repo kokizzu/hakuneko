@@ -273,7 +273,21 @@ async function waitForReaderSwipe(browserSession, targetSide, label) {
       return {
         targetSide: viewport.dataset.targetSide,
         animationName: getComputedStyle(track).animationName,
-        panels: [...track.querySelectorAll('.readerSwipePanel')].map((panel) => ({ role: panel.dataset.transitionRole, pages: [...panel.querySelectorAll('.readerSwipeImage')].map((image) => Number(image.dataset.pageIndex)), left: panel.getBoundingClientRect().left })),
+        panels: [...track.querySelectorAll('.readerSwipePanel')].map((panel) => {
+          const images = [...panel.querySelectorAll('.readerSwipeImage')];
+          const painted = images.map((image) => {
+            const bounds = image.getBoundingClientRect();
+            const width = Math.min(bounds.width, bounds.height * image.naturalWidth / image.naturalHeight);
+            const left = bounds.left + (bounds.width - width) / 2;
+            return { left, right: left + width };
+          }).sort((left, right) => left.left - right.left);
+          return {
+            role: panel.dataset.transitionRole,
+            pages: images.map((image) => Number(image.dataset.pageIndex)),
+            left: panel.getBoundingClientRect().left,
+            pageGap: painted.length === 2 ? Math.round((painted[1].left - painted[0].right) * 100) / 100 : null,
+          };
+        }),
       };
     })()`);
     if (transition?.targetSide === targetSide && transition.animationName === expectedAnimation) return transition;
@@ -1328,7 +1342,7 @@ try {
       await browserSession.evaluate('Element.prototype.setAttribute = window.__nativeSetAttribute');
 
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 1080, deviceScaleFactor: 1, mobile: false });
-      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 0, layout: 'auto' }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=1` });
       await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Aligned double-page opening spread');
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [1, 0], 'Japanese manga spreads show the right page first, then the left page');
@@ -1338,7 +1352,14 @@ try {
         const toolbar = document.querySelector('.readerToolbar').getBoundingClientRect();
         const stage = document.querySelector('.readerStage');
         const stageBounds = stage.getBoundingClientRect();
-        const imageBounds = [...stage.querySelectorAll('.readerImage')].map((image) => image.getBoundingClientRect());
+        const images = [...stage.querySelectorAll('.readerImage')];
+        const imageBounds = images.map((image) => image.getBoundingClientRect());
+        const painted = images.map((image, index) => {
+          const bounds = imageBounds[index];
+          const width = Math.min(bounds.width, bounds.height * image.naturalWidth / image.naturalHeight);
+          const left = bounds.left + (bounds.width - width) / 2;
+          return { left, right: left + width };
+        }).sort((left, right) => left.left - right.left);
         return {
           viewportHeight: window.innerHeight,
           shellHeight: shell.getBoundingClientRect().height,
@@ -1350,6 +1371,7 @@ try {
           stageClientHeight: stage.clientHeight,
           stageScrollHeight: stage.scrollHeight,
           imageBottoms: imageBounds.map((bounds) => bounds.bottom),
+          pageGap: painted[1].left - painted[0].right,
         };
       })()`);
       assert.equal(spreadFit.shellHeight, spreadFit.viewportHeight, `double-page reader fills the available window height (${JSON.stringify(spreadFit)})`);
@@ -1358,6 +1380,8 @@ try {
       assert.ok(spreadFit.stageTop >= spreadFit.toolbarBottom - 1, `spread starts below the toolbar (${JSON.stringify(spreadFit)})`);
       assert.ok(spreadFit.stageBottom <= spreadFit.viewportHeight + 1, `spread stays inside the window (${JSON.stringify(spreadFit)})`);
       assert.ok(spreadFit.imageBottoms.every((bottom) => bottom <= spreadFit.stageBottom + 1), `both pages fit the remaining reader height (${JSON.stringify(spreadFit)})`);
+      assert.ok(spreadFit.stageScrollHeight <= spreadFit.stageClientHeight + 1, `double-page reader does not add a vertical scrollbar (${JSON.stringify(spreadFit)})`);
+      assert.ok(Math.abs(spreadFit.pageGap) <= 0.5, `zero-gap preference removes the visible gap between portrait page images (${JSON.stringify(spreadFit)})`);
       const altLeftShortcut = await browserSession.evaluate(`(() => {
         const event = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true });
         window.dispatchEvent(event);
@@ -1369,12 +1393,14 @@ try {
       const rtlNextSwipe = await waitForReaderSwipe(browserSession, 'left', 'Right-to-left next-page navigation');
       assert.deepEqual(rtlNextSwipe.panels.map((panel) => panel.role), ['incoming', 'current'], 'right-to-left next stages the incoming spread to the left of the current spread');
       assert.equal(rtlNextSwipe.animationName, 'readerSwipeRevealLeft', 'right-to-left next shifts the track right to reveal the left spread');
+      assert.ok(rtlNextSwipe.panels.filter((panel) => panel.pageGap !== null).every((panel) => Math.abs(panel.pageGap) <= 0.5), `right-to-left swipe panels keep a zero gap between pages (${JSON.stringify(rtlNextSwipe.panels)})`);
       await waitForReaderIdle(browserSession, 'Left-arrow navigation');
       await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Left arrow advances in right-to-left mode');
       await browserSession.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
       const rtlPreviousSwipe = await waitForReaderSwipe(browserSession, 'right', 'Right-to-left previous-page navigation');
       assert.deepEqual(rtlPreviousSwipe.panels.map((panel) => panel.role), ['current', 'incoming'], 'right-to-left previous stages the incoming spread to the right of the current spread');
       assert.equal(rtlPreviousSwipe.animationName, 'readerSwipeRevealRight', 'right-to-left previous shifts the track left to reveal the right spread');
+      assert.ok(rtlPreviousSwipe.panels.filter((panel) => panel.pageGap !== null).every((panel) => Math.abs(panel.pageGap) <= 0.5), `right-to-left previous panels keep a zero gap between pages (${JSON.stringify(rtlPreviousSwipe.panels)})`);
       await waitForReaderIdle(browserSession, 'Right-arrow navigation');
       await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Right arrow returns to the previous right-to-left spread');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
@@ -1468,13 +1494,14 @@ try {
       assert.equal(afterTransitionPageDown.page.replace(' · live preview', ''), 'Page 191 of 191', 'PageDown after entering page 191 does not jump to page 13 or another earlier page');
 
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
-      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 0, layout: 'auto' }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=spread-loop-fixture&page=39` });
       await waitForBody(browserSession, (body) => body.includes('Pages 39–40 of 60'), 'Late-page spread before next-page navigation');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       const lateSpreadSwipe = await waitForReaderSwipe(browserSession, 'left', 'Right-to-left next spread navigation');
       assert.deepEqual(lateSpreadSwipe.panels.map((panel) => panel.role), ['incoming', 'current'], 'right-to-left next puts the incoming spread to the left of the current spread');
       assert.deepEqual(lateSpreadSwipe.panels.map((panel) => panel.pages), [[41, 40], [39, 38]], `the p41/p40 spread enters from the left of p39/p38 (${JSON.stringify(lateSpreadSwipe)})`);
+      assert.ok(lateSpreadSwipe.panels.filter((panel) => panel.pageGap !== null).every((panel) => Math.abs(panel.pageGap) <= 0.5), `late-page swipe panels keep their page images touching (${JSON.stringify(lateSpreadSwipe.panels)})`);
       await waitForBody(browserSession, (body) => body.includes('Pages 41–42 of 60'), 'Next page after spread 39–40');
       await waitForReaderIdle(browserSession, 'Navigation after spread 39–40');
       assert.ok(!await browserSession.evaluate('document.body.innerText.includes("Pages 1–2 of 60")'), 'late spread navigation never loops back to page 1');
@@ -1483,6 +1510,7 @@ try {
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       const page52Swipe = await waitForReaderSwipe(browserSession, 'left', 'Right-to-left next spread after pages 50–51');
       assert.deepEqual(page52Swipe.panels.map((panel) => panel.pages), [[52, 51], [50, 49]], `page 52's spread enters from the left of pages 50–51 (${JSON.stringify(page52Swipe)})`);
+      assert.ok(page52Swipe.panels.filter((panel) => panel.pageGap !== null).every((panel) => Math.abs(panel.pageGap) <= 0.5), `the page 52 swipe does not introduce a center gap (${JSON.stringify(page52Swipe.panels)})`);
       assert.equal(page52Swipe.animationName, 'readerSwipeRevealLeft', 'page 52 enters from the left as the reader advances in RTL');
       await waitForBody(browserSession, (body) => body.includes('Pages 52–53 of 60'), 'Next spread after pages 50–51');
       await waitForReaderIdle(browserSession, 'Navigation after pages 50–51');
@@ -1496,6 +1524,18 @@ try {
       assert.deepEqual(lateSpreadImages, [{ pageIndex: 52, sourceMatchesPage: true }, { pageIndex: 51, sourceMatchesPage: true }], `pages 52–53 render their own archive entries in right-to-left order (${JSON.stringify(lateSpreadImages)})`);
       assert.ok(!await browserSession.evaluate('document.body.innerText.includes("Pages 1–2 of 60")'), 'next spread after pages 50–51 never loops back to page 1');
 
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 0, layout: 'double-ltr', waitForAnimation: true }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=spread-loop-fixture&page=39` });
+      await waitForBody(browserSession, (body) => body.includes('Pages 39–40 of 60'), 'Left-to-right spread before next-page navigation');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      const ltrSpreadSwipe = await waitForReaderSwipe(browserSession, 'right', 'Left-to-right next spread navigation');
+      assert.deepEqual(ltrSpreadSwipe.panels.map((panel) => panel.role), ['current', 'incoming'], 'left-to-right next keeps the current spread left of the incoming spread');
+      assert.ok(ltrSpreadSwipe.panels.every((panel) => panel.pages.length === 2 && Math.abs(panel.pageGap) <= 0.5), `left-to-right spread animation keeps both pairs touching at zero gap (${JSON.stringify(ltrSpreadSwipe.panels)})`);
+      assert.equal(ltrSpreadSwipe.animationName, 'readerSwipeRevealRight', 'left-to-right next shifts the track left to reveal the incoming spread');
+      await waitForBody(browserSession, (body) => body.includes('Pages 41–42 of 60'), 'Next left-to-right spread');
+      await waitForReaderIdle(browserSession, 'Left-to-right spread animation');
+
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 0, layout: 'auto', waitForAnimation: true }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=spread-loop-fixture&page=39` });
       await waitForBody(browserSession, (body) => body.includes('Pages 39–40 of 60'), 'Right-to-left slideshow hold test');
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Wait for swipe animation\\"]")?.checked'), true, 'the slideshow hold test has swipe waiting enabled');
@@ -1507,7 +1547,7 @@ try {
         let repeats = 0;
         const timer = setInterval(() => {
           window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, repeat: true }));
-          if (++repeats >= 30) {
+          if (++repeats >= 90) {
             clearInterval(timer);
             observer.disconnect();
             window.__swipeHoldPositions = positions;

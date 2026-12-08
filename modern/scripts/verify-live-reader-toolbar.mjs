@@ -71,10 +71,13 @@ try {
     const cssDir = process.env.HAKUNEKO_READER_CSS_DIR;
     const [appCSS, toolbarCSS] = await Promise.all([
       readFile(path.join(cssDir, 'app.css'), 'utf8'),
-      readFile(path.join(cssDir, 'reader-toolbar-hotfix.css'), 'utf8'),
+      readFile(path.join(cssDir, 'reader-toolbar-hotfix.css'), 'utf8').catch((error) => {
+        if (error.code === 'ENOENT') return '';
+        throw error;
+      }),
     ]);
     const fixturePath = path.join(profile, 'reader-toolbar-fixture.html');
-    const fixture = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;min-height:100%;}*{box-sizing:border-box}</style><style>${appCSS}</style><style>${toolbarCSS}</style></head><body><main class="readerShell"><header class="readerToolbar"><div class="readerToolbarPrimary"><a class="quietButton actionLink">← Chapters</a><div class="readerTitle"><strong>XES FANTASIA ~Excess Fantasia ver1.0~ (decensored)</strong></div><div class="readerControls readerChapterControls"><button class="quietButton">Previous chapter</button><button class="quietButton">Next chapter</button></div></div><div class="readerToolbarSecondary"><div class="readerControls readerPageControls"><button class="quietButton">Previous page</button><button class="quietButton">Next page</button><span class="readerPagePosition">Pages 1–2 of 142</span><button class="quietButton" aria-label="Decrease page size">−</button><span class="readerControlValue">92%</span><button class="quietButton" aria-label="Increase page size">+</button><button class="quietButton" aria-label="Decrease page spacing">Gap −</button><span class="readerControlValue" aria-label="Page spacing">Gap 8px</span><button class="quietButton" aria-label="Increase page spacing">Gap +</button><label class="readerLayoutControl">Layout<select aria-label="Reader page layout"><option>Automatic</option></select></label></div></div></header><section class="readerStage"></section></main></body></html>`;
+    const fixture = `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;min-height:100%;}*{box-sizing:border-box}</style><style>${appCSS}</style><style>${toolbarCSS}</style></head><body><main class="readerShell readerFitSpread"><header class="readerToolbar"><div class="readerToolbarPrimary"><a class="quietButton actionLink">← Chapters</a><div class="readerTitle"><strong>XES FANTASIA ~Excess Fantasia ver1.0~ (decensored)</strong></div><div class="readerControls readerChapterControls"><button class="quietButton">Previous chapter</button><button class="quietButton">Next chapter</button></div></div><div class="readerToolbarSecondary"><div class="readerControls readerPageControls"><button class="quietButton">Previous page</button><button class="quietButton">Next page</button><span class="readerPagePosition">Pages 1–2 of 142</span><button class="quietButton" aria-label="Decrease page size">−</button><span class="readerControlValue">92%</span><button class="quietButton" aria-label="Increase page size">+</button><button class="quietButton" aria-label="Decrease page spacing">Gap −</button><span class="readerControlValue" aria-label="Page spacing">Gap 0px</span><button class="quietButton" aria-label="Increase page spacing">Gap +</button><label class="readerLayoutControl">Layout<select aria-label="Reader page layout"><option>Automatic</option></select></label></div></div></header><section id="zero-gap-spread" class="readerStage readerSpread" style="--reader-width:92%;--reader-gap:0px"><div class="readerImage" style="height:1000px;background:#d34"></div><div class="readerImage" style="height:1000px;background:#38c"></div></section></main></body></html>`;
     await writeFile(fixturePath, fixture);
     readerURL = `file://${fixturePath}`;
   } else {
@@ -135,6 +138,70 @@ try {
   assert.ok(metrics.pagePositionLeft >= metrics.nextPageRight - 1, `Reader page counter does not follow Next page: ${JSON.stringify(metrics)}`);
   assert.ok(metrics.pageOverflow <= 1, `Reader controls unexpectedly overflow the wide viewport: ${JSON.stringify(metrics)}`);
   console.log(`Live reader toolbar passed at 3199×430: ${JSON.stringify(metrics)}`);
+
+  const spreadMetrics = await evaluate(`(async () => {
+    document.querySelector('#zero-gap-spread')?.remove();
+    const host = document.createElement('main');
+    host.className = 'readerShell readerFitSpread';
+    host.style.cssText = 'height:240px;width:3000px;position:fixed;top:0;left:0;visibility:hidden;pointer-events:none';
+    const toolbar = document.createElement('header');
+    toolbar.className = 'readerToolbar';
+    toolbar.style.cssText = 'height:40px;flex:0 0 40px';
+    const spread = document.createElement('section');
+    spread.id = 'zero-gap-visual-test';
+    spread.className = 'readerStage readerSpread';
+    spread.style.cssText = '--reader-width:92%;--reader-gap:0px;flex:1 1 auto;min-height:0';
+    for (const color of ['#d34', '#38c']) {
+      const page = document.createElement('img');
+      page.className = 'readerImage';
+      page.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="720"><rect width="100%" height="100%" fill="' + color + '"/></svg>');
+      spread.append(page);
+    }
+    host.append(toolbar, spread);
+    document.body.append(host);
+    const images = [...spread.querySelectorAll('.readerImage')];
+    await Promise.all(images.map((image) => image.decode()));
+    const visibleGap = () => {
+      const painted = images.map((image) => {
+        const bounds = image.getBoundingClientRect();
+        const width = Math.min(bounds.width, bounds.height * image.naturalWidth / image.naturalHeight);
+        const left = bounds.left + (bounds.width - width) / 2;
+        return { left, right: left + width, top: bounds.top, bottom: bounds.bottom };
+      }).sort((left, right) => left.left - right.left);
+      return {
+        gap: Math.round((painted[1].left - painted[0].right) * 100) / 100,
+        top: Math.min(...painted.map((page) => page.top)),
+        bottom: Math.max(...painted.map((page) => page.bottom)),
+      };
+    };
+    spread.style.setProperty('--reader-gap', '8px');
+    const positiveGap = visibleGap().gap;
+    spread.style.setProperty('--reader-gap', '0px');
+    const zeroGap = visibleGap();
+    const pageBoxes = images.map((image) => image.getBoundingClientRect()).sort((left, right) => left.left - right.left);
+    const bounds = spread.getBoundingClientRect();
+    const styles = getComputedStyle(spread);
+    return {
+      display: styles.display,
+      columnGap: styles.columnGap,
+      pageGap: zeroGap.gap,
+      positiveGap,
+      boxGap: Math.round((pageBoxes[1].left - pageBoxes[0].right) * 100) / 100,
+      stageHeight: spread.clientHeight,
+      stageScrollHeight: spread.scrollHeight,
+      pageTop: zeroGap.top,
+      pageBottom: zeroGap.bottom,
+      stageTop: bounds.top,
+      stageBottom: bounds.bottom,
+    };
+  })()`);
+  assert.equal(spreadMetrics.display, 'flex', `Reader spread keeps the two pages adjacent in a natural-size layout: ${JSON.stringify(spreadMetrics)}`);
+  assert.equal(spreadMetrics.columnGap, '0px', `zero page-gap preference produces zero CSS column gap: ${JSON.stringify(spreadMetrics)}`);
+  assert.ok(Math.abs(spreadMetrics.pageGap) <= 0.5, `zero page-gap preference leaves no visible gap between page images: ${JSON.stringify(spreadMetrics)}`);
+  assert.ok(Math.abs(spreadMetrics.positiveGap - 8) <= 0.5, `positive page-gap preference leaves the requested visible gap: ${JSON.stringify(spreadMetrics)}`);
+  assert.ok(spreadMetrics.stageScrollHeight <= spreadMetrics.stageHeight + 1, `a portrait spread does not create a vertical scrollbar: ${JSON.stringify(spreadMetrics)}`);
+  assert.ok(spreadMetrics.pageTop >= spreadMetrics.stageTop && spreadMetrics.pageBottom <= spreadMetrics.stageBottom, `both portrait pages fit the available reader height: ${JSON.stringify(spreadMetrics)}`);
+  console.log(`Reader zero-gap spread passed: ${JSON.stringify(spreadMetrics)}`);
 } finally {
   socket?.close();
   if (chrome.exitCode === null) {
