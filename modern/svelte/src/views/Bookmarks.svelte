@@ -491,6 +491,7 @@
         <option value="finished">Finished</option>
         <option value="started">Started</option>
         <option value="not-finished">Not Finished</option>
+        <option value="never-started">Never started</option>
       </select>
       <div class="pager topPager" aria-label="Bookmark pagination">
         <button class="quietButton" on:click={() => movePage(page - 1)} disabled={page <= 1 || loading}>Previous</button>

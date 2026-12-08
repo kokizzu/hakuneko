@@ -350,7 +350,7 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 		downloadedFilter = "all"
 	}
 	readingFilter := c.Query("reading", "all")
-	if readingFilter != "all" && readingFilter != "finished" && readingFilter != "started" && readingFilter != "not-finished" {
+	if readingFilter != "all" && readingFilter != "finished" && readingFilter != "started" && readingFilter != "not-finished" && readingFilter != "never-started" {
 		readingFilter = "all"
 	}
 	for index := range allItems {
@@ -395,6 +395,9 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 			continue
 		}
 		if readingFilter == "started" && item.ReadingState != bookmarkReadingStarted {
+			continue
+		}
+		if readingFilter == "never-started" && item.ReadingState != bookmarkReadingNotStarted {
 			continue
 		}
 		if readingFilter == "not-finished" && item.ReadingState == bookmarkReadingFinished {

@@ -545,6 +545,10 @@ func TestBookmarkReadingFiltersAndNewChaptersResetFinished(t *testing.T) {
 	if notFinished.Total != 2 || len(notFinished.Items) != 2 {
 		t.Fatalf("not-finished filter = %+v, want Beta and unread Gamma", notFinished)
 	}
+	neverStarted := request("never-started")
+	if neverStarted.Total != 1 || len(neverStarted.Items) != 1 || neverStarted.Items[0].MangaID != "gamma" || neverStarted.Items[0].ReadingState != bookmarkReadingNotStarted {
+		t.Fatalf("never-started filter = %+v, want only unread Gamma", neverStarted)
+	}
 	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", append(alphaChapters, model.CachedChapter{ID: "alpha-11", Title: "Chapter 11", Language: "en"})); err != nil {
 		t.Fatal(err)
 	}

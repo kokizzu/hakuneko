@@ -696,8 +696,8 @@ try {
       assert.match(bookmarks, /2 pages/, 'bookmark rows show the total downloaded pages');
       assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("[aria-label=\\"Filter by download status\\"] option")).some((option) => option.value === "none" && option.textContent.trim() === "Not downloaded")'), true, 'bookmarks offer a Not downloaded filter');
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll("[aria-label=\\"Filter by reading status\\"] option")).map((option) => [option.value, option.textContent.trim()])'), [
-        ['all', 'All reading states'], ['finished', 'Finished'], ['started', 'Started'], ['not-finished', 'Not Finished'],
-      ], 'bookmarks offer Finished, Started, and Not Finished reading filters');
+        ['all', 'All reading states'], ['finished', 'Finished'], ['started', 'Started'], ['not-finished', 'Not Finished'], ['never-started', 'Never started'],
+      ], 'bookmarks offer Finished, Started, Not Finished, and Never started reading filters');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".pager").length'), 2, 'bookmarks have pagination controls above and below the table');
       assert.match(bookmarks, /20\d{2}-\d{2}-\d{2}/, 'bookmark dates use YYYY-MM-DD');
       assert.match(bookmarks, /LAST DOWNLOADED/, 'bookmarks show the last downloaded column');
@@ -937,6 +937,12 @@ try {
           filter.dispatchEvent(new Event('change', { bubbles: true }));
         })()`);
         await waitForBody(browserSession, (body) => body.includes('No matching bookmarks.'), 'Not Finished bookmark filter');
+        await browserSession.evaluate(`(() => {
+          const filter = document.querySelector('[aria-label="Filter by reading status"]');
+          filter.value = 'never-started';
+          filter.dispatchEvent(new Event('change', { bubbles: true }));
+        })()`);
+        await waitForBody(browserSession, (body) => body.includes('No matching bookmarks.'), 'Never started bookmark filter');
         await browserSession.evaluate(`(() => {
           const filter = document.querySelector('[aria-label="Filter by reading status"]');
           filter.value = 'all';

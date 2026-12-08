@@ -29,6 +29,14 @@ test('last-read sort is accepted and preserved in the saved library view', () =>
   assert.equal(state.sortDirection, 'desc');
 });
 
+test('never-started reading filter is accepted and saved', () => {
+  const state = readBookmarkViewState('?reading=never-started');
+  assert.equal(state.reading, 'never-started');
+  const storage = memoryStorage();
+  saveBookmarkViewState(state, storage);
+  assert.equal(readBookmarkViewState('', storage).reading, 'never-started');
+});
+
 test('bookmark state rejects invalid options and omits default filters', () => {
   assert.deepEqual(readBookmarkViewState('?downloaded=bad&reading=invalid&sort=invalid&direction=sideways&page=-8'), {
     query: '',
