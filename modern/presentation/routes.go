@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -27,6 +28,7 @@ type Server struct {
 	store        *model.Store
 	library      *domain.Library
 	scanner      *domain.Scanner
+	logger       *slog.Logger
 	webDir       string
 	databasePath string
 	downloadDir  string
@@ -50,6 +52,7 @@ func New(store *model.Store, library *domain.Library, scanner *domain.Scanner, w
 
 func (s *Server) App() *fiber.App {
 	app := fiber.New(fiber.Config{DisableStartupMessage: true, AppName: "HakuNeko Go"})
+	app.Use(requestLoggingMiddleware(s.logger))
 	app.Get("/api/status", s.getStatus)
 	app.Get("/api/database/usage", s.getDatabaseUsage)
 	app.Get("/api/queue", s.getQueue)
