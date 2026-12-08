@@ -117,18 +117,29 @@ func (s *Server) refreshDownloadUsage() {
 		s.failDownloadUsageRefresh(err)
 		return
 	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].Path != files[j].Path {
+			return files[i].Path < files[j].Path
+		}
+		if files[i].Connector != files[j].Connector {
+			return files[i].Connector < files[j].Connector
+		}
+		if files[i].MangaID != files[j].MangaID {
+			return files[i].MangaID < files[j].MangaID
+		}
+		return files[i].TitleKey < files[j].TitleKey
+	})
 	byTitle := make(map[string]model.DownloadedUsage)
 	byChapter := make(map[string]map[string]struct{})
 	seenPaths := make(map[string]struct{}, len(files))
+	seenTitlePaths := make(map[string]map[string]struct{})
+	physicalBytesByConnector := make(map[string]int64)
 	for index, file := range files {
 		if index%128 == 0 {
 			if err := ctx.Err(); err != nil {
 				s.failDownloadUsageRefresh(err)
 				return
 			}
-		}
-		if _, found := seenPaths[file.Path]; found {
-			continue
 		}
 		info, err := os.Stat(file.Path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -137,18 +148,27 @@ func (s *Server) refreshDownloadUsage() {
 		if err != nil {
 			continue
 		}
-		seenPaths[file.Path] = struct{}{}
 		bytes := info.Size()
-		report.DownloadedBytes += bytes
 		key := downloadUsageKey(file.Connector, file.MangaID)
 		usage := byTitle[key]
-		usage.Bytes += bytes
+		if seenTitlePaths[key] == nil {
+			seenTitlePaths[key] = make(map[string]struct{})
+		}
+		if _, found := seenTitlePaths[key][file.Path]; !found {
+			usage.Bytes += bytes
+			seenTitlePaths[key][file.Path] = struct{}{}
+		}
 		usage.Chapters++
 		if file.PageCount > 0 {
 			usage.Pages += file.PageCount
 			usage.PageCountedChapters++
 		}
 		byTitle[key] = usage
+		if _, found := seenPaths[file.Path]; !found {
+			report.DownloadedBytes += bytes
+			physicalBytesByConnector[file.Connector] += bytes
+			seenPaths[file.Path] = struct{}{}
+		}
 		if file.TitleKey != "" {
 			if byChapter[key] == nil {
 				byChapter[key] = make(map[string]struct{})
@@ -156,7 +176,7 @@ func (s *Server) refreshDownloadUsage() {
 			byChapter[key][file.TitleKey] = struct{}{}
 		}
 	}
-	report.ByConnector = summarizeConnectorStorage(byTitle)
+	report.ByConnector = summarizeConnectorStorage(byTitle, physicalBytesByConnector)
 	report.DownloadedReady = true
 	report.UpdatedAt = time.Now().UTC()
 	s.diskUsage.mu.Lock()
@@ -183,7 +203,7 @@ func (s *Server) failDownloadUsageRefresh(refreshErr error) {
 	s.diskUsage.mu.Unlock()
 }
 
-func summarizeConnectorStorage(byTitle map[string]model.DownloadedUsage) []connectorStorageUsage {
+func summarizeConnectorStorage(byTitle map[string]model.DownloadedUsage, physicalBytesByConnector map[string]int64) []connectorStorageUsage {
 	byConnector := make(map[string]connectorStorageUsage)
 	for key, usage := range byTitle {
 		connector, _, ok := strings.Cut(key, "\x00")
@@ -194,12 +214,12 @@ func summarizeConnectorStorage(byTitle map[string]model.DownloadedUsage) []conne
 		total.Connector = connector
 		total.Titles++
 		total.Chapters += usage.Chapters
-		total.Bytes += usage.Bytes
 		byConnector[connector] = total
 	}
 
 	result := make([]connectorStorageUsage, 0, len(byConnector))
-	for _, usage := range byConnector {
+	for connector, usage := range byConnector {
+		usage.Bytes = physicalBytesByConnector[connector]
 		result = append(result, usage)
 	}
 	sort.Slice(result, func(i, j int) bool {

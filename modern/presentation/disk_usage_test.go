@@ -47,6 +47,53 @@ func TestRefreshDownloadUsageAggregatesPageCounts(t *testing.T) {
 	}
 }
 
+func TestRefreshDownloadUsageCountsSharedArchiveForEachTitle(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmarks := []model.Bookmark{
+		{Connector: "nhentai", MangaID: "https://nhentai.net/g/113000/", Title: "Same gallery title"},
+		{Connector: "nhentai", MangaID: "https://nhentai.net/g/571462/", Title: "Same gallery title"},
+	}
+	if _, err := store.AddBookmarks(ctx, bookmarks); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(root, "Same gallery title", "Oneshot.cbz")
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archivePath, []byte("shared archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bookmark := range bookmarks {
+		if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+			Connector: bookmark.Connector, MangaID: bookmark.MangaID,
+			TitleKey: "oneshot lang en", Title: "Oneshot", Path: archivePath, PageCount: 3,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	server := &Server{store: store, downloadDir: root}
+	server.refreshDownloadUsage()
+	for _, bookmark := range bookmarks {
+		usage := server.diskUsage.byTitle[downloadUsageKey(bookmark.Connector, bookmark.MangaID)]
+		if usage.Chapters != 1 || usage.Pages != 3 || usage.Bytes != int64(len("shared archive")) {
+			t.Errorf("downloaded usage for %s = %+v; want its shared archive counted", bookmark.MangaID, usage)
+		}
+	}
+	if got := server.diskUsage.report.DownloadedBytes; got != int64(len("shared archive")) {
+		t.Errorf("physical library bytes = %d; want shared archive counted once", got)
+	}
+	if got := server.diskUsage.report.ByConnector; len(got) != 1 || got[0].Titles != 2 || got[0].Chapters != 2 || got[0].Bytes != int64(len("shared archive")) {
+		t.Errorf("connector storage = %+v; want 2 title records, 2 chapters, and unique physical bytes", got)
+	}
+}
+
 func TestDownloadUsageReturnsCachedSnapshotWhileRefreshIsInFlight(t *testing.T) {
 	server := &Server{}
 	cachedUsage := model.DownloadedUsage{Bytes: 512, Chapters: 2}
@@ -79,7 +126,7 @@ func TestSummarizeDownloadedUsageByConnector(t *testing.T) {
 		downloadUsageKey("alpha", "manga-1"): {Bytes: 9, Chapters: 2},
 		downloadUsageKey("alpha", "manga-2"): {Bytes: 4, Chapters: 1},
 		downloadUsageKey("beta", "manga-3"):  {Bytes: 7, Chapters: 1},
-	})
+	}, map[string]int64{"alpha": 13, "beta": 7})
 	if len(usage) != 2 {
 		t.Fatalf("connector storage entries = %+v, want two connectors", usage)
 	}
