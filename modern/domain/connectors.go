@@ -728,7 +728,7 @@ func pagesFromHTML(ctx context.Context, client *http.Client, pageURL, referer st
 		if !match(node) {
 			return
 		}
-		if src := firstAttribute(node, "data-src", "data-url", "srcset", "src"); isUsablePageSource(src) {
+		if src := firstAttribute(node, "data-src", "data-url", "src", "srcset"); isUsablePageSource(src) {
 			if absolute, err := siteURL(pageURL, src); err == nil {
 				pages = append(pages, Page{URL: absolute, Referer: pageURL})
 			}
