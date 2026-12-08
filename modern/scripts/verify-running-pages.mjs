@@ -6,6 +6,7 @@ import path from 'node:path';
 
 const baseURL = process.env.HAKUNEKO_URL || 'http://127.0.0.1:4077';
 const readerURL = process.env.HAKUNEKO_READER_URL || '';
+const readerStartPage = Number(process.env.HAKUNEKO_READER_START_PAGE || 0);
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'hakuneko-live-pages-'));
 let browserProcess;
 let socket;
@@ -131,7 +132,20 @@ try {
   if (readerURL) {
     await command('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1080, deviceScaleFactor: 1, mobile: false });
     await command('Page.addScriptToEvaluateOnNewDocument', {
-      source: "(() => { const fetchOriginal = window.fetch.bind(window); window.fetch = (input, init) => { const url = new URL(typeof input === 'string' ? input : input.url, location.href); if (url.pathname !== '/api/reader/progress') return fetchOriginal(input, init); return Promise.resolve(new Response(JSON.stringify({ progress: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }; })();",
+      source: `(() => {
+        const fetchOriginal = window.fetch.bind(window);
+        const readerParams = new URLSearchParams(window.location.search);
+        const startPage = ${Number.isInteger(readerStartPage) && readerStartPage > 0 ? readerStartPage : 0};
+        window.fetch = (input, init) => {
+          const url = new URL(typeof input === 'string' ? input : input.url, location.href);
+          if (url.pathname !== '/api/reader/progress') return fetchOriginal(input, init);
+          const method = (init?.method || input?.method || 'GET').toUpperCase();
+          if (method === 'POST' || startPage > 0) {
+            return Promise.resolve(new Response(JSON.stringify({ progress: { connector: readerParams.get('connector'), mangaId: readerParams.get('mangaId'), titleKey: readerParams.get('titleKey'), chapterId: readerParams.get('chapterId'), chapterTitle: 'Oneshot', page: startPage || 1, status: 'started' } }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+          }
+          return fetchOriginal(input, init);
+        };
+      })();`,
     });
   }
   const pages = [
@@ -177,39 +191,85 @@ try {
     const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
     assert.deepEqual(pageErrors, [], `${page.label} page has no JavaScript or resource errors`);
     if (page.label === 'reader' && readerURL) {
-      const tallPageRatio = await evaluate(`(async () => {
+      const readerData = await evaluate(`(async () => {
         const params = new URLSearchParams(window.location.search);
-        params.set('index', '1');
-        const response = await fetch('/api/reader/page?' + params.toString());
-        if (!response.ok) throw new Error('page 2 image returned HTTP ' + response.status);
-        const image = new Image();
-        image.src = URL.createObjectURL(await response.blob());
-        await image.decode();
-        const ratio = image.naturalHeight / image.naturalWidth;
-        URL.revokeObjectURL(image.src);
-        return ratio;
+        const response = await fetch('/api/reader/pages?' + params.toString());
+        if (!response.ok) throw new Error('reader page list returned HTTP ' + response.status);
+        const result = await response.json();
+        const progressQuery = new URLSearchParams({ connector: params.get('connector'), mangaId: params.get('mangaId') });
+        const progressResponse = await fetch('/api/reader/progress?' + progressQuery.toString());
+        if (!progressResponse.ok) throw new Error('reader progress returned HTTP ' + progressResponse.status);
+        const progressResult = await progressResponse.json();
+        const startPage = Number(params.get('page') || progressResult.progress?.page || 3);
+        const expectedStart = result.pages?.[startPage - 1]?.pageIndex ?? result.pages?.[startPage - 1]?.index;
+        if (!Number.isInteger(expectedStart)) throw new Error('requested start page ' + startPage + ' is missing from the archive');
+        return { startPage, expectedStart, count: result.pages.length, pages: result.pages };
       })()`);
-      assert.ok(tallPageRatio >= 1.8, `Expected page 2 to be detected as a tall manhwa page; height/width=${tallPageRatio}`);
 
-      const currentPosition = await waitUntil(
-        () => evaluate('document.querySelector(".readerPagePosition")?.textContent || ""'),
-        (value) => /^Pages? 3(?:[–-]\d+)? of /.test(value),
-        'reader page-three position',
+      const currentState = await waitUntil(
+        () => evaluate(`(() => ({ position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', visible: [...document.querySelectorAll('.readerStage > .readerImage')].map((image) => ({ index: Number(image.dataset.pageIndex), loaded: image.complete && image.naturalWidth > 0 })), loading: Boolean(document.querySelector('.readerPageLoading')) }))()`),
+        (state) => /^Pages? \d+/.test(state.position) && state.visible.length > 0 && state.visible.every((image) => image.loaded) && !state.loading,
+        'initial reader page images',
       );
+      const currentPosition = currentState.position;
+      const currentIndices = currentState.visible.map((image) => image.index).sort((left, right) => left - right);
       const currentFirstPage = Number(currentPosition.match(/^Pages? (\d+)/)?.[1]);
-      assert.equal(currentFirstPage, 3, `Reader did not open at page 3: ${currentPosition}`);
+      assert.ok(currentIndices.includes(readerData.expectedStart), `Reader did not display requested page ${readerData.startPage} (${readerData.expectedStart}); visible=${JSON.stringify(currentState)}`);
       await evaluate(`(() => {
         const button = [...document.querySelectorAll('.readerPageControls button')].find((item) => item.textContent.trim() === 'Next page');
-        if (!button || button.disabled) throw new Error('Next page is unavailable from page 3');
+        if (!button || button.disabled) throw new Error('Next page is unavailable from ' + ${JSON.stringify(currentPosition)});
         button.click();
       })()`);
-      const nextPosition = await waitUntil(
-        () => evaluate('document.querySelector(".readerPagePosition")?.textContent || ""'),
-        (value) => Number(value.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage,
+      const nextState = await waitUntil(
+        () => evaluate(`(() => ({ position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', visible: [...document.querySelectorAll('.readerStage > .readerImage')].map((image) => ({ index: Number(image.dataset.pageIndex), loaded: image.complete && image.naturalWidth > 0 })), loading: Boolean(document.querySelector('.readerPageLoading')), fallback: Boolean(document.querySelector('.readerFallbackFrame')) }))()`),
+        (state) => Number(state.position.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage && state.visible.length > 0 && state.visible.every((image) => image.loaded) && !state.loading && !state.fallback,
         'reader next-page navigation',
       );
-      assert.ok(Number(nextPosition.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage, `Next from page 3 wrapped backward: ${currentPosition} → ${nextPosition}`);
-      process.stdout.write(`reader navigation: tall page ratio ${tallPageRatio.toFixed(2)}, ${currentPosition} → ${nextPosition}\n`);
+      const nextPosition = nextState.position;
+      const nextIndices = nextState.visible.map((image) => image.index).sort((left, right) => left - right);
+      const expectedNextStart = readerData.pages.find((page) => (page.pageIndex ?? page.index) === Math.max(...currentIndices) + 1)?.pageIndex ?? readerData.pages.find((page) => page.index === Math.max(...currentIndices) + 1)?.index;
+      assert.ok(Number(nextPosition.match(/^Pages? (\d+)/)?.[1]) > currentFirstPage, `Next from ${currentPosition} wrapped backward: ${nextPosition}`);
+      assert.ok(Number.isInteger(expectedNextStart) && nextIndices.includes(expectedNextStart), `Next from ${currentPosition} did not display the next archive entry ${expectedNextStart}: ${JSON.stringify(nextState)}`);
+
+      const archiveEntries = readerData.pages.map((item) => ({ pageIndex: item.pageIndex ?? item.index, archiveIndex: item.index }));
+      const earlyPages = archiveEntries.slice(0, 8);
+      const imageAudit = await evaluate(`(async () => {
+        const params = new URLSearchParams(window.location.search);
+        const archiveEntries = ${JSON.stringify(archiveEntries)};
+        const pixelSignature = (image) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 64;
+          canvas.height = 64;
+          const context = canvas.getContext('2d', { willReadFrequently: true });
+          context.drawImage(image, 0, 0, 64, 64);
+          const pixels = context.getImageData(0, 0, 64, 64).data;
+          let hash = 2166136261;
+          for (const value of pixels) hash = Math.imul(hash ^ value, 16777619);
+          return (hash >>> 0).toString(16);
+        };
+        const fetchImage = async (index) => {
+          const query = new URLSearchParams({ connector: params.get('connector'), mangaId: params.get('mangaId'), titleKey: params.get('titleKey'), index: String(index) });
+          const response = await fetch('/api/reader/page?' + query.toString());
+          if (!response.ok) throw new Error('archive page ' + index + ' returned HTTP ' + response.status);
+          const image = new Image();
+          image.src = URL.createObjectURL(await response.blob());
+          await image.decode();
+          URL.revokeObjectURL(image.src);
+          return image;
+        };
+        const visible = [...document.querySelectorAll('.readerStage > .readerImage')];
+        const rendered = await Promise.all(visible.map(async (image) => {
+          const pageIndex = Number(image.dataset.pageIndex);
+          const entry = archiveEntries.find((item) => item.pageIndex === pageIndex);
+          const requestedIndex = new URL(image.currentSrc || image.src, location.href).searchParams.get('index');
+          return { pageIndex, requestedIndex, archiveIndex: entry?.archiveIndex, signature: pixelSignature(image), archiveSignature: entry ? pixelSignature(await fetchImage(entry.archiveIndex)) : '' };
+        }));
+        const early = await Promise.all(${JSON.stringify(earlyPages)}.map(async (page) => ({ pageIndex: page.pageIndex, signature: pixelSignature(await fetchImage(page.archiveIndex)) })));
+        return { rendered, duplicates: rendered.flatMap((page) => early.filter((item) => item.pageIndex !== page.pageIndex && item.signature === page.signature).map((item) => ({ page: page.pageIndex, repeatsEarlyPage: item.pageIndex }))) };
+      })()`);
+      assert.ok(imageAudit.rendered.every((image) => image.archiveIndex !== undefined && image.requestedIndex === String(image.archiveIndex) && image.signature === image.archiveSignature), `the visible spread does not match its raw archive entry responses: ${JSON.stringify(imageAudit)}`);
+      assert.deepEqual(imageAudit.duplicates, [], `the next spread repeats an early archive page: ${JSON.stringify(imageAudit)}`);
+      process.stdout.write(`reader navigation: ${currentPosition} → ${nextPosition}; archive entries ${currentIndices.join(',')} → ${nextIndices.join(',')}; early-page image comparison passed\n`);
     }
     process.stdout.write(`${page.label}: rendered (${body.length} characters), no browser errors\n`);
   }

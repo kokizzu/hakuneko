@@ -241,6 +241,15 @@ async function waitForReaderImages(browserSession, expectedIndices, label) {
   throw new Error(`${label} did not load the expected reader images: ${JSON.stringify(current)}`);
 }
 
+async function waitForReaderIdle(browserSession, label) {
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    if (!await browserSession.evaluate('Boolean(document.querySelector(".readerPageLoading"))')) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(`${label} remained busy after the page swap completed`);
+}
+
 async function waitForProgressStatus(browserSession, status) {
   const deadline = Date.now() + 10000;
   let current = '';
@@ -515,6 +524,11 @@ try {
           }
           if (requestURL.includes('/api/reader/pages') && new URL(requestURL, location.origin).searchParams.get('chapterId')) {
             const chapterId = new URL(requestURL, location.origin).searchParams.get('chapterId');
+            if (chapterId === 'spread-loop-fixture') {
+              const svg = (index) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="720"><rect width="100%" height="100%" fill="hsl(' + (index * 31 % 360) + ' 55% 45%)"/></svg>');
+              const pages = Array.from({ length: 60 }, (_, pageIndex) => ({ index: pageIndex + (pageIndex >= 40 ? 7 : 0), pageIndex, url: svg(pageIndex) }));
+              return new Response(JSON.stringify({ title: 'Spread navigation fixture', live: true, pages }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
             if (chapterId === 'layout-fixture' || chapterId === 'family-with-benefits-fixture') {
               const svg = (width, height, color) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '"><rect width="100%" height="100%" fill="' + color + '"/></svg>');
               const sizes = chapterId === 'family-with-benefits-fixture'
@@ -1194,8 +1208,41 @@ try {
       await browserSession.evaluate('window.__releaseReaderImage()');
       await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Single-page reader after delayed navigation');
       await waitForReaderImages(browserSession, [1], 'Single-page reader after delayed navigation');
+      const loadingDeadline = Date.now() + 2000;
+      while (await browserSession.evaluate('Boolean(document.querySelector(".readerPageLoading"))') && Date.now() < loadingDeadline) await new Promise((resolve) => setTimeout(resolve, 25));
       assert.equal(await browserSession.evaluate('Boolean(document.querySelector(".readerPageLoading"))'), false, 'page loading indicator clears after the replacement image renders');
       await browserSession.evaluate('window.Image = window.__nativeReaderImage || window.Image');
+
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=1` });
+      await waitForBody(browserSession, (body) => body.includes('Page 1 of 6'), 'Reader before rendered-image swap');
+      await waitForReaderImages(browserSession, [0], 'Reader before rendered-image swap');
+      await browserSession.evaluate(`(() => {
+        const original = Element.prototype.setAttribute;
+        let delayed = false;
+        Element.prototype.setAttribute = function (name, value) {
+          if (!delayed && this instanceof HTMLImageElement && name === 'src' && this.getAttribute('data-page-index') === '1') {
+            delayed = true;
+            window.__releaseRenderedReaderImage = () => original.call(this, name, value);
+            return;
+          }
+          return original.call(this, name, value);
+        };
+        window.__nativeSetAttribute = original;
+      })()`);
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Reader while the rendered replacement is delayed');
+      const retainedFrame = await browserSession.evaluate(`(() => {
+        const fallback = document.querySelector('.readerFallbackImage');
+        return { fallbackVisible: Boolean(fallback && fallback.complete && fallback.naturalWidth > 0 && getComputedStyle(fallback.parentElement).display !== 'none'), fallbackPage: Number(fallback?.dataset.pageIndex), incoming: [...document.querySelectorAll('.readerImage')].map((image) => ({ index: Number(image.dataset.pageIndex), ready: image.complete && image.naturalWidth > 0 })) };
+      })()`);
+      assert.equal(retainedFrame.fallbackVisible, true, `the previous image stays painted over the stage while the next image is decoding (${JSON.stringify(retainedFrame)})`);
+      assert.equal(retainedFrame.fallbackPage, 0, 'the transition layer retains the page that was visible before navigation');
+      assert.deepEqual(retainedFrame.incoming.map((image) => image.index), [1], 'the next page is staged underneath the retained image');
+      await browserSession.evaluate('window.__releaseRenderedReaderImage()');
+      await waitForReaderImages(browserSession, [1], 'Reader after delayed rendered-image swap');
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(await browserSession.evaluate('Boolean(document.querySelector(".readerFallbackImage"))'), false, 'the previous page is removed after the next page renders');
+      await browserSession.evaluate('Element.prototype.setAttribute = window.__nativeSetAttribute');
 
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 1080, deviceScaleFactor: 1, mobile: false });
       await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
@@ -1228,22 +1275,36 @@ try {
       assert.ok(spreadFit.stageTop >= spreadFit.toolbarBottom - 1, `spread starts below the toolbar (${JSON.stringify(spreadFit)})`);
       assert.ok(spreadFit.stageBottom <= spreadFit.viewportHeight + 1, `spread stays inside the window (${JSON.stringify(spreadFit)})`);
       assert.ok(spreadFit.imageBottoms.every((bottom) => bottom <= spreadFit.stageBottom + 1), `both pages fit the remaining reader height (${JSON.stringify(spreadFit)})`);
+      const altLeftShortcut = await browserSession.evaluate(`(() => {
+        const event = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true });
+        window.dispatchEvent(event);
+        return { prevented: event.defaultPrevented, position: document.querySelector('.readerPagePosition')?.textContent.trim() };
+      })()`);
+      assert.equal(altLeftShortcut.prevented, false, 'the reader leaves Alt+Left available for browser Back');
+      assert.match(altLeftShortcut.position, /^Pages 1–2 of 6/, 'Alt+Left does not change the reader page');
       await browserSession.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`);
       await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Left arrow advances in right-to-left mode');
+      await waitForReaderIdle(browserSession, 'Left-arrow navigation');
       await browserSession.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
       await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Right arrow returns to the previous right-to-left spread');
+      await waitForReaderIdle(browserSession, 'Right-arrow navigation');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Standalone landscape page');
+      await waitForReaderIdle(browserSession, 'Navigation to the standalone landscape page');
       const landscapePage = await browserSession.evaluate(`(() => {
         const image = document.querySelector('.readerImage');
         const bounds = image.getBoundingClientRect();
-        return { index: Number(image.dataset.pageIndex), naturalRatio: image.naturalWidth / image.naturalHeight, renderedRatio: bounds.width / bounds.height, count: document.querySelectorAll('.readerImage').length };
+        const toolbarBottom = document.querySelector('.readerToolbar').getBoundingClientRect().bottom;
+        return { index: Number(image.dataset.pageIndex), naturalRatio: image.naturalWidth / image.naturalHeight, renderedRatio: bounds.width / bounds.height, count: document.querySelectorAll('.readerImage').length, imageTop: bounds.top, imageBottom: bounds.bottom, toolbarBottom, viewportHeight: window.innerHeight, fitSolo: document.querySelector('.readerShell').classList.contains('readerFitSolo') };
       })()`);
       assert.equal(landscapePage.index, 2, 'the landscape page remains between the two portrait spreads');
       assert.equal(landscapePage.count, 1, 'a landscape page is not paired or clipped beside a portrait page');
       assert.ok(Math.abs(landscapePage.naturalRatio - landscapePage.renderedRatio) < 0.02, `landscape page keeps its full aspect ratio (${JSON.stringify(landscapePage)})`);
+      assert.equal(landscapePage.fitSolo, true, `a standalone page in automatic spread mode uses height-fit layout (${JSON.stringify(landscapePage)})`);
+      assert.ok(landscapePage.imageTop >= landscapePage.toolbarBottom - 1 && landscapePage.imageBottom <= landscapePage.viewportHeight + 1, `a standalone non-manhwa page fits below the toolbar and inside the viewport (${JSON.stringify(landscapePage)})`);
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Pages 4–5 of 6'), 'Double-page spread after a standalone page');
+      await waitForReaderIdle(browserSession, 'Navigation from the standalone page to a spread');
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [4, 3], 'next navigation resumes with the aligned portrait pair in right-to-left reading order');
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=family-with-benefits-fixture` });
       await waitForBody(browserSession, (body) => body.includes('Family with Benefits') && body.includes('Page 1 of 6'), 'Family with Benefits opening page');
@@ -1251,16 +1312,61 @@ try {
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll(".readerImage")).map((image) => Number(image.dataset.pageIndex))'), [0], 'a long following manhwa page is not paired with page 1');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Long manhwa page');
+      await waitForReaderIdle(browserSession, 'Navigation to the long manhwa page');
       assert.equal(await browserSession.evaluate('Boolean(document.querySelector(".readerStack"))'), true, 'the long second manhwa page uses continuous scrolling');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Pages 3–4 of 6'), 'Next from the long second page');
+      await waitForReaderIdle(browserSession, 'Navigation from the long page to the next spread');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Pages 5–6 of 6'), 'Next from page 3 advances instead of returning to page 1');
       assert.ok(!await browserSession.evaluate('document.body.innerText.includes("Pages 1–2 of 6")'), 'long-page navigation does not jump back to the opening spread');
+
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=spread-loop-fixture&page=39` });
+      await waitForBody(browserSession, (body) => body.includes('Pages 39–40 of 60'), 'Late-page spread before next-page navigation');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Pages 41–42 of 60'), 'Next page after spread 39–40');
+      await waitForReaderIdle(browserSession, 'Navigation after spread 39–40');
+      assert.ok(!await browserSession.evaluate('document.body.innerText.includes("Pages 1–2 of 60")'), 'late spread navigation never loops back to page 1');
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=spread-loop-fixture&page=50` });
+      await waitForBody(browserSession, (body) => body.includes('Pages 50–51 of 60'), 'Spread 50–51 before its next page');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Pages 52–53 of 60'), 'Next spread after pages 50–51');
+      await waitForReaderIdle(browserSession, 'Navigation after pages 50–51');
+      const lateSpreadImages = await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerImage')).map((image) => {
+        const pageIndex = Number(image.dataset.pageIndex);
+        const source = image.currentSrc || image.src;
+        const decodedSource = source.startsWith('data:') ? decodeURIComponent(source.slice(source.indexOf(',') + 1)) : '';
+        const hue = pageIndex * 31 % 360;
+        return { pageIndex, sourceMatchesPage: decodedSource.includes('hsl(' + hue + ' 55% 45%)') };
+      })`);
+      assert.deepEqual(lateSpreadImages, [{ pageIndex: 52, sourceMatchesPage: true }, { pageIndex: 51, sourceMatchesPage: true }], `pages 52–53 render their own archive entries in right-to-left order (${JSON.stringify(lateSpreadImages)})`);
+      assert.ok(!await browserSession.evaluate('document.body.innerText.includes("Pages 1–2 of 60")'), 'next spread after pages 50–51 never loops back to page 1');
+
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'single' }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=2` });
+      await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Tall single-page reader before PageDown');
+      const scrollBeforePageDown = await browserSession.evaluate('({ top: window.scrollY, max: document.documentElement.scrollHeight - window.innerHeight, page: document.querySelector(".readerPagePosition")?.textContent.trim() })');
+      assert.ok(scrollBeforePageDown.max > 0, `the tall single page can scroll (${JSON.stringify(scrollBeforePageDown)})`);
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const scrollAfterPageDown = await browserSession.evaluate('({ top: window.scrollY, page: document.querySelector(".readerPagePosition")?.textContent.trim() })');
+      assert.ok(scrollAfterPageDown.top > scrollBeforePageDown.top, `PageDown scrolls the current image first (${JSON.stringify({ before: scrollBeforePageDown, after: scrollAfterPageDown })})`);
+      assert.match(scrollAfterPageDown.page, /^Page 2 of 6/, 'PageDown does not advance while the current page still has scrollable content');
+      await browserSession.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+      await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'PageDown advances after reaching the bottom of the current page');
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 1080, deviceScaleFactor: 1, mobile: false });
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'auto' }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=1` });
       await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Restore the mixed-aspect reader fixture');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Restore the standalone landscape page');
+      await waitForReaderIdle(browserSession, 'Restoring the standalone landscape page');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Pages 4–5 of 6'), 'Restore the aligned portrait spread');
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 3199, height: 430, deviceScaleFactor: 1, mobile: false });

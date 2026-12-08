@@ -15,6 +15,7 @@
   let pageGap = 8;
   let layout = 'auto';
   let pageNavigationLoading = false;
+  let fallbackPages = [];
   let pageAspectRatios = [];
   const pageAspectLoads = new Map();
   const pagePreloads = new Map();
@@ -211,7 +212,7 @@
     await tick();
     const image = document.querySelector(`.readerImage[data-page-index="${pageIndex}"]`);
     if (!image) throw new Error(`Page ${pageIndex + 1} did not appear in the reader.`);
-    if (image.complete) {
+    if (image.complete && image.currentSrc) {
       if (image.naturalWidth > 0) return;
       throw new Error(`Page ${pageIndex + 1} could not be rendered.`);
     }
@@ -221,12 +222,16 @@
     });
   }
 
+  function waitForReaderPaint() {
+    return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  }
+
   async function checkLastPageReached() {
     if (loading || completionSaved || completionRequestInFlight || pages.length === 0) return;
     const lastPage = pages[pages.length - 1];
     const image = resolvedLayout === 'scroll'
       ? document.querySelector('.readerStack .readerImage:last-of-type')
-      : document.querySelector(`[data-page-index="${lastPage.index}"]`);
+      : document.querySelector(`[data-page-index="${pageDisplayIndex(lastPage)}"]`);
     if (!image?.complete || image.naturalWidth <= 0) return;
     if (resolvedLayout === 'scroll') {
       const bounds = image.getBoundingClientRect();
@@ -293,6 +298,10 @@
     return `/api/reader/page?${query}`;
   }
 
+  function pageDisplayIndex(page) {
+    return Number.isInteger(page?.pageIndex) ? page.pageIndex : page.index;
+  }
+
   async function loadChapterNeighbors() {
     if (!connector || !mangaId) return;
     try {
@@ -317,32 +326,83 @@
 
   async function step(delta) {
     if (pageNavigationLoading) return;
+    const previousIndex = index;
     const target = nextReaderPageGroup(pageGroups, index, delta);
     if (target < 0 || target >= pages.length) return;
     if (target === index) return;
     const targetGroup = readerPageGroup(pageGroups, target);
     if (!targetGroup.length) return;
+    fallbackPages = resolvedLayout === 'scroll'
+      ? []
+      : readerPageGroup(pageGroups, index).map((pageIndex) => pages[pageIndex]).filter(Boolean);
     pageNavigationLoading = true;
     pageError = '';
     try {
       await Promise.all(targetGroup.map(preloadReaderPage));
       index = target;
       await Promise.all(targetGroup.map(waitForRenderedReaderPage));
+      await waitForReaderPaint();
+      fallbackPages = [];
+      await tick();
       pagePreloads.clear();
       inspectActiveSpread(index);
       saveCurrentPageImmediately();
       if (resolvedLayout === 'scroll') requestAnimationFrame(() => document.querySelector(`[data-page-index="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
       requestAnimationFrame(checkLastPageReached);
     } catch (cause) {
+      index = previousIndex;
+      fallbackPages = [];
       pageError = cause.message || String(cause);
     } finally {
+      fallbackPages = [];
       pageNavigationLoading = false;
     }
   }
 
+  function scrollReaderView(direction) {
+    const targets = [
+      document.querySelector('.readerStack'),
+      document.querySelector('.readerStage'),
+      document.scrollingElement,
+    ].filter(Boolean);
+    const target = targets.find((element) => {
+      const maxScroll = Math.max(0, element.scrollHeight - element.clientHeight);
+      return maxScroll > 1 && (direction > 0 ? element.scrollTop < maxScroll - 1 : element.scrollTop > 1);
+    });
+    if (!target) return false;
+    const amount = Math.max(1, Math.floor(target.clientHeight * 0.85)) * direction;
+    if (target === document.scrollingElement) window.scrollBy({ top: amount, behavior: 'auto' });
+    else target.scrollBy({ top: amount, behavior: 'auto' });
+    return true;
+  }
+
   function onKey(event) {
-    if (event.key === 'PageDown' || (isRightToLeft ? event.key === 'ArrowLeft' : event.key === 'ArrowRight')) step(1);
-    if (event.key === 'PageUp' || (isRightToLeft ? event.key === 'ArrowRight' : event.key === 'ArrowLeft')) step(-1);
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    if (event.key === 'PageDown') {
+      if (scrollReaderView(1)) event.preventDefault();
+      else {
+        event.preventDefault();
+        step(1);
+      }
+      return;
+    }
+    if (event.key === 'PageUp') {
+      if (scrollReaderView(-1)) event.preventDefault();
+      else {
+        event.preventDefault();
+        step(-1);
+      }
+      return;
+    }
+    if (isRightToLeft ? event.key === 'ArrowLeft' : event.key === 'ArrowRight') {
+      event.preventDefault();
+      step(1);
+    }
+    if (isRightToLeft ? event.key === 'ArrowRight' : event.key === 'ArrowLeft') {
+      event.preventDefault();
+      step(-1);
+    }
   }
 
   $: activePage = pages[index];
@@ -351,6 +411,7 @@
   $: activePageLayout = resolveReaderLayout(layout, pageAspectRatios[index] || 0, viewportWidth, viewportHeight, pageAspectRatios[index + 1] || 0);
   $: isScroll = activePageLayout === 'scroll';
   $: isDouble = !isScroll && activeGroup.length === 2;
+  $: fitSolo = !isScroll && !isDouble && ['auto', 'double-ltr', 'double-rtl'].includes(layout);
   $: isRightToLeft = layout === 'auto' || layout === 'double-rtl';
   $: resolvedLayout = isScroll ? 'scroll' : isDouble ? (isRightToLeft ? 'double-rtl' : 'double-ltr') : 'single';
   $: spreadPages = isDouble
@@ -383,7 +444,7 @@
   <title>HakuNeko Go · {title}</title>
 </svelte:head>
 
-<main class:readerFitSpread={isDouble} class="readerShell">
+<main class:readerFitSpread={isDouble} class:readerFitSolo={fitSolo} class="readerShell">
   <header class="readerToolbar">
     <div class="readerToolbarPrimary">
       <a class="quietButton actionLink" href={`/manga.html?${new URLSearchParams({ connector, mangaId })}`}>← Chapters</a>
@@ -440,9 +501,16 @@
           {/each}
         </section>
       {:else}
-        <section class:readerSpread={isDouble} class="readerStage" aria-label={isDouble ? 'Manga page spread' : 'Manga page'} style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px`}>
+        <section class:readerSpread={isDouble} class="readerStage" aria-label={isDouble ? 'Manga page spread' : 'Manga page'} style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px;--reader-aspect:${pageAspectRatios[pageDisplayIndex(activePage)] || 1}`}>
+          {#if fallbackPages.length}
+            <div class:readerFallbackSpread={fallbackPages.length === 2} class="readerFallbackFrame" aria-hidden="true">
+              {#each fallbackPages as page}
+                <img class="readerFallbackImage" data-page-index={pageDisplayIndex(page)} style={`--reader-aspect:${pageAspectRatios[pageDisplayIndex(page)] || 1}`} src={imageURL(page)} alt="" />
+              {/each}
+            </div>
+          {/if}
           {#each spreadPages as page (page.index)}
-            <img class="readerImage" data-page-index={page.index} src={imageURL(page)} alt={`${title}, page ${page.index + 1}`} on:load={(event) => handlePageLoad(page.index, event)} on:error={reportPageError} />
+            <img class="readerImage" data-page-index={pageDisplayIndex(page)} src={imageURL(page)} alt={`${title}, page ${pageDisplayIndex(page) + 1}`} on:load={(event) => handlePageLoad(pageDisplayIndex(page), event)} on:error={reportPageError} />
           {/each}
         </section>
       {/if}

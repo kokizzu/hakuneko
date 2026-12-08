@@ -355,7 +355,7 @@ td code { color: #8391a2; font-size: 10px; }
 .readerPageLoadingSpinner { animation: readerPageSpin 0.8s linear infinite; border: 2px solid #4d657b; border-radius: 50%; border-top-color: #b9d8ef; box-sizing: border-box; height: 12px; width: 12px; }
 @keyframes readerPageSpin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .readerPageLoadingSpinner { animation: none; } }
-.readerShell .readerStage { overflow: auto; width: 100%; }
+.readerShell .readerStage { overflow: auto; position: relative; width: 100%; }
 .readerShell .readerImage { margin-bottom: var(--reader-gap, 8px); max-width: none; width: var(--reader-width, 92%); }
 .readerShell .readerSpread { align-items: center; gap: var(--reader-gap, 8px); }
 .readerShell .readerSpread .readerImage { margin: 0; max-height: calc(100vh - 140px); width: calc(var(--reader-width, 92%) / 2); }
@@ -363,6 +363,14 @@ td code { color: #8391a2; font-size: 10px; }
 .readerShell.readerFitSpread .readerToolbar { flex: 0 0 auto; position: relative; }
 .readerShell.readerFitSpread .readerStage { box-sizing: border-box; flex: 1 1 auto; min-height: 0; padding: 0.5rem 1rem; }
 .readerShell.readerFitSpread .readerSpread .readerImage { max-height: 100%; }
+.readerShell.readerFitSolo { box-sizing: border-box; display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; }
+.readerShell.readerFitSolo .readerToolbar { flex: 0 0 auto; position: relative; }
+.readerShell.readerFitSolo .readerStage { align-items: center; box-sizing: border-box; display: flex; flex: 1 1 auto; justify-content: center; min-height: 0; padding: 0.5rem 1rem; }
+.readerShell.readerFitSolo .readerStage > .readerImage { margin: 0; max-height: 100%; max-width: 100%; object-fit: contain; width: min(var(--reader-width, 92%), calc((100dvh - 110px) / var(--reader-aspect, 1))); }
+.readerShell .readerFallbackFrame { align-items: center; background: #0c111b; display: flex; gap: var(--reader-gap, 8px); inset: 0; justify-content: center; position: absolute; z-index: 2; }
+.readerShell .readerFallbackImage { margin: 0; max-height: 100%; max-width: none; object-fit: contain; width: var(--reader-width, 92%); }
+.readerShell .readerFallbackSpread .readerFallbackImage { width: calc(var(--reader-width, 92%) / 2); }
+.readerShell.readerFitSolo .readerFallbackImage { max-width: 100%; width: min(var(--reader-width, 92%), calc((100dvh - 110px) / var(--reader-aspect, 1))); }
 .readerShell .readerStack { align-items: center; display: flex; flex-direction: column; gap: var(--reader-gap, 8px); overflow: auto; padding: 0.4rem; width: 100%; }
 .readerShell .readerStack .readerImage { margin: 0; }
 @media (max-width: 700px) {

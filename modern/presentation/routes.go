@@ -962,7 +962,7 @@ func (s *Server) getReaderPages(c *fiber.Ctx) error {
 			query.Set("mangaId", mangaID)
 			query.Set("chapterId", chapterID)
 			query.Set("index", strconv.Itoa(index))
-			pages = append(pages, fiber.Map{"index": index, "url": "/api/reader/preview-page?" + query.Encode()})
+			pages = append(pages, fiber.Map{"index": index, "pageIndex": index, "url": "/api/reader/preview-page?" + query.Encode()})
 		}
 		return c.JSON(fiber.Map{"title": chapter.Title, "titleKey": domain.ChapterTitleKey(chapter.Title, chapter.Language), "pages": pages, "live": true})
 	}
@@ -976,7 +976,7 @@ func (s *Server) getReaderPages(c *fiber.Ctx) error {
 		if !domain.IsImageArchiveEntry(file) {
 			continue
 		}
-		pages = append(pages, fiber.Map{"index": index, "name": filepath.Base(file.Name)})
+		pages = append(pages, fiber.Map{"index": index, "pageIndex": len(pages), "name": filepath.Base(file.Name)})
 	}
 	if len(pages) == 0 {
 		return fiber.NewError(fiber.StatusUnsupportedMediaType, "downloaded chapter archive contains no readable images")

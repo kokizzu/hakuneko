@@ -34,6 +34,13 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	writer := zip.NewWriter(archive)
+	metadata, err := writer.Create("ComicInfo.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := metadata.Write([]byte("non-image archive entry")); err != nil {
+		t.Fatal(err)
+	}
 	page, err := writer.Create("0001.png")
 	if err != nil {
 		t.Fatal(err)
@@ -111,18 +118,19 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 	var pages struct {
 		Title string `json:"title"`
 		Pages []struct {
-			Index int    `json:"index"`
-			Name  string `json:"name"`
+			Index     int    `json:"index"`
+			PageIndex int    `json:"pageIndex"`
+			Name      string `json:"name"`
 		} `json:"pages"`
 	}
 	if err := json.NewDecoder(pagesResponse.Body).Decode(&pages); err != nil {
 		t.Fatal(err)
 	}
-	if pages.Title != "Chapter 1" || len(pages.Pages) != 2 || pages.Pages[0].Index != 0 || pages.Pages[0].Name != "0001.png" || pages.Pages[1].Index != 1 || pages.Pages[1].Name != "0002" {
+	if pages.Title != "Chapter 1" || len(pages.Pages) != 2 || pages.Pages[0].Index != 1 || pages.Pages[0].PageIndex != 0 || pages.Pages[0].Name != "0001.png" || pages.Pages[1].Index != 2 || pages.Pages[1].PageIndex != 1 || pages.Pages[1].Name != "0002" {
 		t.Fatalf("reader pages = %+v", pages)
 	}
 
-	pageResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/page?"+query+"&index=0", nil))
+	pageResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/page?"+query+"&index=1", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +145,7 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 		t.Fatal("reader page response did not match the CBZ image bytes")
 	}
 
-	pageWithoutExtensionResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/page?"+query+"&index=1", nil))
+	pageWithoutExtensionResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/page?"+query+"&index=2", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,6 +203,13 @@ func TestNHentaiReaderResolvesOneshotAliasToDownloadedChapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := zip.NewWriter(archiveFile)
+	metadata, err := archive.Create("gallery-info.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := metadata.Write([]byte("gallery metadata")); err != nil {
+		t.Fatal(err)
+	}
 	page, err := archive.Create("001.jpg")
 	if err != nil {
 		t.Fatal(err)
@@ -239,17 +254,18 @@ func TestNHentaiReaderResolvesOneshotAliasToDownloadedChapter(t *testing.T) {
 		Title    string `json:"title"`
 		TitleKey string `json:"titleKey"`
 		Pages    []struct {
-			Index int `json:"index"`
+			Index     int `json:"index"`
+			PageIndex int `json:"pageIndex"`
 		} `json:"pages"`
 	}
 	if err := json.NewDecoder(pagesResponse.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Title != "Oneshot" || result.TitleKey != "oneshot lang en" || len(result.Pages) != 1 || result.Pages[0].Index != 0 {
+	if result.Title != "Oneshot" || result.TitleKey != "oneshot lang en" || len(result.Pages) != 1 || result.Pages[0].Index != 1 || result.Pages[0].PageIndex != 0 {
 		t.Fatalf("nHentai reader result = %+v", result)
 	}
 
-	pageResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/page?"+queryString+"&index=0", nil))
+	pageResponse, err := app.Test(httptest.NewRequest("GET", "/api/reader/page?"+queryString+"&index=1", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
