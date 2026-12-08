@@ -250,6 +250,22 @@ async function waitForReaderIdle(browserSession, label) {
   throw new Error(`${label} remained busy after the page swap completed`);
 }
 
+async function waitForReaderSwipe(browserSession, direction, label) {
+  const className = direction === 'left' ? 'readerFallbackSwipeLeft' : 'readerFallbackSwipeRight';
+  const deadline = Date.now() + 3000;
+  let transition = null;
+  while (Date.now() < deadline) {
+    transition = await browserSession.evaluate(`(() => {
+      const frame = document.querySelector('.readerFallbackFrame');
+      if (!frame) return null;
+      return { classes: [...frame.classList], animationName: getComputedStyle(frame).animationName };
+    })()`);
+    if (transition?.classes.includes(className)) return transition;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  throw new Error(`${label} did not start the ${direction} swipe animation: ${JSON.stringify(transition)}`);
+}
+
 async function waitForProgressStatus(browserSession, status) {
   const deadline = Date.now() + 10000;
   let current = '';
@@ -1246,8 +1262,15 @@ try {
       assert.deepEqual(retainedFrame.incoming.map((image) => image.index), [1], 'the next page is staged underneath the retained image');
       await browserSession.evaluate('window.__releaseRenderedReaderImage()');
       await waitForReaderImages(browserSession, [1], 'Reader after delayed rendered-image swap');
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      const ltrNextSwipe = await waitForReaderSwipe(browserSession, 'left', 'Left-to-right next-page navigation');
+      assert.equal(ltrNextSwipe.animationName, 'readerSwipeOutLeft', 'left-to-right next navigation moves the old page left');
+      await waitForReaderIdle(browserSession, 'Left-to-right next-page navigation');
       assert.equal(await browserSession.evaluate('Boolean(document.querySelector(".readerFallbackImage"))'), false, 'the previous page is removed after the next page renders');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Previous page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Page 1 of 6'), 'Left-to-right previous page');
+      const ltrPreviousSwipe = await waitForReaderSwipe(browserSession, 'right', 'Left-to-right previous-page navigation');
+      assert.equal(ltrPreviousSwipe.animationName, 'readerSwipeOutRight', 'left-to-right previous navigation moves the old page right');
+      await waitForReaderIdle(browserSession, 'Left-to-right previous-page navigation');
       await browserSession.evaluate('Element.prototype.setAttribute = window.__nativeSetAttribute');
 
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 1080, deviceScaleFactor: 1, mobile: false });
@@ -1290,9 +1313,13 @@ try {
       assert.match(altLeftShortcut.position, /^Pages 1–2 of 6/, 'Alt+Left does not change the reader page');
       await browserSession.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))`);
       await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Left arrow advances in right-to-left mode');
+      const rtlNextSwipe = await waitForReaderSwipe(browserSession, 'right', 'Right-to-left next-page navigation');
+      assert.equal(rtlNextSwipe.animationName, 'readerSwipeOutRight', 'right-to-left next navigation moves the old page right');
       await waitForReaderIdle(browserSession, 'Left-arrow navigation');
       await browserSession.evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
       await waitForBody(browserSession, (body) => body.includes('Pages 1–2 of 6'), 'Right arrow returns to the previous right-to-left spread');
+      const rtlPreviousSwipe = await waitForReaderSwipe(browserSession, 'left', 'Right-to-left previous-page navigation');
+      assert.equal(rtlPreviousSwipe.animationName, 'readerSwipeOutLeft', 'right-to-left previous navigation moves the old page left');
       await waitForReaderIdle(browserSession, 'Right-arrow navigation');
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Next page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Standalone landscape page');

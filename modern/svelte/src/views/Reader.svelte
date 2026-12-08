@@ -17,6 +17,7 @@
   let pageNavigationLoading = false;
   let scrollTrackingSuspended = false;
   let fallbackPages = [];
+  let fallbackSwipeDirection = '';
   let pageAspectRatios = [];
   const pageAspectLoads = new Map();
   const pagePreloads = new Map();
@@ -384,10 +385,11 @@
       index = target;
       await Promise.all(targetGroup.map(waitForRenderedReaderPage));
       await waitForReaderPaint();
-      fallbackPages = [];
-      await tick();
       pagePreloads.clear();
       if (targetUsesScroll) {
+        fallbackPages = [];
+        fallbackSwipeDirection = '';
+        await tick();
         await inspectActiveSpread(index);
         await tick();
         const targetImage = document.querySelector(`.readerStack .readerImage[data-page-index="${index}"]`);
@@ -397,6 +399,12 @@
         targetImage?.scrollIntoView({ block: 'start', behavior: 'auto' });
         await waitForReaderPaint();
       } else {
+        fallbackSwipeDirection = (delta > 0) === isRightToLeft ? 'right' : 'left';
+        await tick();
+        await waitForFallbackSwipe();
+        fallbackPages = [];
+        fallbackSwipeDirection = '';
+        await tick();
         inspectActiveSpread(index);
       }
       saveCurrentPageImmediately();
@@ -404,14 +412,24 @@
     } catch (cause) {
       index = previousIndex;
       fallbackPages = [];
+      fallbackSwipeDirection = '';
       pageError = cause.message || String(cause);
     } finally {
       fallbackPages = [];
+      fallbackSwipeDirection = '';
       if (targetUsesScroll) {
         scrollTrackingSuspended = false;
       }
       pageNavigationLoading = false;
     }
+  }
+
+  async function waitForFallbackSwipe() {
+    const frame = document.querySelector('.readerFallbackFrame');
+    if (!frame?.getAnimations) return;
+    const animations = frame.getAnimations();
+    if (!animations.length) return;
+    await Promise.all(animations.map((animation) => animation.finished.catch(() => undefined)));
   }
 
   function scrollReaderView(direction) {
@@ -558,7 +576,7 @@
       {:else}
         <section class:readerSpread={isDouble} class="readerStage" aria-label={isDouble ? 'Manga page spread' : 'Manga page'} style={`--reader-width:${pageWidth}%;--reader-gap:${pageGap}px;--reader-aspect:${pageAspectRatios[pageDisplayIndex(activePage)] || 1}`}>
           {#if fallbackPages.length}
-            <div class:readerFallbackSpread={fallbackPages.length === 2} class="readerFallbackFrame" aria-hidden="true">
+            <div class:readerFallbackSpread={fallbackPages.length === 2} class:readerFallbackSwipeLeft={fallbackSwipeDirection === 'left'} class:readerFallbackSwipeRight={fallbackSwipeDirection === 'right'} class="readerFallbackFrame" aria-hidden="true">
               {#each fallbackPages as page}
                 <img class="readerFallbackImage" data-page-index={pageDisplayIndex(page)} style={`--reader-aspect:${pageAspectRatios[pageDisplayIndex(page)] || 1}`} src={imageURL(page)} alt="" />
               {/each}

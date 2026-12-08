@@ -368,11 +368,16 @@ td code { color: #8391a2; font-size: 10px; }
 .readerShell.readerFitSolo .readerStage { align-items: center; box-sizing: border-box; display: flex; flex: 1 1 auto; justify-content: center; min-height: 0; padding: 0.5rem 1rem; }
 .readerShell.readerFitSolo .readerStage > .readerImage { margin: 0; max-height: 100%; max-width: 100%; object-fit: contain; width: min(var(--reader-width, 92%), calc((100dvh - 110px) / var(--reader-aspect, 1))); }
 .readerShell .readerFallbackFrame { align-items: center; background: #0c111b; display: flex; gap: var(--reader-gap, 8px); inset: 0; justify-content: center; position: absolute; z-index: 2; }
+.readerShell .readerFallbackSwipeLeft { animation: readerSwipeOutLeft 220ms cubic-bezier(.2,.75,.25,1) forwards; }
+.readerShell .readerFallbackSwipeRight { animation: readerSwipeOutRight 220ms cubic-bezier(.2,.75,.25,1) forwards; }
 .readerShell .readerFallbackImage { margin: 0; max-height: 100%; max-width: none; object-fit: contain; width: var(--reader-width, 92%); }
 .readerShell .readerFallbackSpread .readerFallbackImage { width: calc(var(--reader-width, 92%) / 2); }
 .readerShell.readerFitSolo .readerFallbackImage { max-width: 100%; width: min(var(--reader-width, 92%), calc((100dvh - 110px) / var(--reader-aspect, 1))); }
+@keyframes readerSwipeOutLeft { to { opacity: 0; transform: translate3d(-100%, 0, 0); } }
+@keyframes readerSwipeOutRight { to { opacity: 0; transform: translate3d(100%, 0, 0); } }
 .readerShell .readerStack { align-items: center; display: flex; flex-direction: column; gap: var(--reader-gap, 8px); overflow: auto; padding: 0.4rem; width: 100%; }
 .readerShell .readerStack .readerImage { margin: 0; }
+@media (prefers-reduced-motion: reduce) { .readerShell .readerFallbackSwipeLeft, .readerShell .readerFallbackSwipeRight { animation: none; } }
 @media (max-width: 700px) {
   .readerShell .readerToolbarPrimary { gap: 0.3rem; grid-template-columns: auto minmax(6rem, 1fr) auto; }
   .readerShell .readerTitle { align-items: center; font-size: 0.7rem; text-align: center; }
