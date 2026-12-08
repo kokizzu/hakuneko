@@ -28,6 +28,13 @@ is_hakuneko_unit() {
 	grep -Fqx 'ExecStart=%h/go/bin/hakuneko-go' "$1"
 }
 
+is_hakuneko_executable() {
+	case "$1" in
+		*/hakuneko-go|*/hakuneko-go\ \(deleted\)) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 listener_pid() {
 	ss -ltnp | awk '$4 == "127.0.0.1:4077" && match($0, /pid=[0-9]+/) { print substr($0, RSTART + 4, RLENGTH - 4); exit }'
 }
@@ -106,10 +113,10 @@ activate_service() {
 				'./build/hakuneko-go'|*/build/hakuneko-go) ;;
 				*) printf 'Refusing to stop port owner %s with unexpected command: %s\n' "$pid" "$command_line" >&2; exit 1 ;;
 			esac
-			case "$executable" in
-				*/hakuneko-go) ;;
-				*) printf 'Refusing to stop port owner %s; executable is %s\n' "$pid" "$executable" >&2; exit 1 ;;
-			esac
+			if ! is_hakuneko_executable "$executable"; then
+				printf 'Refusing to stop port owner %s; executable is %s\n' "$pid" "$executable" >&2
+				exit 1
+			fi
 			printf 'Switching live HakuNeko process from %s to the user unit; database and download paths were verified.\n' "$process_dir"
 			kill -TERM "$pid"
 			attempt=0
@@ -142,6 +149,15 @@ activate_service() {
 }
 
 case "$mode" in
+	check)
+		is_hakuneko_executable '/tmp/modern/build/hakuneko-go' || { printf '%s\n' 'live executable fixture did not match'; exit 1; }
+		is_hakuneko_executable '/tmp/modern/build/hakuneko-go (deleted)' || { printf '%s\n' 'deleted executable fixture did not match'; exit 1; }
+		if is_hakuneko_executable '/tmp/modern/build/hakuneko-go-other'; then
+			printf '%s\n' 'unrelated executable fixture matched' >&2
+			exit 1
+		fi
+		printf '%s\n' 'HakuNeko executable identity checks passed, including a deleted running binary.'
+		;;
 	plan)
 		printf '%s\n' "Source checkout: $app_dir" "Build artifact: $source_binary" "Installed binary: $binary_target" "User unit: $unit_target" "Working directory: $app_dir" "Database: $database" "Downloads: $download_dir" "Web assets: $web_dir" "Address: $address"
 		if [ -e "$unit_target" ]; then
@@ -182,7 +198,7 @@ case "$mode" in
 		systemctl --user --no-pager status "$unit"
 		;;
 	*)
-		printf 'Usage: %s {plan|stage|activate|install|verify|status}\n' "$0" >&2
+		printf 'Usage: %s {check|plan|stage|activate|install|verify|status}\n' "$0" >&2
 		exit 2
 		;;
 esac

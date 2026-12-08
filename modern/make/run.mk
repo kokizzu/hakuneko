@@ -18,6 +18,7 @@ user-service-plan:
 
 user-service-check:
 	sh -n ./scripts/user-service.sh
+	sh ./scripts/user-service.sh check
 	sh ./scripts/user-service.sh plan
 
 user-service-stage: build
