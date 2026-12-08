@@ -27,6 +27,18 @@ function normalizeBookmarkTitle(bookmark) {
     '30 years since the prologue': '30 years have passed since the prologue',
     'pick me up infinite gacha': 'pick me up',
     'the return of the disaster class hero': 'return of the disaster class hero',
+    '6 sai no kenja wa hikage no michi wo ayumitai': '6 sai no kenja wa hikage no michi o ayumitai',
+    'i want you to make a disgusted face and show me your underwear i want to see your underwear': 'i want you to show me your panties with a disgusted face',
+    'im working at the church as a priest but i want to be cut some slack from the mutilated bodies of the heroes that keep getting sent to me': 'im working at the church as a priest but i want to be cut some slack from the mutilated bodies of the heroes that keep getting sent to him',
+    'kill the hero official': 'kill the hero',
+    'kimi shi ni tamafu koto nakare': 'kimi shi ni tamou koto nakare',
+    'meikyuu metro mezametara saikyoushoku datta node shima risu wo tsurete shinsekai wo aruku': 'meikyuu metro mezametara saikyoushoku datta node shima risu o tsurete shinsekai o aruku',
+    'otome game no heroine de saikyou survival': 'otome game no heroine de saikyou survival comic',
+    'sekai saikyou no majo hajimemashita watashidake kouryaku saito wo mireru sekai de jiyuu ni ikimasu': 'sekai saikyou no majo hajimemashita',
+    'shachiku succubus no hanashi fan colored': 'shachiku succubus no hanashi',
+    'shangri la frontier kusoge hunter kamige ni idoman to su': 'shangri la frontier',
+    'solo bug player': 'bug player',
+    'tsuihou sareru tabi ni skill o te ni ireta ore ga 100 no isekai de 2 shuume musou': 'skill wo te ni ireta ore ga 100 no isekai de 2 shuume musou',
   };
   return aliases[normalized] ?? normalized;
 }
@@ -75,7 +87,7 @@ export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = erro
         title: alternate.title,
         downloadedChapters: Number(alternate.downloadedChapters) || 0,
       }))
-      .sort((left, right) => left.connector.localeCompare(right.connector) || left.mangaId.localeCompare(right.mangaId));
+      .sort((left, right) => right.downloadedChapters - left.downloadedChapters || left.connector.localeCompare(right.connector) || left.mangaId.localeCompare(right.mangaId));
     if (alternateSources.length > 0) removeCandidates.push({ ...base, alternateSources });
     else findAlternates.push(base);
   }

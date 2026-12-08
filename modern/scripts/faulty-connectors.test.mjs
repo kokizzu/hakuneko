@@ -38,6 +38,19 @@ test('only empty titles with a same-title bookmark on another connector are dele
   assert.deepEqual(plan.keepDownloaded, [{ connector: 'dead', mangaId: 'broken-3', title: 'Already downloaded', downloadedChapters: 1 }]);
 });
 
+test('deletion plans prefer an alternate with downloaded chapters', () => {
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'dead', outcome: 'error', count: 150 }],
+    bookmarks: [
+      { connector: 'dead', mangaId: 'broken', title: 'Shared Title', downloadedChapters: 0 },
+      { connector: 'a-empty', mangaId: 'empty', title: 'Shared Title', downloadedChapters: 0 },
+      { connector: 'z-downloaded', mangaId: 'downloaded', title: 'Shared Title', downloadedChapters: 12 },
+    ],
+  });
+
+  assert.equal(plan.removeDuplicates[0].alternateSources[0].connector, 'z-downloaded');
+});
+
 test('title matching folds punctuation and case without merging different words', () => {
   assert.equal(normalizeMangaTitle('The Great Story!'), normalizeMangaTitle(' the   GREAT—Story '));
   assert.notEqual(normalizeMangaTitle('Story 2'), normalizeMangaTitle('Story 20'));
@@ -84,6 +97,47 @@ test('empty faulty bookmarks recognize known source title variants', () => {
     'broken-return-2',
   ]);
   assert.deepEqual(plan.findAlternates, []);
+});
+
+test('empty faulty bookmarks match verified cross-site title variants without merging sequels or spin-offs', () => {
+  const verifiedPairs = [
+    ['6 sai no kenja wa hikage no michi wo ayumitai', '6-sai no Kenja wa Hikage no Michi o Ayumitai'],
+    ['I Want You To Make a Disgusted Face and Show Me Your Underwear: I Want to See Your Underwear', 'I Want You To Show Me Your Panties With a Disgusted Face'],
+    ["I'm Working at the Church as a Priest, but I Want to be Cut Some Slack from the Mutilated Bodies of the Heroes that Keep Getting Sent to Me", 'I’m Working at the Church as a Priest, but I Want to be Cut Some Slack from the Mutilated Bodies of the Heroes that Keep Getting Sent to him'],
+    ['Kill the Hero [Official]', 'Kill the Hero'],
+    ['Kimi Shi ni Tamafu Koto Nakare', 'Kimi Shi ni Tamou Koto Nakare'],
+    ['Meikyuu Metro ~Mezametara Saikyoushoku Datta node Shima Risu wo Tsurete Shinsekai wo Aruku~', 'Meikyuu Metro - Mezametara Saikyoushoku Datta node Shima Risu o Tsurete Shinsekai o Aruku'],
+    ['Otome Game no Heroine de Saikyou Survival', 'Otome Game no Heroine de Saikyou Survival @COMIC'],
+    ['Sekai Saikyou no Majo, Hajimemashita - Watashidake "Kouryaku Saito" wo Mireru Sekai de Jiyuu ni Ikimasu', 'Sekai Saikyou no Majo, Hajimemashita'],
+    ['Shachiku Succubus no Hanashi (Fan Colored)', 'Shachiku Succubus no Hanashi'],
+    ['Shangri-La Frontier ~ Kusoge Hunter, Kamige ni Idoman to su~', 'Shangri-La Frontier'],
+    ['Solo Bug Player', 'Bug Player'],
+    ['Tsuihou Sareru Tabi ni Skill o Te ni Ireta Ore ga, 100 no Isekai de 2-shuume Musou', 'skill wo te ni ireta ore ga 100 no isekai de 2 shuume musou'],
+  ];
+  const distinctTitles = [
+    ['Akame ga Kiru! 1.5', 'Akame ga Kiru!'],
+    ['Golden Boy II - Sasurai no Obenkyou Yarou Geinoukai Ooabare-hen', 'Golden Boy'],
+    ['Gakkou Gurashi!', 'Gakkou Gurashi! - Tomodachi (Kari) (doujinshi)'],
+    ['Isekai Furin', 'Isekai Furin II - Michibikareshi Hitozuma-tachi to Bukiyou Tensei Yuusha'],
+    ['Kage no Jitsuryokusha ni Naritakute! Master of Garden ~Shichikage Retsuden~', 'Kage no Jitsuryokusha ni Naritakute'],
+  ];
+  const bookmarks = [
+    ...verifiedPairs.flatMap(([brokenTitle, workingTitle], index) => [
+      { connector: 'dead', mangaId: `broken-${index}`, title: brokenTitle, downloadedChapters: 0 },
+      { connector: 'working', mangaId: `working-${index}`, title: workingTitle, downloadedChapters: 1 },
+    ]),
+    ...distinctTitles.flatMap(([brokenTitle, similarTitle], index) => [
+      { connector: 'dead', mangaId: `distinct-${index}`, title: brokenTitle, downloadedChapters: 0 },
+      { connector: 'working', mangaId: `similar-${index}`, title: similarTitle, downloadedChapters: 1 },
+    ]),
+  ];
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'dead', outcome: 'error', count: 150 }],
+    bookmarks,
+  });
+
+  assert.deepEqual(plan.removeDuplicates.map(({ mangaId }) => mangaId).sort(), verifiedPairs.map((_, index) => `broken-${index}`).sort());
+  assert.deepEqual(plan.findAlternates.map(({ mangaId }) => mangaId).sort(), distinctTitles.map((_, index) => `distinct-${index}`).sort());
 });
 
 test('does not delete a title when every matching alternate is also faulty and empty', () => {
