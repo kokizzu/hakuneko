@@ -53,6 +53,18 @@ For a comparison with the original interface and the remaining Go rewrite gaps, 
 
 Run `make web` to start the app locally at `http://127.0.0.1:4077`. The app serves its Svelte multi-page interface and uses the Go library database.
 
+## User systemd service
+
+The persistent user service runs `~/go/bin/hakuneko-go` with its working directory set to this `modern` directory, so relative web assets resolve from `svelte/dist`. It explicitly uses `~/.local/share/hakuneko-go/library.sqlite` and loads the download directory from the existing legacy settings file, matching the current app configuration. Preview and validate the configured paths with `make user-service-plan` and `make user-service-check`. `make user-service-stage` builds the app, installs the binary and unit, and validates the unit without interrupting the current server. Then `make user-service-install` verifies the existing server's database and download paths, switches it to the user unit, and enables the service at login. It refuses to stop a listener that does not look like HakuNeko. Verify the installed service and paths with `make user-service-verify`.
+
+Control it as the normal user without `sudo`:
+
+```sh
+systemctl --user start hakuneko-go.service
+systemctl --user stop hakuneko-go.service
+systemctl --user restart hakuneko-go.service
+```
+
 ## Desktop launcher
 
 Review the system paths with `make launcher-plan`, then run:

@@ -1,0 +1,23 @@
+[Unit]
+Description=HakuNeko Go manga library
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/go/src/hakuneko/modern
+Environment=HOME=%h
+Environment=HAKUNEKO_ADDR=127.0.0.1:4077
+Environment=HAKUNEKO_DATA_DIR=%h/.local/share/hakuneko-go
+Environment=HAKUNEKO_LEGACY_BOOKMARKS=%h/.config/hakuneko-desktop/hakuneko.bookmarks
+Environment=HAKUNEKO_LEGACY_SETTINGS=%h/.config/hakuneko-desktop/hakuneko.settings
+Environment=HAKUNEKO_WEB_DIR=%h/go/src/hakuneko/modern/svelte/dist
+Environment=HAKUNEKO_AUTO_SCAN=true
+Environment=HAKUNEKO_QUEUE_WORKER=true
+ExecStart=%h/go/bin/hakuneko-go
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+UMask=0077
+
+[Install]
+WantedBy=default.target
