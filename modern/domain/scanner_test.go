@@ -298,8 +298,13 @@ func TestScannerReplacesInvalidDownloadedArchive(t *testing.T) {
 	defer pageServer.Close()
 	chapter := Chapter{ID: "chapter-1", Title: "Chapter 1", Language: "en"}
 	scanner := NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	var completed model.ExistingChapter
+	scanner.SetDownloadedChapterHook(func(item model.ExistingChapter) { completed = item })
 	if err := scanner.downloadChapter(ctx, fixtureConnector{pageURL: pageServer.URL + "/page.jpg"}, bookmark, chapter, titleKey); err != nil {
 		t.Fatalf("downloadChapter() replacing invalid archive: %v", err)
+	}
+	if completed.Path != output || completed.PageCount != 1 || completed.TitleKey != titleKey {
+		t.Fatalf("download completion hook = %+v; want replacement archive metadata", completed)
 	}
 	pageCount, err := CountCBZPages(output)
 	if err != nil || pageCount != 1 {

@@ -26,27 +26,28 @@ import (
 )
 
 type Scanner struct {
-	store               *model.Store
-	connectors          map[string]Connector
-	clients             map[string]*http.Client
-	clientMu            sync.Mutex
-	downloadDir         string
-	useSubdirectory     bool
-	chapterFormat       string
-	connectorRetryDelay time.Duration
-	rateLimitSkipDelay  time.Duration
-	mu                  sync.Mutex
-	titleLocks          keyedLockSet
-	fileLocks           keyedLockSet
-	progressMu          sync.RWMutex
-	queueCursorMu       sync.Mutex
-	running             bool
-	queueWorkerRunning  bool
-	lastQueueConnector  string
-	activeQueueSources  map[string]struct{}
-	currentDownloads    map[string]DownloadProgress
-	queueWake           chan struct{}
-	maxConcurrent       int
+	store                 *model.Store
+	connectors            map[string]Connector
+	clients               map[string]*http.Client
+	clientMu              sync.Mutex
+	downloadDir           string
+	useSubdirectory       bool
+	chapterFormat         string
+	connectorRetryDelay   time.Duration
+	rateLimitSkipDelay    time.Duration
+	mu                    sync.Mutex
+	titleLocks            keyedLockSet
+	fileLocks             keyedLockSet
+	progressMu            sync.RWMutex
+	queueCursorMu         sync.Mutex
+	running               bool
+	queueWorkerRunning    bool
+	lastQueueConnector    string
+	activeQueueSources    map[string]struct{}
+	currentDownloads      map[string]DownloadProgress
+	queueWake             chan struct{}
+	maxConcurrent         int
+	downloadedChapterHook func(model.ExistingChapter)
 }
 
 type DownloadProgress struct {
@@ -165,6 +166,16 @@ func NewScanner(store *model.Store, downloadDir string, useSubdirectory bool, ch
 		currentDownloads:    make(map[string]DownloadProgress),
 		queueWake:           make(chan struct{}, 1),
 		maxConcurrent:       model.DefaultMaxConcurrentDownloads,
+	}
+}
+
+func (s *Scanner) SetDownloadedChapterHook(hook func(model.ExistingChapter)) {
+	s.downloadedChapterHook = hook
+}
+
+func (s *Scanner) notifyDownloadedChapter(item model.ExistingChapter) {
+	if s.downloadedChapterHook != nil {
+		s.downloadedChapterHook(item)
 	}
 }
 
@@ -1129,9 +1140,11 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 			return fmt.Errorf("inspect existing chapter archive: %w", countErr)
 		}
 		if pageCount > 0 {
-			if err := s.store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: pageCount}); err != nil {
+			item := model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: pageCount}
+			if err := s.store.RecordDownloadedChapter(ctx, item); err != nil {
 				return err
 			}
+			s.notifyDownloadedChapter(item)
 			return s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", output, "")
 		}
 	}
@@ -1142,9 +1155,11 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 	}); err != nil {
 		return err
 	}
-	if err := s.store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: len(pages)}); err != nil {
+	item := model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: len(pages)}
+	if err := s.store.RecordDownloadedChapter(ctx, item); err != nil {
 		return fmt.Errorf("record downloaded chapter: %w", err)
 	}
+	s.notifyDownloadedChapter(item)
 	if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", output, ""); err != nil {
 		return fmt.Errorf("save chapter state: %w", err)
 	}

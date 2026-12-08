@@ -59,6 +59,13 @@ type ExistingChapter struct {
 	PageCount int
 }
 
+type DownloadedChapterFileSize struct {
+	Connector string
+	MangaID   string
+	TitleKey  string
+	Bytes     int64
+}
+
 type legacyBookmark struct {
 	Title struct {
 		Connector legacyScalar `json:"connector"`

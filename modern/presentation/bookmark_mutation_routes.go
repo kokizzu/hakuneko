@@ -67,6 +67,7 @@ func (s *Server) removeBookmark(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusConflict, err.Error())
 	}
+	s.invalidateDownloadUsage()
 	return c.JSON(fiber.Map{
 		"deleted":         true,
 		"title":           deleted.Title,
@@ -106,6 +107,7 @@ func (s *Server) deleteBookmarkDownloads(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusConflict, err.Error())
 	}
+	s.invalidateDownloadUsage()
 	return c.JSON(fiber.Map{
 		"deleted":         true,
 		"deletedChapters": count,

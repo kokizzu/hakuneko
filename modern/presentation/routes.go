@@ -41,7 +41,11 @@ type cachedPreviewPages struct {
 }
 
 func New(store *model.Store, library *domain.Library, scanner *domain.Scanner, webDir, databasePath, downloadDir string) *Server {
-	return &Server{store: store, library: library, scanner: scanner, webDir: filepath.Clean(webDir), databasePath: databasePath, downloadDir: downloadDir, previewPages: make(map[string]cachedPreviewPages)}
+	server := &Server{store: store, library: library, scanner: scanner, webDir: filepath.Clean(webDir), databasePath: databasePath, downloadDir: downloadDir, previewPages: make(map[string]cachedPreviewPages)}
+	if scanner != nil {
+		scanner.SetDownloadedChapterHook(server.updateDownloadedChapterUsage)
+	}
+	return server
 }
 
 func (s *Server) App() *fiber.App {

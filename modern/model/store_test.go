@@ -106,6 +106,35 @@ func TestBookmarkLastDownloadedAtUsesNewestChapterFileTime(t *testing.T) {
 	}
 }
 
+func TestDownloadedChapterPersistsArchiveSize(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "chapter.cbz")
+	contents := []byte("cached archive size")
+	if err := os.WriteFile(archive, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	item := ExistingChapter{Connector: "fixture", MangaID: "alpha", TitleKey: "chapter 1 lang en", Title: "Chapter 1", Path: archive, PageCount: 3}
+	if err := store.RecordDownloadedChapter(ctx, item); err != nil {
+		t.Fatal(err)
+	}
+	var sizeBytes int64
+	if err := store.db.QueryRowContext(ctx, `SELECT file_size_bytes FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, item.TitleKey).Scan(&sizeBytes); err != nil {
+		t.Fatal(err)
+	}
+	if sizeBytes != int64(len(contents)) {
+		t.Fatalf("cached archive size = %d; want %d", sizeBytes, len(contents))
+	}
+}
+
 func TestMigrateDownloadedAtFromExistingDiscoveryTimestamp(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "legacy.sqlite")
 	db, err := sql.Open("sqlite", path)

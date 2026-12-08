@@ -16,14 +16,22 @@ import (
 )
 
 type diskUsageCache struct {
-	mu         sync.Mutex
-	loadedAt   time.Time
-	retryAt    time.Time
-	report     diskUsageReport
-	byTitle    map[string]model.DownloadedUsage
-	byChapter  map[string]map[string]struct{}
-	loaded     bool
-	refreshing bool
+	mu           sync.Mutex
+	loadedAt     time.Time
+	retryAt      time.Time
+	revision     uint64
+	report       diskUsageReport
+	byTitle      map[string]model.DownloadedUsage
+	byChapter    map[string]map[string]struct{}
+	chapterFiles map[downloadedChapterKey]model.DownloadedChapterFile
+	loaded       bool
+	refreshing   bool
+}
+
+type downloadedChapterKey struct {
+	connector string
+	mangaID   string
+	titleKey  string
 }
 
 type diskUsageReport struct {
@@ -53,10 +61,11 @@ func downloadUsageKey(connector, mangaID string) string {
 	return connector + "\x00" + mangaID
 }
 
-func (s *Server) downloadUsage(_ context.Context) (diskUsageReport, map[string]model.DownloadedUsage, error) {
+func (s *Server) downloadUsage(ctx context.Context) (diskUsageReport, map[string]model.DownloadedUsage, error) {
 	s.diskUsage.mu.Lock()
 	now := time.Now()
-	stale := !s.diskUsage.loaded || now.Sub(s.diskUsage.loadedAt) >= 60*time.Second
+	initial := !s.diskUsage.loaded
+	stale := initial || now.Sub(s.diskUsage.loadedAt) >= 24*time.Hour
 	startRefresh := stale && !s.diskUsage.refreshing && !now.Before(s.diskUsage.retryAt)
 	if startRefresh {
 		s.diskUsage.refreshing = true
@@ -72,14 +81,84 @@ func (s *Server) downloadUsage(_ context.Context) (diskUsageReport, map[string]m
 	byTitle := s.diskUsage.byTitle
 	s.diskUsage.mu.Unlock()
 	if startRefresh {
-		go s.refreshDownloadUsage()
+		if initial {
+			loaded, err := s.loadCachedDownloadUsage(ctx)
+			if err != nil {
+				s.failDownloadUsageRefresh(err)
+			} else if !loaded {
+				go s.refreshDownloadUsage()
+			}
+		} else {
+			go s.refreshDownloadUsage()
+		}
 	}
+	s.diskUsage.mu.Lock()
+	report = s.diskUsage.report
+	report.Refreshing = s.diskUsage.refreshing
+	byTitle = s.diskUsage.byTitle
+	s.diskUsage.mu.Unlock()
 	return report, byTitle, nil
+}
+
+func (s *Server) loadCachedDownloadUsage(ctx context.Context) (bool, error) {
+	s.diskUsage.mu.Lock()
+	revision := s.diskUsage.revision
+	s.diskUsage.mu.Unlock()
+
+	files, err := s.store.ListDownloadedChapterFiles(ctx)
+	if err != nil {
+		return false, err
+	}
+	chapterFiles := make(map[downloadedChapterKey]model.DownloadedChapterFile, len(files))
+	for _, file := range files {
+		if file.Path != "" && file.FileSizeBytes <= 0 {
+			return false, nil
+		}
+		chapterFiles[downloadedChapterKey{file.Connector, file.MangaID, file.TitleKey}] = file
+	}
+
+	report := diskUsageReport{UpdatedAt: time.Now().UTC(), ByConnector: []connectorStorageUsage{}}
+	filesystem, measuredPath, fallback, filesystemErr := statFilesystemForPath(s.downloadDir)
+	if filesystemErr != nil {
+		report.Error = filesystemErr.Error()
+	} else {
+		report.FilesystemReady = true
+		report.FilesystemPath = measuredPath
+		blockSize := int64(filesystem.Bsize)
+		report.FilesystemTotalBytes = int64(filesystem.Blocks) * blockSize
+		report.FilesystemFreeBytes = int64(filesystem.Bavail) * blockSize
+		report.FilesystemUsedBytes = int64(filesystem.Blocks-filesystem.Bfree) * blockSize
+		if fallback {
+			report.Warning = fmt.Sprintf("Download directory %q is missing; free space is for the nearest existing parent %q.", s.downloadDir, measuredPath)
+		}
+	}
+	report, byTitle, byChapter := aggregateDownloadedUsage(chapterFiles, report)
+
+	s.diskUsage.mu.Lock()
+	defer s.diskUsage.mu.Unlock()
+	if revision != s.diskUsage.revision {
+		return false, nil
+	}
+	now := report.UpdatedAt
+	report.Refreshing = false
+	report.DownloadedReady = true
+	s.diskUsage.loadedAt = now
+	s.diskUsage.report = report
+	s.diskUsage.byTitle = byTitle
+	s.diskUsage.byChapter = byChapter
+	s.diskUsage.chapterFiles = chapterFiles
+	s.diskUsage.loaded = true
+	s.diskUsage.refreshing = false
+	s.diskUsage.retryAt = time.Time{}
+	return true, nil
 }
 
 func (s *Server) refreshDownloadUsage() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	s.diskUsage.mu.Lock()
+	revision := s.diskUsage.revision
+	s.diskUsage.mu.Unlock()
 
 	report := diskUsageReport{UpdatedAt: time.Now().UTC(), ByConnector: []connectorStorageUsage{}}
 	filesystem, measuredPath, fallback, filesystemErr := statFilesystemForPath(s.downloadDir)
@@ -129,11 +208,8 @@ func (s *Server) refreshDownloadUsage() {
 		}
 		return files[i].TitleKey < files[j].TitleKey
 	})
-	byTitle := make(map[string]model.DownloadedUsage)
-	byChapter := make(map[string]map[string]struct{})
-	seenPaths := make(map[string]struct{}, len(files))
-	seenTitlePaths := make(map[string]map[string]struct{})
-	physicalBytesByConnector := make(map[string]int64)
+	chapterFiles := make(map[downloadedChapterKey]model.DownloadedChapterFile, len(files))
+	updates := make([]model.DownloadedChapterFileSize, 0)
 	for index, file := range files {
 		if index%128 == 0 {
 			if err := ctx.Err(); err != nil {
@@ -143,19 +219,82 @@ func (s *Server) refreshDownloadUsage() {
 		}
 		info, err := os.Stat(file.Path)
 		if errors.Is(err, os.ErrNotExist) {
+			if file.FileSizeBytes != 0 {
+				updates = append(updates, model.DownloadedChapterFileSize{Connector: file.Connector, MangaID: file.MangaID, TitleKey: file.TitleKey})
+			}
 			continue
 		}
 		if err != nil {
 			continue
 		}
-		bytes := info.Size()
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		previousSize := file.FileSizeBytes
+		file.FileSizeBytes = info.Size()
+		chapterFiles[downloadedChapterKey{file.Connector, file.MangaID, file.TitleKey}] = file
+		if previousSize != file.FileSizeBytes {
+			updates = append(updates, model.DownloadedChapterFileSize{Connector: file.Connector, MangaID: file.MangaID, TitleKey: file.TitleKey, Bytes: file.FileSizeBytes})
+		}
+	}
+	if err := s.store.UpdateDownloadedChapterFileSizes(ctx, updates); err != nil {
+		s.failDownloadUsageRefresh(err)
+		return
+	}
+	report, byTitle, byChapter := aggregateDownloadedUsage(chapterFiles, report)
+	report.UpdatedAt = time.Now().UTC()
+	s.diskUsage.mu.Lock()
+	if revision != s.diskUsage.revision {
+		s.diskUsage.refreshing = false
+		s.diskUsage.report.Refreshing = false
+		s.diskUsage.mu.Unlock()
+		go s.refreshDownloadUsage()
+		return
+	}
+	s.diskUsage.loadedAt = report.UpdatedAt
+	report.Refreshing = false
+	report.RefreshError = ""
+	s.diskUsage.report = report
+	s.diskUsage.byTitle = byTitle
+	s.diskUsage.byChapter = byChapter
+	s.diskUsage.chapterFiles = chapterFiles
+	s.diskUsage.loaded = true
+	s.diskUsage.refreshing = false
+	s.diskUsage.retryAt = time.Time{}
+	s.diskUsage.mu.Unlock()
+}
+
+func aggregateDownloadedUsage(chapterFiles map[downloadedChapterKey]model.DownloadedChapterFile, report diskUsageReport) (diskUsageReport, map[string]model.DownloadedUsage, map[string]map[string]struct{}) {
+	files := make([]model.DownloadedChapterFile, 0, len(chapterFiles))
+	for _, file := range chapterFiles {
+		files = append(files, file)
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].Path != files[j].Path {
+			return files[i].Path < files[j].Path
+		}
+		if files[i].Connector != files[j].Connector {
+			return files[i].Connector < files[j].Connector
+		}
+		if files[i].MangaID != files[j].MangaID {
+			return files[i].MangaID < files[j].MangaID
+		}
+		return files[i].TitleKey < files[j].TitleKey
+	})
+	report.DownloadedBytes = 0
+	byTitle := make(map[string]model.DownloadedUsage)
+	byChapter := make(map[string]map[string]struct{})
+	seenPaths := make(map[string]struct{}, len(files))
+	seenTitlePaths := make(map[string]map[string]struct{})
+	physicalBytesByConnector := make(map[string]int64)
+	for _, file := range files {
 		key := downloadUsageKey(file.Connector, file.MangaID)
 		usage := byTitle[key]
 		if seenTitlePaths[key] == nil {
 			seenTitlePaths[key] = make(map[string]struct{})
 		}
 		if _, found := seenTitlePaths[key][file.Path]; !found {
-			usage.Bytes += bytes
+			usage.Bytes += file.FileSizeBytes
 			seenTitlePaths[key][file.Path] = struct{}{}
 		}
 		usage.Chapters++
@@ -165,8 +304,8 @@ func (s *Server) refreshDownloadUsage() {
 		}
 		byTitle[key] = usage
 		if _, found := seenPaths[file.Path]; !found {
-			report.DownloadedBytes += bytes
-			physicalBytesByConnector[file.Connector] += bytes
+			report.DownloadedBytes += file.FileSizeBytes
+			physicalBytesByConnector[file.Connector] += file.FileSizeBytes
 			seenPaths[file.Path] = struct{}{}
 		}
 		if file.TitleKey != "" {
@@ -178,17 +317,47 @@ func (s *Server) refreshDownloadUsage() {
 	}
 	report.ByConnector = summarizeConnectorStorage(byTitle, physicalBytesByConnector)
 	report.DownloadedReady = true
-	report.UpdatedAt = time.Now().UTC()
+	return report, byTitle, byChapter
+}
+
+func (s *Server) updateDownloadedChapterUsage(item model.ExistingChapter) {
+	info, err := os.Stat(item.Path)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	file := model.DownloadedChapterFile{
+		Connector:     item.Connector,
+		MangaID:       item.MangaID,
+		TitleKey:      item.TitleKey,
+		Title:         item.Title,
+		Path:          item.Path,
+		PageCount:     item.PageCount,
+		FileSizeBytes: info.Size(),
+	}
 	s.diskUsage.mu.Lock()
+	s.diskUsage.revision++
+	if !s.diskUsage.loaded {
+		s.diskUsage.mu.Unlock()
+		return
+	}
+	if s.diskUsage.chapterFiles == nil {
+		s.diskUsage.chapterFiles = make(map[downloadedChapterKey]model.DownloadedChapterFile)
+	}
+	s.diskUsage.chapterFiles[downloadedChapterKey{file.Connector, file.MangaID, file.TitleKey}] = file
+	report, byTitle, byChapter := aggregateDownloadedUsage(s.diskUsage.chapterFiles, s.diskUsage.report)
+	report.UpdatedAt = time.Now().UTC()
+	report.Refreshing = s.diskUsage.refreshing
 	s.diskUsage.loadedAt = report.UpdatedAt
-	report.Refreshing = false
-	report.RefreshError = ""
 	s.diskUsage.report = report
 	s.diskUsage.byTitle = byTitle
 	s.diskUsage.byChapter = byChapter
-	s.diskUsage.loaded = true
-	s.diskUsage.refreshing = false
-	s.diskUsage.retryAt = time.Time{}
+	s.diskUsage.mu.Unlock()
+}
+
+func (s *Server) invalidateDownloadUsage() {
+	s.diskUsage.mu.Lock()
+	s.diskUsage.revision++
+	s.diskUsage.loadedAt = time.Time{}
 	s.diskUsage.mu.Unlock()
 }
 
