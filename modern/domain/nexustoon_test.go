@@ -16,8 +16,8 @@ func TestNexusToonListsChaptersAndReaderImages(t *testing.T) {
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/comic/elf-who-likes-to-be-humiliated/":
-			_, _ = fmt.Fprint(w, `<html><h1>Elf Who Likes To Be Humiliated</h1>
-				<div class="genres"><a href="/genre/romance/">Romance</a><a href="/genre/drama/">Drama</a></div>
+			_, _ = fmt.Fprint(w, `<html><div><h1>Elf Who Likes To Be Humiliated</h1>
+				<div class="flex flex-wrap"><a href="/?genre=Romance">Romance</a><a href="/?genre=Drama">Drama</a></div></div>
 				<a class="chapter-row" href="/read/elf-who-likes-to-be-humiliated/chapter-92.5/" data-slug="chapter-92.5" data-num="92.5"><span class="truncate">Chapter 92.5</span></a>
 				<a class="chapter-row" href="/read/elf-who-likes-to-be-humiliated/chapter-1/" data-slug="chapter-1" data-num="1"><span class="truncate">Chapter 1</span></a></html>`)
 		case "/read/elf-who-likes-to-be-humiliated/chapter-1/":

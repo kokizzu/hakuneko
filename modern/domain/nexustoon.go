@@ -41,6 +41,41 @@ func nexusToonAuthorNames(author json.RawMessage) []string {
 	return names
 }
 
+func nexusToonMetadataFromHTML(doc *html.Node, fallbackTitle string) (string, []string) {
+	title, tags := mangaMetadataFromHTML(doc, fallbackTitle)
+	var heading *html.Node
+	walk(doc, func(node *html.Node) {
+		if heading == nil && node.Type == html.ElementNode && node.DataAtom == atom.H1 {
+			heading = node
+		}
+	})
+	if heading == nil {
+		return title, tags
+	}
+	var genreTags []string
+	for sibling := heading.NextSibling; sibling != nil; sibling = sibling.NextSibling {
+		if sibling.Type != html.ElementNode {
+			continue
+		}
+		if sibling.DataAtom == atom.Div {
+			walk(sibling, func(node *html.Node) {
+				if node.Type != html.ElementNode || node.DataAtom != atom.A {
+					return
+				}
+				parsed, err := url.Parse(attribute(node, "href"))
+				if err != nil || parsed.Query().Get("genre") == "" {
+					return
+				}
+				if tag := strings.TrimSpace(cleanText(node)); plausibleMangaTag(tag) {
+					genreTags = append(genreTags, tag)
+				}
+			})
+		}
+		break
+	}
+	return title, mergeTags(tags, genreTags)
+}
+
 func nexusToonChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
 	mangaURL, err := siteURL(base, bookmark.MangaID)
 	if err != nil {
@@ -83,7 +118,7 @@ func nexusToonChapters(ctx context.Context, client *http.Client, base string, bo
 	if len(chapters) == 0 {
 		return nil, errors.New("NexusToon series page contains no chapter links")
 	}
-	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	title, tags := nexusToonMetadataFromHTML(doc, bookmark.Title)
 	attachMangaMetadata(chapters, title, tags)
 	return chapters, nil
 }
