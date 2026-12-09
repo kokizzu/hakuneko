@@ -143,6 +143,10 @@ func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 			name: "Mgeko", kind: "mangaraw", path: "/search/", queryKey: "search", queryValue: "Alpha Story",
 			html: `<div><a href="/manga/alpha-story/" title="Alpha Story"><img alt="Alpha Story"></a><a href="/manga/alpha-story/">Alpha Story</a></div>`,
 		},
+		{
+			name: "Webtoon", kind: "webtoon", path: "/en/search", queryKey: "keyword", queryValue: "Alpha Story",
+			html: `<li><a class="link _card_item" href="/en/action/alpha-story/list?title_no=123"><div class="info_text"><strong class="title">Alpha Story</strong></div></a></li>`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -163,6 +167,9 @@ func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 			if len(got) != 1 || got[0].Title != "Alpha Story" || got[0].URL == "" || got[0].ID != got[0].URL {
 				t.Fatalf("catalog results = %+v, want one title page", got)
 			}
+			if test.kind == "webtoon" && got[0].URL != server.URL+"/en/action/alpha-story/list?title_no=123" {
+				t.Fatalf("Webtoon result URL = %q, want title_no query preserved", got[0].URL)
+			}
 		})
 	}
 }
@@ -175,7 +182,7 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "mangafreak", "mangaraw", "komiku"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "mangafreak", "mangaraw", "komiku", "webtoon"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}

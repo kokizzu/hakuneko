@@ -30,7 +30,7 @@ func supportsCatalogSearch(connector Connector) bool {
 	switch source := connector.(type) {
 	case siteConnector:
 		switch source.kind {
-		case "wordpress", "mangahere", "mangatown", "mangakatana", "xcomic", "mangafreak", "mangaraw", "komiku":
+		case "wordpress", "mangahere", "mangatown", "mangakatana", "xcomic", "mangafreak", "mangaraw", "komiku", "webtoon":
 			return true
 		default:
 			return false
@@ -132,6 +132,9 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	case "komiku":
 		params.Set("s", query)
 		params.Set("post_type", "manga")
+	case "webtoon":
+		searchURL.Path = "/en/search"
+		params.Set("keyword", query)
 	case "mangahere", "mangatown":
 		searchURL.Path = "/search"
 		params.Set("name", query)
@@ -218,12 +221,27 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 			return
 		}
 		parsed.Fragment = ""
-		parsed.RawQuery = ""
+		if c.kind == "webtoon" {
+			titleNo := parsed.Query().Get("title_no")
+			if titleNo == "" {
+				return
+			}
+			parsed.RawQuery = url.Values{"title_no": {titleNo}}.Encode()
+		} else {
+			parsed.RawQuery = ""
+		}
 		canonicalURL := parsed.String()
 		if _, duplicate := seen[canonicalURL]; duplicate {
 			return
 		}
 		title := strings.TrimSpace(cleanText(node))
+		if c.kind == "webtoon" {
+			if titleNode := descendant(node, func(child *html.Node) bool {
+				return child.Type == html.ElementNode && hasClass(child, "title")
+			}); titleNode != nil {
+				title = strings.TrimSpace(cleanText(titleNode))
+			}
+		}
 		if title == "" {
 			title = strings.TrimSpace(attribute(node, "title"))
 		}
@@ -263,6 +281,8 @@ func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
 		return descendant(node, func(child *html.Node) bool {
 			return child.Type == html.ElementNode && child.DataAtom == atom.H3
 		}) != nil && strings.HasPrefix(strings.ToLower(path), "/manga/")
+	case "webtoon":
+		return hasClass(node, "_card_item") && strings.HasSuffix(strings.ToLower(path), "/list")
 	default:
 		return false
 	}
