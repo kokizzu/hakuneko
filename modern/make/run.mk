@@ -12,7 +12,7 @@ web-restart: build
 web-check: build
 	HAKUNEKO_AUTO_SCAN=false HAKUNEKO_ADDR=127.0.0.1:41877 sh ./scripts/run-web.sh
 
-.PHONY: user-service-plan user-service-check user-service-stage user-service-install user-service-verify user-service-status
+.PHONY: user-service-plan user-service-check user-service-stage user-service-install user-service-install-backend user-service-verify user-service-status
 user-service-plan:
 	sh ./scripts/user-service.sh plan
 
@@ -25,6 +25,10 @@ user-service-stage: build
 	sh ./scripts/user-service.sh stage
 
 user-service-install: user-service-stage
+	sh ./scripts/user-service.sh activate
+
+user-service-install-backend: go-build
+	sh ./scripts/user-service.sh stage
 	sh ./scripts/user-service.sh activate
 
 user-service-verify:
