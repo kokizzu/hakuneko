@@ -919,6 +919,20 @@ func mangaTownPages(ctx context.Context, client *http.Client, base, chapterURL s
 			}
 		})
 	}
+	if len(result) == 0 {
+		walk(doc, func(node *html.Node) {
+			if node.Type != html.ElementNode || node.DataAtom != atom.Img || !hasClass(node, "image") {
+				return
+			}
+			src := firstAttribute(node, "src", "data-src", "data-original")
+			if src == "" {
+				return
+			}
+			if absolute, err := siteURL(chapterURL, strings.Replace(src, "hakuneko://", "https://", 1)); err == nil {
+				result = append(result, Page{URL: absolute, Referer: base})
+			}
+		})
+	}
 	return uniquePages(result), nil
 }
 

@@ -94,3 +94,33 @@ func TestKissMangaInLoadsWordPressChaptersWithSessionCookie(t *testing.T) {
 		t.Fatalf("chapters = %+v, want the site's single English chapter", chapters)
 	}
 }
+
+func TestMangaTownLoadsInlineChapterImages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/manga/example/c001/" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `<html><body><div class="manga_read"><img class="image" src="/store/page-1.jpg" alt="Example Chapter 1 Page 1"><img class="image" src="/store/page-2.jpg" alt="Example Chapter 1 Page 2"></div></body></html>`)
+	}))
+	defer server.Close()
+
+	chapterURL := server.URL + "/manga/example/c001/"
+	pages, err := mangaTownPages(context.Background(), server.Client(), server.URL, chapterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 2 {
+		t.Fatalf("pages = %+v, want both inline page images", pages)
+	}
+	wantURLs := []string{server.URL + "/store/page-1.jpg", server.URL + "/store/page-2.jpg"}
+	for i, page := range pages {
+		wantURL := wantURLs[i]
+		if page.URL != wantURL {
+			t.Errorf("page %d URL = %q, want %q", i+1, page.URL, wantURL)
+		}
+		if page.Referer != server.URL {
+			t.Errorf("page %d referer = %q, want %q", i+1, page.Referer, server.URL)
+		}
+	}
+}
