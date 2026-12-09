@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -13,10 +14,31 @@ import (
 )
 
 type nexusToonComic struct {
-	Slug      string   `json:"slug"`
-	Title     string   `json:"title"`
-	AltTitles []string `json:"altTitles"`
-	Author    string   `json:"author"`
+	Slug      string          `json:"slug"`
+	Title     string          `json:"title"`
+	AltTitles []string        `json:"altTitles"`
+	Author    json.RawMessage `json:"author"`
+}
+
+func nexusToonAuthorNames(author json.RawMessage) []string {
+	var single string
+	if err := json.Unmarshal(author, &single); err == nil {
+		if strings.TrimSpace(single) == "" {
+			return nil
+		}
+		return []string{single}
+	}
+	var multiple []string
+	if err := json.Unmarshal(author, &multiple); err != nil {
+		return nil
+	}
+	names := make([]string, 0, len(multiple))
+	for _, name := range multiple {
+		if strings.TrimSpace(name) != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func nexusToonChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
@@ -98,7 +120,8 @@ func nexusToonSearchManga(ctx context.Context, client *http.Client, base, query 
 		if strings.TrimSpace(comic.Slug) == "" || strings.TrimSpace(comic.Title) == "" {
 			continue
 		}
-		searchFields := append([]string{comic.Title, comic.Author}, comic.AltTitles...)
+		searchFields := append([]string{comic.Title}, comic.AltTitles...)
+		searchFields = append(searchFields, nexusToonAuthorNames(comic.Author)...)
 		searchText := strings.ToLower(strings.Join(searchFields, " "))
 		matched := true
 		for _, term := range terms {

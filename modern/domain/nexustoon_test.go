@@ -75,7 +75,7 @@ func TestNexusToonCatalogSearchMatchesTitleAndAlternateNames(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprint(w, `[
-			{"slug":"elf-who-likes-to-be-humiliated","title":"Elf Who Likes To Be Humiliated","altTitles":["Revile Elf"],"author":"Sa-Yook Siljang"},
+			{"slug":"elf-who-likes-to-be-humiliated","title":"Elf Who Likes To Be Humiliated","altTitles":["Revile Elf"],"author":["Sa-Yook Siljang","Translator"]},
 			{"slug":"another-series","title":"Another Series","altTitles":[],"author":"Elsewhere"}
 		]`)
 	}))
@@ -91,5 +91,12 @@ func TestNexusToonCatalogSearchMatchesTitleAndAlternateNames(t *testing.T) {
 	}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("catalog results = %+v, want %+v", got, want)
+	}
+	authorMatches, err := connector.SearchManga(context.Background(), server.Client(), "siljang")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(authorMatches) != 1 || authorMatches[0].Title != "Elf Who Likes To Be Humiliated" {
+		t.Fatalf("author search results = %+v, want the matching series", authorMatches)
 	}
 }
