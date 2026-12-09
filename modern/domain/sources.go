@@ -101,6 +101,8 @@ func sourceDisplayName(id string) string {
 		return "KOMA Scans"
 	case "mangahere":
 		return "MangaHere"
+	case "mangapill":
+		return "MangaPill"
 	case "mangakakalot":
 		return "MangaKakalot"
 	case "mangakakalotfun":
@@ -256,6 +258,8 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 		canonicalize = host == "roliascan.com"
 	case "mangakakalot":
 		canonicalize = host == "mangakakalots.com"
+	case "mangapill":
+		canonicalize = strings.HasPrefix(strings.ToLower(requested.Hostname()), "www.")
 	case "webtoon":
 		canonicalize = host == "usw.webtoons.com" || host == "usw-m.webtoons.com" || host == "m.webtoons.com"
 	}

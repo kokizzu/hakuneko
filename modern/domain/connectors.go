@@ -64,6 +64,7 @@ func NewConnectors() map[string]Connector {
 		"mangahasu":            siteConnector{id: "mangahasu", base: "https://mangahasu.me", kind: "mangahasu", defaultLanguage: "en"},
 		"manganel":             siteConnector{id: "manganel", base: "https://www.manganato.gg", kind: "manganel", defaultLanguage: "en"},
 		"mangabat":             siteConnector{id: "mangabat", base: "https://www.mangabats.com", kind: "mangabat", defaultLanguage: "en"},
+		"mangapill":            siteConnector{id: "mangapill", base: "https://mangapill.com", kind: "mangapill", defaultLanguage: "en"},
 		"mangakakalot":         siteConnector{id: "mangakakalot", base: "https://www.mangakakalot.gg", kind: "manganel", defaultLanguage: "en"},
 		"komascans":            siteConnector{id: "komascans", base: "https://komascans.com", kind: "komascans", defaultLanguage: "en"},
 		"isekaiscan":           siteConnector{id: "isekaiscan", base: "https://isekaiscan.to", kind: "wordpress", defaultLanguage: "en"},
@@ -176,6 +177,9 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		switch c.kind {
 		case "mangahere":
 			parentMatch = hasAncestorID(node, "chapterlist")
+		case "mangapill":
+			href, parseErr := url.Parse(attribute(node, "href"))
+			parentMatch = parseErr == nil && strings.HasPrefix(href.Path, "/chapters/")
 		case "mangahasu":
 			parentMatch = hasAncestorClass(node, "list-chapter")
 		case "manganel":
@@ -279,6 +283,10 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 	case "mangabat":
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
 			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasAncestorClass(node, "container-chapter-reader")
+		})
+	case "mangapill":
+		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
+			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasClass(node, "js-page")
 		})
 	case "nexustoon":
 		return nexusToonPages(ctx, client, chapter.ID)
