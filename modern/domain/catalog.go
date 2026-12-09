@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"sort"
 	"strings"
@@ -30,7 +31,7 @@ func supportsCatalogSearch(connector Connector) bool {
 	switch source := connector.(type) {
 	case siteConnector:
 		switch source.kind {
-		case "wordpress", "mangahere", "mangatown", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon":
+		case "wordpress", "mangahere", "mangatown", "mangabat", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon":
 			return true
 		case "mangastream":
 			return source.id == "komikindo" || source.id == "komikindoid"
@@ -125,6 +126,26 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	if c.kind == "komascans" {
 		return c.searchKomaScans(ctx, client, query)
 	}
+	referer := c.base
+	if c.kind == "mangabat" {
+		if client == nil {
+			client = &http.Client{}
+		}
+		sessionClient := *client
+		if sessionClient.Jar == nil {
+			jar, err := cookiejar.New(nil)
+			if err != nil {
+				return nil, err
+			}
+			sessionClient.Jar = jar
+		}
+		client = &sessionClient
+		homeURL := strings.TrimRight(c.base, "/") + "/"
+		if _, err := fetchHTML(ctx, client, homeURL, homeURL); err != nil {
+			return nil, err
+		}
+		referer = homeURL
+	}
 	searchURL, err := url.Parse(c.base)
 	if err != nil {
 		return nil, err
@@ -145,6 +166,14 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 		params.Set("keyword", query)
 	case "mangastream":
 		params.Set("s", query)
+	case "mangabat":
+		rawPath := "/search/story/" + url.PathEscape(query)
+		decodedPath, pathErr := url.PathUnescape(rawPath)
+		if pathErr != nil {
+			return nil, pathErr
+		}
+		searchURL.Path = decodedPath
+		searchURL.RawPath = rawPath
 	case "mangahere", "mangatown":
 		searchURL.Path = "/search"
 		params.Set("name", query)
@@ -166,7 +195,7 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 		params.Set("search", query)
 	}
 	searchURL.RawQuery = params.Encode()
-	doc, err := fetchHTML(ctx, client, searchURL.String(), c.base)
+	doc, err := fetchHTML(ctx, client, searchURL.String(), referer)
 	if err != nil {
 		return nil, err
 	}
@@ -342,6 +371,8 @@ func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
 		return hasAncestorClass(node, "title") && hasAncestorClass(node, "manga_pic_list") && strings.HasPrefix(path, "/manga/")
 	case "mangakatana":
 		return hasAncestorName(node, "h3") && strings.HasPrefix(path, "/manga/")
+	case "mangabat":
+		return hasAncestorClass(node, "story_name") && strings.HasPrefix(path, "/manga/")
 	case "xcomic":
 		return strings.HasPrefix(path, "/title/")
 	case "xoxocomic":

@@ -97,7 +97,7 @@ func TestSourceDirectoryAndMangaURLImportEndpoints(t *testing.T) {
 		t.Fatalf("unsynced catalog response = %+v", catalog)
 	}
 
-	syncBody := `{"connector":"mangabat","query":"sample"}`
+	syncBody := `{"connector":"nhentai","query":"sample"}`
 	syncRequest := httptest.NewRequest("POST", "/api/catalog/sync", strings.NewReader(syncBody))
 	syncRequest.Header.Set("Content-Type", "application/json")
 	syncResponse, err := app.Test(syncRequest)

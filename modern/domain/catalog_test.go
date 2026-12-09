@@ -150,6 +150,49 @@ func TestKomaScansCatalogSearchUsesJSONAPIAndOnlySeriesLinks(t *testing.T) {
 	}
 }
 
+func TestMangaBatCatalogSearchEstablishesSessionAndReturnsSearchTitleLinks(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			http.SetCookie(w, &http.Cookie{Name: "manga_session", Value: "ready", Path: "/"})
+			_, _ = fmt.Fprint(w, `<html><body>home</body></html>`)
+		case "/search/story/Alpha Story":
+			if cookie, err := r.Cookie("manga_session"); err != nil || cookie.Value != "ready" {
+				t.Errorf("search session cookie = %v, want manga_session=ready", err)
+				http.Error(w, "session cookie missing", http.StatusForbidden)
+				return
+			}
+			if r.Header.Get("Referer") != server.URL+"/" {
+				t.Errorf("search Referer = %q, want %q", r.Header.Get("Referer"), server.URL+"/")
+				http.Error(w, "referer missing", http.StatusForbidden)
+				return
+			}
+			_, _ = fmt.Fprint(w, `<html><body>
+				<div class="slide-caption"><h3><a href="/manga/latest">Latest title</a></h3></div>
+				<div class="panel_story_list">
+				  <div class="story_item"><h3 class="story_name"><a href="/manga/alpha-story">Alpha Story</a></h3><a href="/manga/alpha-story/chapter-1">Chapter 1</a></div>
+				  <div class="story_item"><h3 class="story_name"><a href="https://outside.example/manga/alpha">Offsite</a></h3></div>
+				</div>
+			</body></html>`)
+		default:
+			t.Errorf("unexpected MangaBat request path %q", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "mangabat", base: server.URL, kind: "mangabat", defaultLanguage: "en"}
+	got, err := connector.SearchManga(context.Background(), server.Client(), " Alpha Story ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{{ID: server.URL + "/manga/alpha-story", Title: "Alpha Story", URL: server.URL + "/manga/alpha-story"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog results = %+v, want %+v", got, want)
+	}
+}
+
 func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -233,7 +276,7 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}
