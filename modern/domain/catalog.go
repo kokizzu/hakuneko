@@ -30,7 +30,7 @@ func supportsCatalogSearch(connector Connector) bool {
 	switch source := connector.(type) {
 	case siteConnector:
 		switch source.kind {
-		case "wordpress", "mangahere", "mangatown", "mangakatana", "xcomic", "mangafreak", "mangaraw":
+		case "wordpress", "mangahere", "mangatown", "mangakatana", "xcomic", "mangafreak", "mangaraw", "komiku":
 			return true
 		default:
 			return false
@@ -129,6 +129,9 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	case "wordpress":
 		params.Set("s", query)
 		params.Set("post_type", "wp-manga")
+	case "komiku":
+		params.Set("s", query)
+		params.Set("post_type", "manga")
 	case "mangahere", "mangatown":
 		searchURL.Path = "/search"
 		params.Set("name", query)
@@ -158,6 +161,43 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	baseURL, err := url.Parse(c.base)
 	if err != nil {
 		return nil, err
+	}
+	if c.kind == "komiku" {
+		searchBase, parseErr := url.Parse(searchURL.String())
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		resultsURL := ""
+		walk(doc, func(node *html.Node) {
+			if resultsURL != "" || node.Type != html.ElementNode {
+				return
+			}
+			address := attribute(node, "hx-get")
+			endpoint, endpointErr := url.Parse(address)
+			if address == "" || endpointErr != nil {
+				return
+			}
+			endpoint = searchBase.ResolveReference(endpoint)
+			query := endpoint.Query()
+			if query.Get("s") != "" && query.Get("post_type") == "manga" {
+				resultsURL = endpoint.String()
+			}
+		})
+		if resultsURL == "" {
+			return nil, errors.New("Komiku search page did not expose its result endpoint")
+		}
+		endpoint, parseErr := url.Parse(resultsURL)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		endpointHost := strings.ToLower(endpoint.Hostname())
+		if endpointHost != "api.komiku.org" && !sourceHostMatches(c.id, baseURL.Hostname(), endpointHost) {
+			return nil, fmt.Errorf("Komiku search endpoint uses unexpected host %q", endpointHost)
+		}
+		doc, err = fetchHTML(ctx, client, endpoint.String(), searchURL.String())
+		if err != nil {
+			return nil, err
+		}
 	}
 	items := make([]CatalogManga, 0)
 	seen := make(map[string]struct{})
@@ -219,6 +259,10 @@ func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
 		return strings.HasPrefix(strings.ToLower(path), "/manga/")
 	case "mangaraw":
 		return strings.HasPrefix(strings.ToLower(path), "/manga/")
+	case "komiku":
+		return descendant(node, func(child *html.Node) bool {
+			return child.Type == html.ElementNode && child.DataAtom == atom.H3
+		}) != nil && strings.HasPrefix(strings.ToLower(path), "/manga/")
 	default:
 		return false
 	}

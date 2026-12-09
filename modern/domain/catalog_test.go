@@ -78,6 +78,38 @@ func TestWordPressCatalogSearchReturnsTitlePagesOnly(t *testing.T) {
 	}
 }
 
+func TestKomikuCatalogSearchFollowsDeferredResultsEndpoint(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/":
+			if r.URL.Query().Get("s") != "Alpha Story" || r.URL.Query().Get("post_type") != "manga" {
+				t.Errorf("search request = %s, want Komiku manga search", r.URL.String())
+			}
+			_, _ = fmt.Fprintf(w, `<span hx-get="%s/active?format=html"></span><span hx-get="%s/results?s=Alpha+Story&amp;post_type=manga"></span>`, server.URL, server.URL)
+		case "/results":
+			if r.URL.Query().Get("s") != "Alpha Story" || r.URL.Query().Get("post_type") != "manga" {
+				t.Errorf("deferred results request = %s, want Komiku result query", r.URL.String())
+			}
+			_, _ = fmt.Fprint(w, `<div class="kan"><a href="/manga/alpha/"><h3>Alpha Story</h3></a><a href="/alpha-chapter-1/">Chapter 1</a></div>`)
+		default:
+			t.Errorf("unexpected Komiku request path %q", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "komiku", base: server.URL, kind: "komiku", defaultLanguage: "id"}
+	got, err := connector.SearchManga(context.Background(), server.Client(), "Alpha Story")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{{ID: server.URL + "/manga/alpha/", Title: "Alpha Story", URL: server.URL + "/manga/alpha/"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog results = %+v, want %+v", got, want)
+	}
+}
+
 func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -143,15 +175,12 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "mangafreak", "mangaraw"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "mangafreak", "mangaraw", "komiku"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}
 	}
-	if searchable["komiku"] {
-		t.Fatal("Komiku should not advertise a catalog search adapter that is not implemented")
-	}
-	if _, err := SearchMangaCatalog(context.Background(), "komiku", "title"); err == nil {
-		t.Fatal("SearchMangaCatalog(komiku) should report that it is unsupported")
+	if !searchable["komiku"] {
+		t.Fatal("Komiku should advertise its catalog search adapter")
 	}
 }
