@@ -370,7 +370,7 @@ func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
 	case "mangatown":
 		return hasAncestorClass(node, "title") && hasAncestorClass(node, "manga_pic_list") && strings.HasPrefix(path, "/manga/")
 	case "mangakatana":
-		return hasAncestorName(node, "h3") && strings.HasPrefix(path, "/manga/")
+		return hasAncestorName(node, "h3") && hasAncestorID(node, "book_list") && strings.HasPrefix(path, "/manga/")
 	case "mangabat":
 		return hasAncestorClass(node, "story_name") && strings.HasPrefix(path, "/manga/")
 	case "xcomic":
