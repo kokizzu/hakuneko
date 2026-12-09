@@ -30,7 +30,7 @@ func supportsCatalogSearch(connector Connector) bool {
 	switch source := connector.(type) {
 	case siteConnector:
 		switch source.kind {
-		case "wordpress", "mangahere", "mangatown", "mangakatana", "xcomic", "xoxocomic", "mangafreak", "mangaraw", "komiku", "webtoon":
+		case "wordpress", "mangahere", "mangatown", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon":
 			return true
 		case "mangastream":
 			return source.id == "komikindo" || source.id == "komikindoid"
@@ -121,6 +121,9 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, errors.New("catalog search query is empty")
+	}
+	if c.kind == "komascans" {
+		return c.searchKomaScans(ctx, client, query)
 	}
 	searchURL, err := url.Parse(c.base)
 	if err != nil {
@@ -258,6 +261,67 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 		seen[canonicalURL] = struct{}{}
 		items = append(items, CatalogManga{ID: canonicalURL, Title: title, URL: canonicalURL})
 	})
+	sort.Slice(items, func(i, j int) bool {
+		left, right := strings.ToLower(items[i].Title), strings.ToLower(items[j].Title)
+		if left == right {
+			return items[i].ID < items[j].ID
+		}
+		return left < right
+	})
+	return items, nil
+}
+
+func (c siteConnector) searchKomaScans(ctx context.Context, client *http.Client, query string) ([]CatalogManga, error) {
+	searchURL, err := url.Parse(c.base)
+	if err != nil {
+		return nil, err
+	}
+	searchURL.Path = "/api/search/series"
+	locale := strings.ToLower(strings.TrimSpace(c.defaultLanguage))
+	if locale == "" || locale == "multi" {
+		locale = "en"
+	}
+	params := searchURL.Query()
+	params.Set("q", query)
+	params.Set("locale", locale)
+	searchURL.RawQuery = params.Encode()
+	var response struct {
+		Items []struct {
+			Title string `json:"title"`
+			Href  string `json:"href"`
+		} `json:"items"`
+	}
+	if err := fetchJSON(ctx, client, searchURL.String(), c.base, &response); err != nil {
+		return nil, fmt.Errorf("KomaScans catalog search: %w", err)
+	}
+	baseURL, err := url.Parse(c.base)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]CatalogManga, 0, len(response.Items))
+	seen := make(map[string]struct{}, len(response.Items))
+	wantPathPrefix := "/" + locale + "/series/"
+	for _, result := range response.Items {
+		if strings.TrimSpace(result.Title) == "" || strings.TrimSpace(result.Href) == "" {
+			continue
+		}
+		absolute, resolveErr := siteURL(c.base, result.Href)
+		if resolveErr != nil {
+			continue
+		}
+		parsed, parseErr := url.Parse(absolute)
+		if parseErr != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || !sourceHostMatches(c.id, baseURL.Hostname(), parsed.Hostname()) || !strings.HasPrefix(parsed.Path, wantPathPrefix) {
+			continue
+		}
+		parsed.RawQuery = ""
+		parsed.Fragment = ""
+		canonicalURL := parsed.String()
+		if _, duplicate := seen[canonicalURL]; duplicate {
+			continue
+		}
+		seen[canonicalURL] = struct{}{}
+		items = append(items, CatalogManga{ID: canonicalURL, Title: strings.TrimSpace(result.Title), URL: canonicalURL})
+	}
 	sort.Slice(items, func(i, j int) bool {
 		left, right := strings.ToLower(items[i].Title), strings.ToLower(items[j].Title)
 		if left == right {

@@ -129,6 +129,27 @@ func TestKomikIndoMirrorResultCanonicalizesToIndexedHost(t *testing.T) {
 	}
 }
 
+func TestKomaScansCatalogSearchUsesJSONAPIAndOnlySeriesLinks(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/search/series" || r.URL.Query().Get("q") != "Alpha Story" || r.URL.Query().Get("locale") != "en" {
+			t.Errorf("search request = %s, want /api/search/series?q=Alpha+Story&locale=en", r.URL.String())
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"items":[{"slug":"alpha-story","title":"Alpha Story","href":"/en/series/alpha-story"},{"slug":"offsite","title":"Offsite","href":"https://example.org/en/series/offsite"},{"slug":"chapter","title":"Chapter","href":"/en/read/alpha-story/chapter-1"}]}`)
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "komascans", base: server.URL, kind: "komascans", defaultLanguage: "en"}
+	got, err := connector.SearchManga(context.Background(), server.Client(), " Alpha Story ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{{ID: server.URL + "/en/series/alpha-story", Title: "Alpha Story", URL: server.URL + "/en/series/alpha-story"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog results = %+v, want %+v", got, want)
+	}
+}
+
 func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -212,7 +233,7 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}
