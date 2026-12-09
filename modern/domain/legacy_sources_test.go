@@ -48,7 +48,7 @@ func TestMangaKatanaCurrentSiteLoadsAllChapterBatchesAndReaderImages(t *testing.
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/manga/infinite-leveling-murim":
-			_, _ = fmt.Fprint(w, `<html><h1>Infinite Leveling: Murim</h1><div class="genres-content"><a href="/genre/action">Action</a></div><section id="chapterlist" class="panel-manga-chapter m-list" data-chapters-url="/manga/infinite-leveling-murim/chapters"><ul class="chapter-list-item" data-code="EN" data-offset="1" data-total="2" data-has-more="true"><li><a class="chapter-name" href="/read/infinite-leveling-murim/en/chapter-2">Chapter 2</a></li></ul></section></html>`)
+			_, _ = fmt.Fprint(w, `<html><head><script type="application/ld+json">{"@type":"Book","name":"Infinite Leveling: Murim","genre":["Action","Shounen","Fantasy","Adventure","Martial Arts","Comedy","Historical"]}</script></head><body><nav><a href="/genre/action">Action</a><a href="/genre/animals">Animals</a></nav><h1>Infinite Leveling: Murim</h1><div class="genres-content"><a href="/genre/action">Action</a></div><section id="chapterlist" class="panel-manga-chapter m-list" data-chapters-url="/manga/infinite-leveling-murim/chapters"><ul class="chapter-list-item" data-code="EN" data-offset="1" data-total="2" data-has-more="true"><li><a class="chapter-name" href="/read/infinite-leveling-murim/en/chapter-2">Chapter 2</a></li></ul></section></body></html>`)
 		case "/manga/infinite-leveling-murim/chapters":
 			if r.URL.Query().Get("lang") != "EN" || r.URL.Query().Get("offset") != "1" {
 				t.Errorf("chapter batch query = %v, want lang=EN offset=1", r.URL.Query())
@@ -74,7 +74,8 @@ func TestMangaKatanaCurrentSiteLoadsAllChapterBatchesAndReaderImages(t *testing.
 	if len(chapters) != 2 || chapters[0].Title != "Chapter 2" || chapters[1].Title != "Chapter 1" {
 		t.Fatalf("chapters = %+v, want both initial and paginated chapters", chapters)
 	}
-	if chapters[0].Language != "en" || chapters[0].MangaTitle != "Infinite Leveling: Murim" || len(chapters[0].MangaTags) != 1 || chapters[0].MangaTags[0] != "Action" {
+	wantTags := []string{"Action", "Adventure", "Comedy", "Fantasy", "Historical", "Martial Arts", "Shounen"}
+	if chapters[0].Language != "en" || chapters[0].MangaTitle != "Infinite Leveling: Murim" || strings.Join(chapters[0].MangaTags, ",") != strings.Join(wantTags, ",") {
 		t.Fatalf("chapter metadata = %+v, want English chapter and manga title", chapters[0])
 	}
 

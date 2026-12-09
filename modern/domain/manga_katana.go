@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -148,9 +149,39 @@ func mangaKatanaChapters(ctx context.Context, client *http.Client, base string, 
 			return nil, fmt.Errorf("MangaKatana %s chapter list returned %d of %d chapters", language, actual, expected)
 		}
 	}
-	title, tags := mangaMetadataFromHTML(doc, bookmark.Title)
+	title, tags := mangaKatanaMetadataFromHTML(doc, bookmark.Title)
 	attachMangaMetadata(chapters, title, tags)
 	return chapters, nil
+}
+
+func mangaKatanaMetadataFromHTML(doc *html.Node, fallbackTitle string) (string, []string) {
+	title, tags := mangaMetadataFromHTML(doc, fallbackTitle)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Script || !strings.EqualFold(attribute(node, "type"), "application/ld+json") {
+			return
+		}
+		var metadata struct {
+			Type  string          `json:"@type"`
+			Name  string          `json:"name"`
+			Genre json.RawMessage `json:"genre"`
+		}
+		if json.Unmarshal([]byte(cleanText(node)), &metadata) != nil || !strings.EqualFold(metadata.Type, "Book") {
+			return
+		}
+		if value := strings.TrimSpace(metadata.Name); value != "" {
+			title = value
+		}
+		var genre string
+		if json.Unmarshal(metadata.Genre, &genre) == nil {
+			tags = mergeTags(strings.Split(genre, ","))
+			return
+		}
+		var genres []string
+		if json.Unmarshal(metadata.Genre, &genres) == nil && len(genres) > 0 {
+			tags = mergeTags(genres)
+		}
+	})
+	return title, tags
 }
 
 func mangaKatanaChapterLinks(doc *html.Node, baseURL, fallbackLanguage, mangaTitle string) []Chapter {
