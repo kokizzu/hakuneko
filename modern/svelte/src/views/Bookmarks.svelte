@@ -538,12 +538,12 @@
   </details>
 
   <details class="card mangaCatalog">
-    <summary>Search and sync source catalogs</summary>
-    <p class="smallMuted">Select multiple indexed sources at once. Only sites with a verified search adapter can be searched; the rest stay visible but disabled. Search results are cached in SQLite per source and query. Catalog search is available for {searchableCatalogSources.length} of {availableSources.length} indexed sources.</p>
+    <summary>Search and sync multiple manga site catalogs</summary>
+    <p class="smallMuted">Choose one or more of the {availableSources.length} indexed sites. Select all searchable to search every site with a verified adapter; sites without an adapter stay visible but disabled. Results are cached in SQLite per site and query. Search is available for {searchableCatalogSources.length} indexed sites.</p>
     <div class="catalogSourceHeading">
       <strong>Catalog sources</strong>
       <div>
-        <button class="quietButton" type="button" on:click={selectSearchableCatalogSources} disabled={!searchableCatalogSources.length}>Select searchable</button>
+        <button class="quietButton" type="button" on:click={selectSearchableCatalogSources} disabled={!searchableCatalogSources.length}>Select all searchable ({searchableCatalogSources.length})</button>
         <button class="quietButton" type="button" on:click={clearCatalogSources} disabled={!selectedCatalogSources.length}>Clear</button>
       </div>
     </div>

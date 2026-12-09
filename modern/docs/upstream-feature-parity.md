@@ -15,7 +15,7 @@ This Go/Svelte app is compared with the [upstream interface guide](https://hakun
 
 ## Not yet ported
 
-- Catalog search is available for 36 of the 60 registered connectors. The UI supports selecting multiple searchable sources, caches results in SQLite by source and query, and syncs each selected catalog. The other 24 indexed sources remain unavailable in catalog search until their search adapters are implemented and verified.
+- Catalog search is available for 37 of the 61 registered connectors. The UI supports selecting multiple searchable sources, caches results in SQLite by source and query, and syncs each selected catalog. The other 24 indexed sources remain visible but unavailable in catalog search until their search adapters are implemented and verified.
 - The separate offline-folder source browser. Existing downloads are indexed and shown under their matching bookmarks, but unbookmarked folders are not browsable as a source.
 - Connector-specific login/settings and interactive browser verification for CAPTCHA or other site challenges.
 - Anime episode discovery, video streaming, and anime downloads.
@@ -24,14 +24,14 @@ This Go/Svelte app is compared with the [upstream interface guide](https://hakun
 These gaps require connector and media workflows beyond the current manga chapter scanner. They are listed explicitly so the README does not imply full upstream parity.
 ## Newly covered source workflow
 
-The Go app now exposes all 60 registered manga connectors in a searchable source directory, filters sources by tags, opens source websites, and accepts pasted manga URLs for bookmark import. Catalog search supports selecting multiple indexed sites at once. Results are cached in SQLite per source and query, and explicit sync reports each source's outcome. Verified live-search adapters currently cover 36 connectors; the other 24 are visible but disabled until their search formats are verified.
+The Go app now exposes all 61 registered manga connectors in a searchable source directory, filters sources by tags, opens source websites, and accepts pasted manga URLs for bookmark import. Catalog search supports selecting multiple indexed sites at once, with a **Select all searchable (37)** action. Results are cached in SQLite per source and query, and explicit sync reports each source's outcome. Verified live-search adapters currently cover 37 connectors; the other 24 are visible but disabled until their search formats are verified.
 
 ## Remaining upstream features
 
-- The original's complete catalog of more than a thousand website connectors has not been ported; the Go rewrite currently registers 60 manga sources.
+- The original's complete catalog of more than a thousand website connectors has not been ported; the Go rewrite currently registers 61 manga sources.
 - Offline-folder browsing for manga directories that are not already indexed as downloads/bookmarks is not implemented.
 - Browser-based sign-in, CAPTCHA/Cloudflare interaction, and per-site credential settings are not implemented.
 - Anime episode catalogs, video streaming, and player controls are not implemented in this manga-focused Go app.
-- Live catalog search and cached synchronization are currently verified for 36 of the 60 registered sources; the other sources can be opened and their manga pages imported by URL but do not yet have verified search adapters.
+- Live catalog search and cached synchronization are currently verified for 37 of the 61 registered sources; the other sources can be opened and their manga pages imported by URL but do not yet have verified search adapters.
 
 These remaining gaps are described against the [upstream interface guide](https://hakuneko.download/docs/interface/).

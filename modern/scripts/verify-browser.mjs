@@ -906,18 +906,19 @@ try {
       assert.match(importReport, /invalid 1/, 'unsupported clipboard links are reported without being added');
 
       await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?catalogMultiTest=1` });
-      await waitForBody(browserSession, (body) => body.includes('Search and sync source catalogs'), 'Catalog section');
+      await waitForBody(browserSession, (body) => body.includes('Search and sync multiple manga site catalogs'), 'Catalog section');
       await browserSession.evaluate("document.querySelector('.mangaCatalog').open = true");
-      const catalogSources = await waitForBody(browserSession, (body) => body.includes('Catalog search is available for 2 of 3 indexed sources'), 'Catalog source capabilities');
-      assert.match(catalogSources, /Select multiple indexed sources at once/);
+      const catalogSources = await waitForBody(browserSession, (body) => body.includes('Search is available for 2 indexed sites'), 'Catalog source capabilities');
+      assert.match(catalogSources, /Choose one or more of the 3 indexed sites/);
+      assert.match(catalogSources, /Select all searchable \(2\)/);
       assert.equal(await browserSession.evaluate("document.querySelectorAll('.catalogSourceChoices input').length"), 3, 'all indexed sites appear in the source picker');
       assert.equal(await browserSession.evaluate("document.querySelectorAll('.catalogSourceChoices input:disabled').length"), 1, 'only the site without a verified adapter is disabled');
       assert.match(catalogSources, /Komiku/);
       await browserSession.evaluate("document.querySelectorAll('.catalogSourceHeading .quietButton')[1]?.click()");
       await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?catalogMultiTest=1` });
-      await waitForBody(browserSession, (body) => body.includes('Search and sync source catalogs'), 'Catalog section after source-selection refresh');
+      await waitForBody(browserSession, (body) => body.includes('Search and sync multiple manga site catalogs'), 'Catalog section after source-selection refresh');
       await browserSession.evaluate("document.querySelector('.mangaCatalog').open = true");
-      await waitForBody(browserSession, (body) => body.includes('Catalog search is available for 2 of 3 indexed sources'), 'Catalog source selection after refresh');
+      await waitForBody(browserSession, (body) => body.includes('Search is available for 2 indexed sites'), 'Catalog source selection after refresh');
       assert.equal(await browserSession.evaluate("document.querySelectorAll('.catalogSourceChoices input:checked').length"), 0, 'clearing the source selection persists across refresh');
       await browserSession.evaluate("document.querySelector('.catalogSourceHeading .quietButton')?.click()");
       await browserSession.evaluate(`(() => {
