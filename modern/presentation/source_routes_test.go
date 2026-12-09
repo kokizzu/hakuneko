@@ -155,3 +155,51 @@ func TestMangaURLImportAcceptsLargeBookmarkBatchWithoutStartingAScan(t *testing.
 		t.Fatalf("large import report = %+v", report)
 	}
 }
+
+func TestMangaHereURLImportDeduplicatesAbsoluteAndRelativeAliases(t *testing.T) {
+	dataDir := t.TempDir()
+	store, err := model.Open(filepath.Join(dataDir, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	scanner := domain.NewScanner(store, filepath.Join(dataDir, "downloads"), false, ".cbz")
+	app := New(store, domain.NewLibrary(store, filepath.Join(dataDir, "missing-bookmarks.json")), scanner, dataDir, "", "").App()
+	if added, err := store.AddBookmarks(context.Background(), []model.Bookmark{{
+		Connector: "mangahere", ConnectorName: "MangaHere", MangaID: "/manga/ikitemasu_ka_honda_kun/", Title: "Ikitemasu ka? Honda-kun",
+	}}); err != nil || added != 1 {
+		t.Fatalf("insert existing relative-ID MangaHere bookmark = %d, %v", added, err)
+	}
+
+	body := `{"text":"https://www.mangahere.cc/manga/ikitemasu_ka_honda_kun/ https://mangahere.cc/manga/ikitemasu_ka_honda_kun/?utm_source=catalog","scan":false}`
+	request := httptest.NewRequest("POST", "/api/bookmarks/import-urls", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("import status = %d", response.StatusCode)
+	}
+	var report struct {
+		Requested   int  `json:"requested"`
+		Recognized  int  `json:"recognized"`
+		Added       int  `json:"added"`
+		Skipped     int  `json:"skipped"`
+		ScanStarted bool `json:"scanStarted"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Requested != 2 || report.Recognized != 2 || report.Added != 0 || report.Skipped != 2 || report.ScanStarted {
+		t.Fatalf("duplicate MangaHere import report = %+v", report)
+	}
+	_, total, err := store.ListBookmarks(context.Background(), "", "mangahere", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 {
+		t.Fatalf("MangaHere bookmark count = %d; want one canonical bookmark", total)
+	}
+}

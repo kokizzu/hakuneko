@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"net/url"
+	"path"
 	"reflect"
 	"sort"
 	"strings"
@@ -156,14 +157,29 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 		}
 		parsed.Fragment = ""
 		canonicalizeSourceAlias(source.ID, base, parsed)
+		mangaID := parsed.String()
+		if source.ID == "mangahere" {
+			mangaID = canonicalMangaHereID(parsed)
+		}
 		return model.Bookmark{
 			Connector:     source.ID,
 			ConnectorName: source.Name,
-			MangaID:       parsed.String(),
+			MangaID:       mangaID,
 			Title:         title,
 		}, nil
 	}
 	return model.Bookmark{}, errors.New("no Go connector is registered for this manga URL")
+}
+
+func canonicalMangaHereID(parsed *url.URL) string {
+	mangaID := path.Clean(parsed.EscapedPath())
+	if !strings.HasPrefix(mangaID, "/") {
+		mangaID = "/" + mangaID
+	}
+	if !strings.HasSuffix(mangaID, "/") {
+		mangaID += "/"
+	}
+	return mangaID
 }
 
 func normalizeSourceHost(host string) string {

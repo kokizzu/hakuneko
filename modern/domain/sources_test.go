@@ -65,7 +65,7 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://readmanganato.com/manga/example", "manganel", "example", "https://www.manganato.gg/manga/example"},
 		{"https://komascans.com/en/series/worn-and-torn-newbie", "komascans", "worn and torn newbie", ""},
 		{"https://nhentai.net/g/529925/", "nhentai", "nHentai gallery 529925", ""},
-		{"https://www.mangahere.cc/manga/example_title/", "mangahere", "example title", ""},
+		{"https://www.mangahere.cc/manga/example_title/", "mangahere", "example title", "/manga/example_title/"},
 		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed", ""},
 		{"https://mangahub.io/manga/a-title", "mangakakalotfun", "a title", ""},
 		{"https://mangakatana.one/manga/infinite-leveling-murim", "mangakatana", "infinite leveling murim", ""},
@@ -90,6 +90,23 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 				t.Fatalf("bookmark = %+v; want connector=%q title=%q url=%q", bookmark, test.connector, test.title, wantMangaID)
 			}
 		})
+	}
+}
+
+func TestBookmarkFromMangaHereURLsUseCanonicalPathID(t *testing.T) {
+	const wantID = "/manga/ikitemasu_ka_honda_kun/"
+	for _, input := range []string{
+		"https://www.mangahere.cc/manga/ikitemasu_ka_honda_kun/",
+		"https://mangahere.cc/manga/ikitemasu_ka_honda_kun/?utm_source=catalog",
+		"http://www.mangahere.cc/manga/ikitemasu_ka_honda_kun/",
+	} {
+		bookmark, err := BookmarkFromURL(input)
+		if err != nil {
+			t.Fatalf("BookmarkFromURL(%q): %v", input, err)
+		}
+		if bookmark.Connector != "mangahere" || bookmark.MangaID != wantID {
+			t.Errorf("BookmarkFromURL(%q) = %+v; want MangaHere ID %q", input, bookmark, wantID)
+		}
 	}
 }
 
