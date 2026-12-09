@@ -1,12 +1,13 @@
 <script>
   import { onMount, tick } from 'svelte';
-  import { chapterNeighborsDescending, loadReaderPreferences, nextReaderPageGroup, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
+  import { chapterNeighborsDescending, loadReaderPreferences, nextReaderPageGroup, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
 
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
   const mangaId = params.get('mangaId') || '';
   let titleKey = params.get('titleKey') || '';
   const chapterId = params.get('chapterId') || '';
+  let mangaTitle = '';
   let title = 'Manga reader';
   let pages = [];
   let index = 0;
@@ -329,6 +330,7 @@
         throw new Error(result.message || `Reader request failed (${response.status})`);
       }
       const result = await response.json();
+      mangaTitle = result.mangaTitle || mangaTitle;
       title = result.title || title;
       titleKey = result.titleKey || titleKey;
       pages = result.pages || [];
@@ -582,6 +584,8 @@
   $: visiblePageEnd = activeGroup.length ? activeGroup[activeGroup.length - 1] + 1 : Math.min(index + 1, pages.length);
   $: previousPageIndex = nextReaderPageGroup(pageGroups, index, -1);
   $: nextPageIndex = nextReaderPageGroup(pageGroups, index, 1);
+  $: displayTitle = readerHeading(mangaTitle, title);
+  $: fullDisplayTitle = mangaTitle ? `${mangaTitle} | ${title}` : title;
   $: scheduleAutoNext(autoNextEnabled, autoNextDelayMs, loading, pageNavigationLoading, error, pages.length);
   onMount(() => {
     const preferences = loadReaderPreferences(window.localStorage);
@@ -608,14 +612,14 @@
 </script>
 
 <svelte:head>
-  <title>HakuNeko Go · {title}</title>
+  <title>HakuNeko Go · {displayTitle}</title>
 </svelte:head>
 
 <main class:readerFitSpread={isDouble} class:readerFitSolo={fitSolo} class="readerShell">
   <header class="readerToolbar">
     <div class="readerToolbarPrimary">
       <a class="quietButton actionLink" href={`/manga.html?${new URLSearchParams({ connector, mangaId })}`}>← Chapters</a>
-      <div class="readerTitle"><strong>{title}</strong></div>
+      <div class="readerTitle"><strong title={fullDisplayTitle}>{displayTitle}</strong></div>
       <div class="readerControls readerChapterControls">
         <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter))} disabled={!previousChapter}>Previous chapter</button>
         <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter))} disabled={!nextChapter}>Next chapter</button>

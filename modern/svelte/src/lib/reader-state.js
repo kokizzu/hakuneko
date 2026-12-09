@@ -1,4 +1,18 @@
 export const readerPreferenceKey = 'hakuneko:reader-preferences:v1';
+const maxReaderHeadingLength = 96;
+
+export function readerHeading(mangaTitle, chapterTitle) {
+  const manga = String(mangaTitle || '').trim();
+  const chapter = String(chapterTitle || '').trim();
+  if (!manga) return chapter;
+  if (!chapter) return manga;
+
+  const fullHeading = `${manga} | ${chapter}`;
+  if ([...fullHeading].length <= maxReaderHeadingLength) return fullHeading;
+
+  const conciseManga = manga.replace(/\s*\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+  return conciseManga ? `${conciseManga} | ${chapter}` : fullHeading;
+}
 
 export function sortChapters(chapters, order = 'descending') {
   const sorted = [...chapters].sort((left, right) => left.title.localeCompare(right.title, undefined, { numeric: true, sensitivity: 'base' }));

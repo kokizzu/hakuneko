@@ -972,13 +972,20 @@ func (s *Server) getReaderPages(c *fiber.Ctx) error {
 			query.Set("index", strconv.Itoa(index))
 			pages = append(pages, fiber.Map{"index": index, "pageIndex": index, "url": "/api/reader/preview-page?" + query.Encode()})
 		}
-		return c.JSON(fiber.Map{"title": chapter.Title, "titleKey": domain.ChapterTitleKey(chapter.Title, chapter.Language), "pages": pages, "live": true})
+		return c.JSON(fiber.Map{"mangaTitle": bookmark.Title, "title": chapter.Title, "titleKey": domain.ChapterTitleKey(chapter.Title, chapter.Language), "pages": pages, "live": true})
 	}
 	chapter, archive, err := s.readerArchive(c)
 	if err != nil {
 		return err
 	}
 	defer archive.Close()
+	mangaTitle := filepath.Base(filepath.Dir(chapter.Path))
+	bookmark, bookmarkErr := s.store.GetBookmark(c.Context(), chapter.Connector, chapter.MangaID)
+	if bookmarkErr == nil && strings.TrimSpace(bookmark.Title) != "" {
+		mangaTitle = bookmark.Title
+	} else if bookmarkErr != nil && !errors.Is(bookmarkErr, sql.ErrNoRows) {
+		return fiber.NewError(fiber.StatusInternalServerError, bookmarkErr.Error())
+	}
 	pages := make([]fiber.Map, 0)
 	for index, file := range archive.File {
 		if !domain.IsImageArchiveEntry(file) {
@@ -989,7 +996,7 @@ func (s *Server) getReaderPages(c *fiber.Ctx) error {
 	if len(pages) == 0 {
 		return fiber.NewError(fiber.StatusUnsupportedMediaType, "downloaded chapter archive contains no readable images")
 	}
-	return c.JSON(fiber.Map{"title": chapter.Title, "titleKey": chapter.TitleKey, "pages": pages})
+	return c.JSON(fiber.Map{"mangaTitle": mangaTitle, "title": chapter.Title, "titleKey": chapter.TitleKey, "pages": pages})
 }
 
 func (s *Server) getReaderPage(c *fiber.Ctx) error {

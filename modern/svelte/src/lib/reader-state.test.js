@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadReaderPreferences, nextReaderPageGroup, normalizeReaderPreferences, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from './reader-state.js';
+import { loadReaderPreferences, nextReaderPageGroup, normalizeReaderPreferences, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from './reader-state.js';
+
+test('reader headings put the manga title before the chapter title', () => {
+  assert.equal(readerHeading('Manga Alpha', 'Oneshot'), 'Manga Alpha | Oneshot');
+  assert.equal(readerHeading('', 'Oneshot'), 'Oneshot');
+  assert.equal(readerHeading('Manga Alpha', ''), 'Manga Alpha');
+});
+
+test('reader headings remove square-bracket groups only when the combined title is long', () => {
+  assert.equal(readerHeading('Manga Alpha [Scan Group]', 'Oneshot'), 'Manga Alpha [Scan Group] | Oneshot');
+  const longTitle = `${'A long manga title '.repeat(8)}[Scan Group]`;
+  assert.equal(readerHeading(longTitle, 'Oneshot'), `${'A long manga title '.repeat(8).trim()} | Oneshot`);
+});
 
 test('auto-next is off by default and its delay persists within 0–5000 ms', () => {
   const defaults = { pageWidth: 92, pageGap: 8, layout: 'auto', waitForAnimation: true, autoNextEnabled: false, autoNextDelayMs: 1000 };

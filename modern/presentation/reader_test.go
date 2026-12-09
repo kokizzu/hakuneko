@@ -116,8 +116,9 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 		t.Fatalf("reader page list status = %d", pagesResponse.StatusCode)
 	}
 	var pages struct {
-		Title string `json:"title"`
-		Pages []struct {
+		MangaTitle string `json:"mangaTitle"`
+		Title      string `json:"title"`
+		Pages      []struct {
 			Index     int    `json:"index"`
 			PageIndex int    `json:"pageIndex"`
 			Name      string `json:"name"`
@@ -126,7 +127,7 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 	if err := json.NewDecoder(pagesResponse.Body).Decode(&pages); err != nil {
 		t.Fatal(err)
 	}
-	if pages.Title != "Chapter 1" || len(pages.Pages) != 2 || pages.Pages[0].Index != 1 || pages.Pages[0].PageIndex != 0 || pages.Pages[0].Name != "0001.png" || pages.Pages[1].Index != 2 || pages.Pages[1].PageIndex != 1 || pages.Pages[1].Name != "0002" {
+	if pages.MangaTitle != "Manga Alpha" || pages.Title != "Chapter 1" || len(pages.Pages) != 2 || pages.Pages[0].Index != 1 || pages.Pages[0].PageIndex != 0 || pages.Pages[0].Name != "0001.png" || pages.Pages[1].Index != 2 || pages.Pages[1].PageIndex != 1 || pages.Pages[1].Name != "0002" {
 		t.Fatalf("reader pages = %+v", pages)
 	}
 
@@ -251,9 +252,10 @@ func TestNHentaiReaderResolvesOneshotAliasToDownloadedChapter(t *testing.T) {
 		t.Fatalf("nHentai reader pages status = %d, want 200", pagesResponse.StatusCode)
 	}
 	var result struct {
-		Title    string `json:"title"`
-		TitleKey string `json:"titleKey"`
-		Pages    []struct {
+		MangaTitle string `json:"mangaTitle"`
+		Title      string `json:"title"`
+		TitleKey   string `json:"titleKey"`
+		Pages      []struct {
 			Index     int `json:"index"`
 			PageIndex int `json:"pageIndex"`
 		} `json:"pages"`
@@ -261,7 +263,7 @@ func TestNHentaiReaderResolvesOneshotAliasToDownloadedChapter(t *testing.T) {
 	if err := json.NewDecoder(pagesResponse.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Title != "Oneshot" || result.TitleKey != "oneshot lang en" || len(result.Pages) != 1 || result.Pages[0].Index != 1 || result.Pages[0].PageIndex != 0 {
+	if result.MangaTitle != "Sample gallery" || result.Title != "Oneshot" || result.TitleKey != "oneshot lang en" || len(result.Pages) != 1 || result.Pages[0].Index != 1 || result.Pages[0].PageIndex != 0 {
 		t.Fatalf("nHentai reader result = %+v", result)
 	}
 

@@ -1170,6 +1170,7 @@ try {
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
       const reader = await waitForBody(browserSession, (body) => body.includes('Page 1 of 2'), 'Manga reader');
       assert.match(reader, /Chapter 1/, 'reader shows the selected chapter title');
+      assert.match(reader, /Manga Alpha \| Chapter 1/, 'reader shows the manga title before the chapter title');
       assert.match(reader, /Previous page/, 'reader exposes page navigation');
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.checked'), false, 'automatic page advance is off by default');
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.value'), '1000', 'the delay starts at one second');
