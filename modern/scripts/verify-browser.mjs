@@ -446,6 +446,7 @@ try {
         const downloadStartedAt = Date.now() - 10000;
         window.__connectorHealthFaultTest = new URL(location.href).searchParams.has('faultyConnectorTest');
         window.__legacyApiTest = new URL(location.href).searchParams.has('legacyApiTest');
+        window.__catalogMultiTest = new URL(location.href).searchParams.has('catalogMultiTest');
         let queueItems = [
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-2', title: 'Chapter 2', language: 'en', state: 'queued', updatedAt: '2026-12-05T01:00:00Z' },
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', title: 'Chapter 3', language: 'id', state: 'downloading', updatedAt: '2026-12-05T01:01:00Z' },
@@ -472,6 +473,13 @@ try {
           const requestURL = String(args[0]);
           if (requestURL.includes('/api/status') && window.__statusErrorTest) {
             return new Response('operation timed out', { status: 500 });
+          }
+          if (requestURL.includes('/api/sources') && window.__catalogMultiTest) {
+            return new Response(JSON.stringify({ items: [
+              { id: 'mangadex', name: 'MangaDex', searchable: true },
+              { id: 'catalogfixture', name: 'Catalog Fixture', searchable: true },
+              { id: 'komiku', name: 'Komiku', searchable: false },
+            ] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/bookmarks?') && window.__legacyApiTest) {
             const response = await originalFetch(...args);
@@ -502,11 +510,13 @@ try {
           }
           if (requestURL.includes('/api/catalog/sync')) {
             const request = JSON.parse(args[1]?.body || '{}');
-            const items = [{ id: 'catalog-1', title: request.query + ' source fixture', url: 'https://mangadex.org/title/catalog-1' }];
+            const items = [{ id: 'catalog-' + request.connector, title: request.query + ' ' + request.connector + ' fixture', url: request.connector === 'mangadex' ? 'https://mangadex.org/title/catalog-1' : 'https://catalogfixture.example/manga/catalog-1' }];
             return new Response(JSON.stringify({ connector: request.connector, query: request.query, items, total: items.length, syncedAt: '2026-12-05T01:10:00Z' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/catalog?')) {
-            return new Response(JSON.stringify({ items: [], total: 0, syncedAt: '' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            const connector = new URL(requestURL, location.href).searchParams.get('connector') || 'mangadex';
+            const items = window.__catalogMultiTest ? [{ id: 'cached-' + connector, title: 'Cached ' + connector + ' fixture', url: connector === 'mangadex' ? 'https://mangadex.org/title/catalog-1' : 'https://catalogfixture.example/manga/catalog-1' }] : [];
+            return new Response(JSON.stringify({ items, total: items.length, syncedAt: items.length ? '2026-12-05T01:10:00Z' : '' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/queue/retry')) {
             const request = JSON.parse(args[1]?.body || '{}');
@@ -895,7 +905,18 @@ try {
       const importReport = await waitForBody(browserSession, (body) => body.includes('invalid 1'), 'URL import report');
       assert.match(importReport, /invalid 1/, 'unsupported clipboard links are reported without being added');
 
+      await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?catalogMultiTest=1` });
+      await waitForBody(browserSession, (body) => body.includes('Search and sync source catalogs'), 'Catalog section');
       await browserSession.evaluate("document.querySelector('.mangaCatalog').open = true");
+      const catalogSources = await waitForBody(browserSession, (body) => body.includes('Catalog search is available for 2 of 3 indexed sources'), 'Catalog source capabilities');
+      assert.match(catalogSources, /Komiku/);
+      await browserSession.evaluate("document.querySelectorAll('.catalogSourceHeading .quietButton')[1]?.click()");
+      await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?catalogMultiTest=1` });
+      await waitForBody(browserSession, (body) => body.includes('Search and sync source catalogs'), 'Catalog section after source-selection refresh');
+      await browserSession.evaluate("document.querySelector('.mangaCatalog').open = true");
+      await waitForBody(browserSession, (body) => body.includes('Catalog search is available for 2 of 3 indexed sources'), 'Catalog source selection after refresh');
+      assert.equal(await browserSession.evaluate("document.querySelectorAll('.catalogSourceChoices input:checked').length"), 0, 'clearing the source selection persists across refresh');
+      await browserSession.evaluate("document.querySelector('.catalogSourceHeading .quietButton')?.click()");
       await browserSession.evaluate(`(() => {
         const input = document.querySelector('.catalogSearchForm input');
         input.value = 'Alpha';
@@ -903,8 +924,12 @@ try {
       })()`);
       await browserSession.evaluate('new Promise((resolve) => setTimeout(resolve, 50))');
       await browserSession.evaluate('document.querySelector(".catalogSearchForm .primaryButton")?.click()');
-      const catalogView = await waitForBody(browserSession, (body) => body.includes('Synced 1 MangaDex titles.') && body.includes('Alpha source fixture'), 'MangaDex catalog search and sync');
-      assert.match(catalogView, /Open MangaDex/, 'synced catalog results link to the upstream title');
+      const catalogView = await waitForBody(browserSession, (body) => body.includes('Synced 2 sources; 2 titles found.') && body.includes('Alpha mangadex fixture') && body.includes('Alpha catalogfixture fixture'), 'Multi-source catalog search and sync');
+      assert.match(catalogView, /Open MangaDex/, 'MangaDex results link to the upstream title');
+      assert.match(catalogView, /Open Catalog Fixture/, 'other selected source results link to their upstream title');
+      await browserSession.evaluate('document.querySelector(".catalogSearchForm .quietButton")?.click()');
+      const cachedCatalogView = await waitForBody(browserSession, (body) => body.includes('Loaded cached results from 2 sources.') && body.includes('Cached mangadex fixture') && body.includes('Cached catalogfixture fixture'), 'Multi-source cached catalog search');
+      assert.match(cachedCatalogView, /Open Catalog Fixture/, 'cached results retain their source identity');
 
       await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
       const manga = await waitForBody(browserSession, (body) => body.includes('Chapter 1'), 'Manga chapter list');

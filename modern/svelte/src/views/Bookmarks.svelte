@@ -7,6 +7,7 @@
 
   let rows = [];
   let sources = [];
+  let searchableCatalogSources = [];
   let connectorOutcomes = [];
   migrateBookmarkViewState(window.localStorage, window.sessionStorage);
   const initialViewState = readBookmarkViewState(window.location.search, window.localStorage);
@@ -26,6 +27,8 @@
   let removalNotice = '';
   let catalogQuery = '';
   let catalogItems = [];
+  let selectedCatalogSources = [];
+  let catalogSourceOutcomes = [];
   let catalogSyncedAt = '';
   let catalogLoading = false;
   let catalogSyncing = false;
@@ -45,11 +48,13 @@
   let debounce;
   let readinessTimer;
 
-  async function fetchWithTimeout(url, timeoutMs = 10000) {
+  $: searchableCatalogSources = availableSources.filter((source) => source.searchable);
+
+  async function fetchWithTimeout(url, timeoutMs = 10000, init = {}) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      return await fetch(url, { signal: controller.signal });
+      return await fetch(url, { ...init, signal: controller.signal });
     } finally {
       clearTimeout(timeout);
     }
@@ -57,6 +62,67 @@
 
   function requestError(cause, label) {
     return cause.name === 'AbortError' ? `${label} request timed out after 10 seconds.` : cause.message || String(cause);
+  }
+
+  async function mapConcurrent(items, concurrency, mapper) {
+    const results = new Array(items.length);
+    let nextIndex = 0;
+    const workerCount = Math.min(items.length, Math.max(1, concurrency));
+    await Promise.all(Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const index = nextIndex++;
+        results[index] = await mapper(items[index]);
+      }
+    }));
+    return results;
+  }
+
+  function saveCatalogSourceSelection() {
+    try {
+      window.localStorage.setItem('hakuneko:catalog-sources:v1', JSON.stringify(selectedCatalogSources));
+    } catch {}
+  }
+
+  function setCatalogSource(sourceID, checked) {
+    selectedCatalogSources = checked
+      ? [...new Set([...selectedCatalogSources, sourceID])]
+      : selectedCatalogSources.filter((value) => value !== sourceID);
+    saveCatalogSourceSelection();
+  }
+
+  function selectSearchableCatalogSources() {
+    selectedCatalogSources = searchableCatalogSources.map((source) => source.id);
+    saveCatalogSourceSelection();
+  }
+
+  function clearCatalogSources() {
+    selectedCatalogSources = [];
+    saveCatalogSourceSelection();
+  }
+
+  function catalogSelectedSourceDescriptors() {
+    const available = new Map(searchableCatalogSources.map((source) => [source.id, source]));
+    return selectedCatalogSources.map((id) => available.get(id)).filter(Boolean);
+  }
+
+  function applyCatalogResults(results) {
+    catalogSourceOutcomes = results.map(({ source, ...result }) => ({
+      connector: source.id,
+      sourceName: source.name,
+      ...result,
+    }));
+    catalogItems = results.flatMap(({ source, items = [] }) => items.map((item) => ({
+      ...item,
+      connector: source.id,
+      sourceName: source.name,
+    })));
+    catalogSyncedAt = results
+      .map((result) => result.syncedAt || '')
+      .filter(Boolean)
+      .sort()
+      .at(-1) || '';
+    const failures = results.filter((result) => result.error);
+    catalogError = failures.map((result) => `${result.source.name}: ${result.error}`).join('\n');
   }
 
   async function loadSources() {
@@ -72,20 +138,43 @@
     if (!response.ok) throw new Error(`Source list request failed (${response.status})`);
     const result = await response.json();
     availableSources = result.items || [];
+    const searchable = availableSources.filter((source) => source.searchable).map((source) => source.id);
+    let saved = null;
+    try {
+      const stored = window.localStorage.getItem('hakuneko:catalog-sources:v1');
+      const parsed = stored === null ? null : JSON.parse(stored);
+      if (Array.isArray(parsed)) saved = parsed;
+    } catch {}
+    selectedCatalogSources = saved === null ? searchable : saved.filter((id) => searchable.includes(id));
+    saveCatalogSourceSelection();
   }
 
   async function loadCachedCatalog() {
     catalogLoading = true;
     catalogError = '';
     catalogMessage = '';
+    catalogSourceOutcomes = [];
     try {
-      const params = new URLSearchParams({ connector: 'mangadex', q: catalogQuery.trim() });
-      const response = await fetch(`/api/catalog?${params}`);
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || `Catalog request failed (${response.status})`);
-      catalogItems = result.items || [];
-      catalogSyncedAt = result.syncedAt || '';
-      if (!catalogSyncedAt) catalogMessage = 'No cached search yet. Sync MangaDex to refresh this query.';
+      const sources = catalogSelectedSourceDescriptors();
+      if (!sources.length) {
+        catalogItems = [];
+        catalogError = 'Select at least one source with catalog search support.';
+        return;
+      }
+      const results = await mapConcurrent(sources, 4, async (source) => {
+        try {
+          const params = new URLSearchParams({ connector: source.id, q: catalogQuery.trim() });
+          const response = await fetchWithTimeout(`/api/catalog?${params}`);
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.message || `Catalog request failed (${response.status})`);
+          return { source, items: result.items || [], syncedAt: result.syncedAt || '', status: result.syncedAt ? 'cached' : 'not cached' };
+        } catch (cause) {
+          return { source, items: [], status: 'error', error: requestError(cause, 'Catalog') };
+        }
+      });
+      applyCatalogResults(results);
+      const cachedCount = results.filter((result) => result.syncedAt).length;
+      catalogMessage = `Loaded cached results from ${cachedCount} sources.${cachedCount < sources.length ? ` No cache for ${sources.length - cachedCount} selected sources.` : ''}`;
     } catch (cause) {
       catalogError = cause.message || String(cause);
     } finally {
@@ -97,17 +186,32 @@
     catalogSyncing = true;
     catalogError = '';
     catalogMessage = '';
+    catalogSourceOutcomes = [];
     try {
-      const response = await fetch('/api/catalog/sync', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connector: 'mangadex', query: catalogQuery.trim() }),
+      const sources = catalogSelectedSourceDescriptors();
+      if (!sources.length) {
+        catalogItems = [];
+        catalogError = 'Select at least one source with catalog search support.';
+        return;
+      }
+      const results = await mapConcurrent(sources, 4, async (source) => {
+        try {
+          const response = await fetchWithTimeout('/api/catalog/sync', 65000, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ connector: source.id, query: catalogQuery.trim() }),
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.message || `Catalog sync failed (${response.status})`);
+          return { source, items: result.items || [], syncedAt: result.syncedAt || '', status: 'synced' };
+        } catch (cause) {
+          return { source, items: [], status: 'error', error: requestError(cause, 'Catalog sync') };
+        }
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || `MangaDex sync failed (${response.status})`);
-      catalogItems = result.items || [];
-      catalogSyncedAt = result.syncedAt || '';
-      catalogMessage = `Synced ${catalogItems.length} MangaDex titles.`;
+      applyCatalogResults(results);
+      const successes = results.filter((result) => !result.error).length;
+      const titleCount = results.reduce((count, result) => count + (result.items || []).length, 0);
+      catalogMessage = `Synced ${successes} sources; ${titleCount} titles found.`;
     } catch (cause) {
       catalogError = cause.message || String(cause);
     } finally {
@@ -434,20 +538,43 @@
   </details>
 
   <details class="card mangaCatalog">
-    <summary>Search and sync the MangaDex title catalog</summary>
-    <p class="smallMuted">This Go app currently supports live catalog search for MangaDex. Search results are cached in SQLite by query, so you can reopen them without contacting the source.</p>
+    <summary>Search and sync source catalogs</summary>
+    <p class="smallMuted">Choose one or more indexed sources. Search results are cached in SQLite per source and query. Catalog search is available for {searchableCatalogSources.length} of {availableSources.length} indexed sources; sources without a search adapter are shown disabled.</p>
+    <div class="catalogSourceHeading">
+      <strong>Catalog sources</strong>
+      <div>
+        <button class="quietButton" type="button" on:click={selectSearchableCatalogSources} disabled={!searchableCatalogSources.length}>Select searchable</button>
+        <button class="quietButton" type="button" on:click={clearCatalogSources} disabled={!selectedCatalogSources.length}>Clear</button>
+      </div>
+    </div>
+    <div class="catalogSourceChoices" aria-label="Choose catalog sources">
+      {#each availableSources as source}
+        <label class:unsearchableCatalogSource={!source.searchable} title={source.searchable ? source.name : 'Catalog search adapter is not implemented'}>
+          <input type="checkbox" checked={selectedCatalogSources.includes(source.id)} disabled={!source.searchable} on:change={(event) => setCatalogSource(source.id, event.currentTarget.checked)} />
+          <span>{source.name}</span>
+          {#if !source.searchable}<small>not searchable</small>{/if}
+        </label>
+      {/each}
+    </div>
     <form class="catalogSearchForm" on:submit|preventDefault={loadCachedCatalog}>
-      <label class="searchBox"><span>⌕</span><input bind:value={catalogQuery} placeholder="Search MangaDex titles" required /></label>
-      <button class="quietButton" type="submit" disabled={catalogLoading || !catalogQuery.trim()}>{catalogLoading ? 'Loading…' : 'Search cached'}</button>
-      <button class="primaryButton" type="button" on:click={syncCatalog} disabled={catalogSyncing || !catalogQuery.trim()}>{catalogSyncing ? 'Syncing…' : 'Sync MangaDex'}</button>
+      <label class="searchBox"><span>⌕</span><input bind:value={catalogQuery} placeholder="Search selected sources" required /></label>
+      <button class="quietButton" type="submit" disabled={catalogLoading || !catalogQuery.trim() || !selectedCatalogSources.length}>{catalogLoading ? 'Loading…' : 'Search cached'}</button>
+      <button class="primaryButton" type="button" on:click={syncCatalog} disabled={catalogSyncing || !catalogQuery.trim() || !selectedCatalogSources.length}>{catalogSyncing ? 'Syncing…' : 'Sync selected sources'}</button>
     </form>
     {#if catalogSyncedAt}<p class="smallMuted">Last synced {new Date(catalogSyncedAt).toISOString().slice(0, 10)}</p>{/if}
     {#if catalogError}<div class="alert error inlineAlert">{catalogError}</div>{/if}
     {#if catalogMessage}<p class="smallMuted" role="status">{catalogMessage}</p>{/if}
+    {#if catalogSourceOutcomes.length}
+      <ul class="catalogSourceOutcomes">
+        {#each catalogSourceOutcomes as outcome (outcome.connector)}
+          <li><strong>{outcome.sourceName}</strong><span>{outcome.error ? 'Error' : outcome.status}{outcome.items ? ` · ${outcome.items.length} titles` : ''}</span>{#if outcome.error}<small>{outcome.error}</small>{/if}</li>
+        {/each}
+      </ul>
+    {/if}
     {#if catalogItems.length}
       <div class="catalogResults">
-        {#each catalogItems as item}
-          <article><div><strong>{item.title}</strong><a href={item.url} target="_blank" rel="noreferrer">Open MangaDex</a></div><button class="quietButton" on:click={() => addCatalogManga(item)}>Add bookmark</button></article>
+        {#each catalogItems as item (`${item.connector}:${item.id}`)}
+          <article><div><strong>{item.title}</strong><a href={item.url} target="_blank" rel="noreferrer">Open {item.sourceName}</a></div><button class="quietButton" on:click={() => addCatalogManga(item)}>Add bookmark</button></article>
         {/each}
       </div>
     {:else if catalogSyncedAt && !catalogLoading}

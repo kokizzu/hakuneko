@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -44,6 +45,88 @@ func TestMangaDexCatalogSearchReturnsStableTitleResults(t *testing.T) {
 	}
 }
 
+func TestWordPressCatalogSearchReturnsTitlePagesOnly(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" || r.URL.Query().Get("s") != "Alpha Story" || r.URL.Query().Get("post_type") != "wp-manga" {
+			t.Errorf("search request = %s %s, want WordPress manga search", r.Method, r.URL.String())
+		}
+		if r.Header.Get("Referer") != server.URL {
+			t.Errorf("Referer = %q, want %q", r.Header.Get("Referer"), server.URL)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<html><body>
+			<div class="c-tabs-item__content"><h3 class="h4"><a href="/manga/alpha-story/">Alpha Story</a></h3>
+				<a href="/manga/alpha-story/chapter-1/">Chapter 1</a></div>
+			<div class="c-tabs-item__content"><h3 class="h4"><a href="/manga/beta-story/">Beta Story</a></h3></div>
+			<a href="https://outside.example/manga/ignored/">Ignored external result</a>
+		</body></html>`)
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "mangaread", base: server.URL, kind: "wordpress", defaultLanguage: "en"}
+	got, err := connector.SearchManga(context.Background(), server.Client(), " Alpha Story ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{
+		{ID: server.URL + "/manga/alpha-story/", Title: "Alpha Story", URL: server.URL + "/manga/alpha-story/"},
+		{ID: server.URL + "/manga/beta-story/", Title: "Beta Story", URL: server.URL + "/manga/beta-story/"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog search = %+v, want %+v", got, want)
+	}
+}
+
+func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
+	tests := []struct {
+		name       string
+		kind       string
+		path       string
+		queryKey   string
+		queryValue string
+		html       string
+	}{
+		{
+			name: "MangaHere", kind: "mangahere", path: "/search", queryKey: "name", queryValue: "Alpha Story",
+			html: `<ul><li><p class="manga-list-4-item-title"><a href="/manga/alpha-story/" title="Alpha Story">Alpha Story</a></p><a href="/manga/alpha-story/c001/">Chapter 1</a></li></ul>`,
+		},
+		{
+			name: "MangaTown", kind: "mangatown", path: "/search", queryKey: "name", queryValue: "Alpha Story",
+			html: `<ul class="manga_pic_list"><li><p class="title"><a href="/manga/alpha-story/">Alpha Story</a></p><a href="/manga/alpha-story/c001/">Chapter 1</a></li></ul>`,
+		},
+		{
+			name: "MangaKatana", kind: "mangakatana", path: "/", queryKey: "search", queryValue: "Alpha Story",
+			html: `<section><h3><a href="/manga/alpha-story.123">Alpha Story</a></h3><a href="/chapter/alpha-story.123">Chapter 1</a></section>`,
+		},
+		{
+			name: "XComic", kind: "xcomic", path: "/search", queryKey: "keyword", queryValue: "Alpha Story",
+			html: `<div><a href="/title/alpha">Alpha Story</a><a href="/title/alpha"><img alt="Alpha Story"></a><a href="/chapter/alpha-1">Chapter 1</a></div>`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != test.path || r.URL.Query().Get(test.queryKey) != test.queryValue {
+					t.Errorf("search request = %s, want %s?%s=%s", r.URL.String(), test.path, test.queryKey, test.queryValue)
+				}
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = fmt.Fprint(w, `<html><body>`+test.html+`</body></html>`)
+			}))
+			defer server.Close()
+
+			connector := siteConnector{id: strings.ToLower(test.name), base: server.URL, kind: test.kind}
+			got, err := connector.SearchManga(context.Background(), server.Client(), " Alpha Story ")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Title != "Alpha Story" || got[0].URL == "" || got[0].ID != got[0].URL {
+				t.Fatalf("catalog results = %+v, want one title page", got)
+			}
+		})
+	}
+}
+
 func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	searchable := map[string]bool{}
 	for _, source := range AvailableSources() {
@@ -51,6 +134,11 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	}
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
+	}
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme"} {
+		if !searchable[connector] {
+			t.Errorf("%s should advertise its catalog search adapter", connector)
+		}
 	}
 	if searchable["komiku"] {
 		t.Fatal("Komiku should not advertise a catalog search adapter that is not implemented")

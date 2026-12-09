@@ -9,6 +9,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 type SearchResult = CatalogManga
@@ -24,6 +27,17 @@ type mangaCatalogSearcher interface {
 }
 
 func supportsCatalogSearch(connector Connector) bool {
+	switch source := connector.(type) {
+	case siteConnector:
+		switch source.kind {
+		case "wordpress", "mangahere", "mangatown", "mangakatana", "xcomic":
+			return true
+		default:
+			return false
+		}
+	case sourceFallbackConnector:
+		return supportsCatalogSearch(source.primary)
+	}
 	_, ok := connector.(mangaCatalogSearcher)
 	return ok
 }
@@ -96,6 +110,111 @@ func (m mangaDexConnector) SearchManga(ctx context.Context, client *http.Client,
 	}
 	sort.Slice(items, func(i, j int) bool { return strings.ToLower(items[i].Title) < strings.ToLower(items[j].Title) })
 	return items, nil
+}
+
+func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, query string) ([]CatalogManga, error) {
+	if !supportsCatalogSearch(c) {
+		return nil, fmt.Errorf("%s does not support catalog search", c.id)
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, errors.New("catalog search query is empty")
+	}
+	searchURL, err := url.Parse(c.base)
+	if err != nil {
+		return nil, err
+	}
+	params := searchURL.Query()
+	switch c.kind {
+	case "wordpress":
+		params.Set("s", query)
+		params.Set("post_type", "wp-manga")
+	case "mangahere", "mangatown":
+		searchURL.Path = "/search"
+		params.Set("name", query)
+	case "mangakatana":
+		params.Set("search", query)
+	case "xcomic":
+		searchURL.Path = "/search"
+		params.Set("keyword", query)
+	}
+	searchURL.RawQuery = params.Encode()
+	doc, err := fetchHTML(ctx, client, searchURL.String(), c.base)
+	if err != nil {
+		return nil, err
+	}
+
+	baseURL, err := url.Parse(c.base)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]CatalogManga, 0)
+	seen := make(map[string]struct{})
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.A {
+			return
+		}
+		address := attribute(node, "href")
+		if address == "" {
+			return
+		}
+		absolute, resolveErr := siteURL(c.base, address)
+		if resolveErr != nil {
+			return
+		}
+		parsed, parseErr := url.Parse(absolute)
+		if parseErr != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || !sourceHostMatches(c.id, baseURL.Hostname(), parsed.Hostname()) || strings.Trim(parsed.Path, "/") == "" || !catalogResultLinkMatches(c.kind, node, parsed.Path) {
+			return
+		}
+		parsed.Fragment = ""
+		parsed.RawQuery = ""
+		canonicalURL := parsed.String()
+		if _, duplicate := seen[canonicalURL]; duplicate {
+			return
+		}
+		title := strings.TrimSpace(cleanText(node))
+		if title == "" {
+			title = strings.TrimSpace(attribute(node, "title"))
+		}
+		if title == "" {
+			return
+		}
+		seen[canonicalURL] = struct{}{}
+		items = append(items, CatalogManga{ID: canonicalURL, Title: title, URL: canonicalURL})
+	})
+	sort.Slice(items, func(i, j int) bool {
+		left, right := strings.ToLower(items[i].Title), strings.ToLower(items[j].Title)
+		if left == right {
+			return items[i].ID < items[j].ID
+		}
+		return left < right
+	})
+	return items, nil
+}
+
+func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
+	switch kind {
+	case "wordpress":
+		return hasAncestorName(node, "h3") && hasAncestorClass(node, "h4")
+	case "mangahere":
+		return hasAncestorClass(node, "manga-list-4-item-title")
+	case "mangatown":
+		return hasAncestorClass(node, "title") && hasAncestorClass(node, "manga_pic_list") && strings.HasPrefix(path, "/manga/")
+	case "mangakatana":
+		return hasAncestorName(node, "h3") && strings.HasPrefix(path, "/manga/")
+	case "xcomic":
+		return strings.HasPrefix(path, "/title/")
+	default:
+		return false
+	}
+}
+
+func (c sourceFallbackConnector) SearchManga(ctx context.Context, client *http.Client, query string) ([]CatalogManga, error) {
+	searcher, ok := c.primary.(mangaCatalogSearcher)
+	if !ok || !supportsCatalogSearch(c.primary) {
+		return nil, fmt.Errorf("%s does not support catalog search", c.sourceID)
+	}
+	return searcher.SearchManga(ctx, client, query)
 }
 
 func firstLocalizedTitle(translations map[string]string) string {
