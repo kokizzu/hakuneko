@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"testing"
@@ -110,6 +111,24 @@ func TestKomikuCatalogSearchFollowsDeferredResultsEndpoint(t *testing.T) {
 	}
 }
 
+func TestKomikIndoMirrorResultCanonicalizesToIndexedHost(t *testing.T) {
+	base, err := url.Parse("https://komikindo.id/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := url.Parse("https://komikindo.ch/komik/alpha-story/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sourceHostMatches("komikindoid", base.Hostname(), result.Hostname()) {
+		t.Fatal("KomikIndo .ch mirror should be accepted for the .id connector")
+	}
+	canonicalizeSourceAlias("komikindoid", base, result)
+	if result.Host != base.Host {
+		t.Fatalf("canonical KomikIndo host = %q, want %q", result.Host, base.Host)
+	}
+}
+
 func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -147,6 +166,10 @@ func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 			name: "Webtoon", kind: "webtoon", path: "/en/search", queryKey: "keyword", queryValue: "Alpha Story",
 			html: `<li><a class="link _card_item" href="/en/action/alpha-story/list?title_no=123"><div class="info_text"><strong class="title">Alpha Story</strong></div></a></li>`,
 		},
+		{
+			name: "Komikindo", kind: "mangastream", path: "/", queryKey: "s", queryValue: "Alpha Story",
+			html: `<div class="animepost"><div class="bigors"><div class="tt"><h3><a href="/komik/alpha-story/">Alpha Story</a></h3></div></div><a href="/alpha-story-chapter-1/">Chapter 1</a></div>`,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -182,7 +205,7 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "mangafreak", "mangaraw", "komiku", "webtoon"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}

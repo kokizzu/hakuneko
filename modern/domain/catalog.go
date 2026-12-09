@@ -32,6 +32,8 @@ func supportsCatalogSearch(connector Connector) bool {
 		switch source.kind {
 		case "wordpress", "mangahere", "mangatown", "mangakatana", "xcomic", "mangafreak", "mangaraw", "komiku", "webtoon":
 			return true
+		case "mangastream":
+			return source.id == "komikindo" || source.id == "komikindoid"
 		default:
 			return false
 		}
@@ -135,6 +137,8 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	case "webtoon":
 		searchURL.Path = "/en/search"
 		params.Set("keyword", query)
+	case "mangastream":
+		params.Set("s", query)
 	case "mangahere", "mangatown":
 		searchURL.Path = "/search"
 		params.Set("name", query)
@@ -283,6 +287,8 @@ func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
 		}) != nil && strings.HasPrefix(strings.ToLower(path), "/manga/")
 	case "webtoon":
 		return hasClass(node, "_card_item") && strings.HasSuffix(strings.ToLower(path), "/list")
+	case "mangastream":
+		return hasAncestorName(node, "h3") && strings.HasPrefix(strings.ToLower(path), "/komik/")
 	default:
 		return false
 	}

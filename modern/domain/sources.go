@@ -188,6 +188,9 @@ func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
 	if sourceID == "komiku" && requestedHost == "komiku.org" {
 		return true
 	}
+	if sourceID == "komikindoid" && requestedHost == "komikindo.ch" {
+		return true
+	}
 	switch sourceID {
 	case "isekaiscan":
 		return requestedHost == "isekaiscan.com"
@@ -212,6 +215,8 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 	switch sourceID {
 	case "komiku":
 		canonicalize = host == "komiku.org"
+	case "komikindoid":
+		canonicalize = host == "komikindo.ch"
 	case "isekaiscan":
 		canonicalize = host == "isekaiscan.com"
 	case "manganel":
