@@ -210,6 +210,57 @@ func TestClaimQueuedChapterStartsLargestSourceAndUsesNaturalChapterOrder(t *test
 	}
 }
 
+func TestClaimQueuedChapterOrdersByChapterNumberAcrossVolumeLabels(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.AddBookmarks(ctx, []Bookmark{{Connector: "mangadex", MangaID: "manga-1", Title: "Manga"}}); err != nil {
+		t.Fatal(err)
+	}
+	chapters := []struct{ id, title string }{
+		{"ch54-2", "Ch.0054.2 Interlude (en)"},
+		{"ch45", "Vol.09 Ch.0045 (en)"},
+		{"ch46", "Ch.0046 (en)"},
+		{"ch31", "Vol.07 Ch.0031 (en)"},
+		{"ch28", "Vol.06 Ch.0028 (en)"},
+		{"ch54-1", "Ch.0054.1 Interlude (en)"},
+		{"ch54", "Ch.0054 (en)"},
+		{"ch36", "Vol.08 Ch.0036 (en)"},
+		{"ch29", "Vol.06 Ch.0029 (en)"},
+	}
+	for _, chapter := range chapters {
+		if err := store.SaveChapter(ctx, "mangadex", "manga-1", chapter.id, chapter.title, "en", "queued", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		"Vol.06 Ch.0028 (en)",
+		"Vol.06 Ch.0029 (en)",
+		"Vol.07 Ch.0031 (en)",
+		"Vol.08 Ch.0036 (en)",
+		"Vol.09 Ch.0045 (en)",
+		"Ch.0046 (en)",
+		"Ch.0054 (en)",
+		"Ch.0054.1 Interlude (en)",
+		"Ch.0054.2 Interlude (en)",
+	}
+	for index, title := range want {
+		item, found, err := store.ClaimNextQueuedChapterAfter(ctx, "", nil)
+		if err != nil || !found {
+			t.Fatalf("claim %d = found %v, err %v", index, found, err)
+		}
+		if item.Title != title {
+			t.Fatalf("claim %d returned %q, want %q", index, item.Title, title)
+		}
+		if err := store.SaveChapter(ctx, item.Connector, item.MangaID, item.ChapterID, item.Title, item.Language, "downloaded", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestQueueByConnectorCountsQueuedChaptersAndUniqueTitles(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))

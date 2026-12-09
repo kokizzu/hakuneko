@@ -1017,7 +1017,7 @@ WHERE c.state='queued'`
 		query += ` AND c.connector NOT IN (` + strings.Join(placeholders, ",") + `)`
 	}
 	query += ` ORDER BY q.queued_count DESC,
-CASE WHEN ?='' OR c.connector>? THEN 0 ELSE 1 END,c.connector,c.manga_id COLLATE NOCASE,c.title COLLATE NATURALNOCASE,c.language,c.updated_at,c.chapter_id LIMIT 1`
+CASE WHEN ?='' OR c.connector>? THEN 0 ELSE 1 END,c.connector,c.manga_id COLLATE NOCASE,c.title COLLATE CHAPTERNATURALNOCASE,c.language,c.updated_at,c.chapter_id LIMIT 1`
 	args = append(args, lastConnector, lastConnector)
 
 	tx, err := s.db.BeginTx(ctx, nil)
