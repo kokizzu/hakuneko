@@ -155,6 +155,10 @@ func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 			html: `<div><a href="/title/alpha">Alpha Story</a><a href="/title/alpha"><img alt="Alpha Story"></a><a href="/chapter/alpha-1">Chapter 1</a></div>`,
 		},
 		{
+			name: "Xoxocomic", kind: "xoxocomic", path: "/search-comic", queryKey: "keyword", queryValue: "Alpha Story",
+			html: `<div class="items"><div class="item"><figcaption><h3><a class="jtip" href="/comic/alpha-story">Alpha Story</a></h3><ul><li class="chapter"><a href="/comic/alpha-story/issue-1">Issue #1</a></li></ul></figcaption></div></div>`,
+		},
+		{
 			name: "MangaFreak", kind: "mangafreak", path: "/Find/alpha story",
 			html: `<div><a href="/Manga/alpha_story"><img src="/cover.jpg"></a><a href="/Manga/alpha_story">Alpha Story</a></div>`,
 		},
@@ -193,6 +197,9 @@ func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 			if test.kind == "webtoon" && got[0].URL != server.URL+"/en/action/alpha-story/list?title_no=123" {
 				t.Fatalf("Webtoon result URL = %q, want title_no query preserved", got[0].URL)
 			}
+			if test.kind == "xoxocomic" && got[0].URL != server.URL+"/comic/alpha-story" {
+				t.Fatalf("Xoxocomic result URL = %q, want the title URL without its chapter", got[0].URL)
+			}
 		})
 	}
 }
@@ -205,7 +212,7 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}
