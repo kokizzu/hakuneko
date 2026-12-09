@@ -76,17 +76,29 @@
     savePreferences();
   }
 
-  function scheduleAutoNext(enabled, delayMs, isLoading, isNavigating, hasError, currentIndex, targetIndex, pageCount) {
-    clearTimeout(autoNextTimer);
-    if (!enabled || isLoading || isNavigating || hasError || pageCount === 0) return;
-    if (targetIndex === currentIndex) {
-      autoNextEnabled = false;
-      savePreferences();
+  function stopAutoNext() {
+    autoNextEnabled = false;
+    savePreferences();
+  }
+
+  function runAutoNextTick(delayMs) {
+    if (!autoNextEnabled || loading || pageNavigationLoading || error) return;
+    const continuousScroll = resolvedLayout === 'scroll';
+    if (scrollReaderView(1)) {
+      autoNextTimer = setTimeout(() => runAutoNextTick(delayMs), delayMs);
       return;
     }
-    autoNextTimer = setTimeout(() => {
-      if (autoNextEnabled && !pageNavigationLoading && nextPageIndex !== index) step(1);
-    }, delayMs);
+    if (continuousScroll || nextPageIndex === index) {
+      stopAutoNext();
+      return;
+    }
+    step(1);
+  }
+
+  function scheduleAutoNext(enabled, delayMs, isLoading, isNavigating, hasError, pageCount) {
+    clearTimeout(autoNextTimer);
+    if (!enabled || isLoading || isNavigating || hasError || pageCount === 0) return;
+    autoNextTimer = setTimeout(() => runAutoNextTick(delayMs), delayMs);
   }
 
   function setPageAspectRatio(pageIndex, image) {
@@ -570,7 +582,7 @@
   $: visiblePageEnd = activeGroup.length ? activeGroup[activeGroup.length - 1] + 1 : Math.min(index + 1, pages.length);
   $: previousPageIndex = nextReaderPageGroup(pageGroups, index, -1);
   $: nextPageIndex = nextReaderPageGroup(pageGroups, index, 1);
-  $: scheduleAutoNext(autoNextEnabled, autoNextDelayMs, loading, pageNavigationLoading, error, index, nextPageIndex, pages.length);
+  $: scheduleAutoNext(autoNextEnabled, autoNextDelayMs, loading, pageNavigationLoading, error, pages.length);
   onMount(() => {
     const preferences = loadReaderPreferences(window.localStorage);
     pageWidth = preferences.pageWidth;

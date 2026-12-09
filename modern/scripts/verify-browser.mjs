@@ -733,10 +733,12 @@ try {
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".sourceRow .connectorHealthMarker").length'), 2, 'Overview source rows show connector health markers');
       const sourceBookmarkURL = await browserSession.evaluate('document.querySelector(".sourceRow a")?.getAttribute("href") || ""');
       assert.match(sourceBookmarkURL, /bookmarks\.html\?connector=fixture/, 'Overview source links open the matching bookmark filter');
-      const screenshot = await browserSession.command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
-      const screenshotPath = path.join(root, 'docs', 'screenshots', 'overview.png');
-      mkdirSync(path.dirname(screenshotPath), { recursive: true });
-      await writeFile(screenshotPath, Buffer.from(screenshot.data, 'base64'));
+      if (process.env.HAKUNEKO_VERIFY_BROWSER_SCREENSHOTS !== '0') {
+        const screenshot = await browserSession.command('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+        const screenshotPath = path.join(root, 'docs', 'screenshots', 'overview.png');
+        mkdirSync(path.dirname(screenshotPath), { recursive: true });
+        await writeFile(screenshotPath, Buffer.from(screenshot.data, 'base64'));
+      }
       await browserSession.evaluate('document.querySelector(".sourceRow a")?.click()');
       await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Filtered bookmarks from a source card');
       assert.equal(await browserSession.evaluate('location.search'), '', 'source shortcut state is consumed and saved locally instead of staying in the URL');
@@ -1152,14 +1154,16 @@ try {
         const content = document.querySelector('.mangaChapterTable').getBoundingClientRect();
         return { x: 0, y: 0, width: document.documentElement.clientWidth, height: Math.min(700, Math.ceil(content.bottom + 10)) };
       })()`);
-      const mangaScreenshot = await browserSession.command('Page.captureScreenshot', {
-        format: 'png',
-        captureBeyondViewport: false,
-        clip: { x: 0, y: 0, width: mangaClip.width, height: mangaClip.height, scale: 1 },
-      });
-      const mangaScreenshotPath = path.join(root, 'docs', 'screenshots', 'manga.png');
-      mkdirSync(path.dirname(mangaScreenshotPath), { recursive: true });
-      await writeFile(mangaScreenshotPath, Buffer.from(mangaScreenshot.data, 'base64'));
+      if (process.env.HAKUNEKO_VERIFY_BROWSER_SCREENSHOTS !== '0') {
+        const mangaScreenshot = await browserSession.command('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: false,
+          clip: { x: 0, y: 0, width: mangaClip.width, height: mangaClip.height, scale: 1 },
+        });
+        const mangaScreenshotPath = path.join(root, 'docs', 'screenshots', 'manga.png');
+        mkdirSync(path.dirname(mangaScreenshotPath), { recursive: true });
+        await writeFile(mangaScreenshotPath, Buffer.from(mangaScreenshot.data, 'base64'));
+      }
 
       await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 800, height: 1200, deviceScaleFactor: 1, mobile: false });
       await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'single' }))`);
@@ -1202,8 +1206,53 @@ try {
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=5` });
       await waitForBody(browserSession, (body) => body.includes('Page 5 of 6'), 'Auto-next before the final page');
       await waitForBody(browserSession, (body) => body.includes('Page 6 of 6'), 'Auto-next reaches the final page');
+      await browserSession.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const check = () => {
+          if (!document.querySelector('input[aria-label="Auto next page"]')?.checked) resolve();
+          else if (Date.now() - started > 10000) reject(new Error('Auto-next stayed enabled after reaching the bottom of the final page.'));
+          else setTimeout(check, 25);
+        };
+        check();
+      })`);
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.checked'), false, 'auto-next unchecks itself on the last page');
       assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).autoNextEnabled'), false, 'auto-next being disabled at the last page persists');
+
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'scroll', waitForAnimation: false, autoNextEnabled: true, autoNextDelayMs: 700 }))`);
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=layout-fixture&page=1` });
+      await waitForBody(browserSession, (body) => body.includes('Page 1 of 6'), 'Continuous-scroll auto-next fixture');
+      const continuousAutoScroll = await browserSession.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const check = () => {
+          const stack = document.querySelector('.readerStack');
+          const metrics = { stackTop: stack?.scrollTop || 0, pageTop: window.scrollY, page: document.querySelector('.readerPagePosition')?.textContent.trim(), stackPages: stack?.querySelectorAll('.readerImage').length || 0 };
+          if (metrics.stackTop > 100 || metrics.pageTop > 100) resolve(metrics);
+          else if (Date.now() - started > 5000) reject(new Error('Continuous-scroll auto-next did not scroll the reader.'));
+          else setTimeout(check, 25);
+        };
+        check();
+      })`);
+      assert.match(continuousAutoScroll.page, /^Page 1 of 6/, `continuous auto-next scrolls through the current view before changing its visible page (${JSON.stringify(continuousAutoScroll)})`);
+      assert.equal(continuousAutoScroll.stackPages, 6, 'continuous auto-next leaves all manga pages in the continuous reader stack');
+
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'single', waitForAnimation: false, autoNextEnabled: true, autoNextDelayMs: 500 }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=family-with-benefits-fixture&page=2` });
+      await waitForBody(browserSession, (body) => body.includes('Page 2 of 6'), 'Tall single-page auto-next fixture');
+      const tallAutoScroll = await browserSession.evaluate(`new Promise((resolve, reject) => {
+        const started = Date.now();
+        const check = () => {
+          const stage = document.querySelector('.readerStage');
+          const metrics = { stageTop: stage?.scrollTop || 0, pageTop: window.scrollY, page: document.querySelector('.readerPagePosition')?.textContent.trim() };
+          if (metrics.stageTop > 100 || metrics.pageTop > 100) resolve(metrics);
+          else if (Date.now() - started > 5000) reject(new Error('Auto-next did not scroll the tall page.'));
+          else setTimeout(check, 25);
+        };
+        check();
+      })`);
+      assert.match(tallAutoScroll.page, /^Page 2 of 6/, `auto-next stays on a vertically scrollable page while scrolling it (${JSON.stringify(tallAutoScroll)})`);
+      await waitForBody(browserSession, (body) => body.includes('Page 3 of 6'), 'Auto-next advances after scrolling the tall page to its bottom');
+      await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.click()');
 
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
       await waitForBody(browserSession, (body) => body.includes('Page 1 of 2'), 'Return to the reading progress fixture');
