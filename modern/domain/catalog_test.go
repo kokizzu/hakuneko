@@ -46,6 +46,57 @@ func TestMangaDexCatalogSearchReturnsStableTitleResults(t *testing.T) {
 	}
 }
 
+func TestAsuraCatalogSearchUsesPublicSearchAPI(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query().Get("q")
+		if r.URL.Path != "/api/search" || (query != "Magokoro & Scramble" && query != "No Results") {
+			t.Errorf("search request = %s, want the encoded search query", r.URL.String())
+		}
+		if r.Header.Get("User-Agent") != asuraCatalogUserAgent {
+			t.Errorf("User-Agent = %q, want browser user agent", r.Header.Get("User-Agent"))
+		}
+		if r.Header.Get("Origin") != "https://asurascans.com" || r.Header.Get("Referer") != "https://asurascans.com/comics/" {
+			t.Errorf("navigation headers = Origin %q, Referer %q", r.Header.Get("Origin"), r.Header.Get("Referer"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Query().Get("q") == "No Results" {
+			_, _ = fmt.Fprint(w, `{"data":null,"meta":{"per_page":20}}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"data":[
+			{"id":1,"title":" Magokoro Scramble! ","public_url":"/comics/magokoro-scramble-ce13e3a9"},
+			{"id":2,"title":"Duplicate URL","public_url":"/comics/magokoro-scramble-ce13e3a9"},
+			{"id":3,"title":"External","public_url":"https://outside.example/comics/external"},
+			{"id":4,"title":"Not a title page","public_url":"/s/4"},
+			{"id":5,"title":"" ,"public_url":"/comics/no-title"}
+		]}`)
+	}))
+	defer server.Close()
+
+	client := &http.Client{Transport: testHTTPHostRewrite{
+		host:   "api.asurascans.com",
+		target: server.URL,
+		base:   http.DefaultTransport,
+	}}
+	connector := NewConnectors()["asurascans"]
+	got, err := connector.(mangaCatalogSearcher).SearchManga(context.Background(), client, " Magokoro & Scramble ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{{
+		ID:    "https://asurascans.com/comics/magokoro-scramble-ce13e3a9",
+		Title: "Magokoro Scramble!",
+		URL:   "https://asurascans.com/comics/magokoro-scramble-ce13e3a9",
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Asura catalog results = %+v, want %+v", got, want)
+	}
+	got, err = connector.(mangaCatalogSearcher).SearchManga(context.Background(), client, "No Results")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("empty Asura search = %+v, %v; want no results and no error", got, err)
+	}
+}
+
 func TestWordPressCatalogSearchReturnsTitlePagesOnly(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -276,7 +327,7 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "nexustoon", "roliascan"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "nexustoon", "roliascan", "asurascans"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}

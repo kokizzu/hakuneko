@@ -909,6 +909,9 @@ try {
       await waitForBody(browserSession, (body) => body.includes('Search and sync source catalogs'), 'Catalog section');
       await browserSession.evaluate("document.querySelector('.mangaCatalog').open = true");
       const catalogSources = await waitForBody(browserSession, (body) => body.includes('Catalog search is available for 2 of 3 indexed sources'), 'Catalog source capabilities');
+      assert.match(catalogSources, /Select multiple indexed sources at once/);
+      assert.equal(await browserSession.evaluate("document.querySelectorAll('.catalogSourceChoices input').length"), 3, 'all indexed sites appear in the source picker');
+      assert.equal(await browserSession.evaluate("document.querySelectorAll('.catalogSourceChoices input:disabled').length"), 1, 'only the site without a verified adapter is disabled');
       assert.match(catalogSources, /Komiku/);
       await browserSession.evaluate("document.querySelectorAll('.catalogSourceHeading .quietButton')[1]?.click()");
       await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?catalogMultiTest=1` });

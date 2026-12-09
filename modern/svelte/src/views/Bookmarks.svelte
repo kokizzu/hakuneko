@@ -539,7 +539,7 @@
 
   <details class="card mangaCatalog">
     <summary>Search and sync source catalogs</summary>
-    <p class="smallMuted">Choose one or more indexed sources. Search results are cached in SQLite per source and query. Catalog search is available for {searchableCatalogSources.length} of {availableSources.length} indexed sources; sources without a search adapter are shown disabled.</p>
+    <p class="smallMuted">Select multiple indexed sources at once. Only sites with a verified search adapter can be searched; the rest stay visible but disabled. Search results are cached in SQLite per source and query. Catalog search is available for {searchableCatalogSources.length} of {availableSources.length} indexed sources.</p>
     <div class="catalogSourceHeading">
       <strong>Catalog sources</strong>
       <div>
