@@ -101,6 +101,40 @@ func (s *Scanner) RemoveBookmarkWithReason(ctx context.Context, connector, manga
 	return deleted, cleanupErrors, nil
 }
 
+// DetachBookmarkWithReason removes one bookmark from the active library while
+// preserving its reviewed files and read history in the deletion ledger.
+func (s *Scanner) DetachBookmarkWithReason(ctx context.Context, connector, mangaID string, expectedPaths []string, reason string) (model.DeletedTitle, []string, error) {
+	unlock := s.titleLocks.acquire(titleOperationKey(connector, mangaID), true)
+	defer unlock()
+
+	_, currentPaths, err := s.previewBookmarkRemovalLocked(ctx, connector, mangaID)
+	if err != nil {
+		return model.DeletedTitle{}, nil, err
+	}
+	expected, err := canonicalRemovalPaths(expectedPaths)
+	if err != nil {
+		return model.DeletedTitle{}, nil, err
+	}
+	if !samePaths(currentPaths, expected) {
+		return model.DeletedTitle{}, nil, errors.New("download files changed after the detach preview; review a fresh preview before detaching")
+	}
+	unlockFiles := s.lockRemovalFiles(expected)
+	defer unlockFiles()
+
+	deleted, paths, err := s.store.DetachBookmarkWithReason(ctx, connector, mangaID, reason, expected)
+	if err != nil {
+		return model.DeletedTitle{}, nil, err
+	}
+	preserved, err := canonicalRemovalPaths(paths)
+	if err != nil {
+		return deleted, nil, err
+	}
+	if !samePaths(expected, preserved) {
+		return deleted, nil, errors.New("download file list changed during detach; the bookmark was detached and all files were preserved")
+	}
+	return deleted, expected, nil
+}
+
 // DeleteBookmarkDownloads removes only the files in a fresh preview but keeps
 // the bookmark. Automatic scans may queue the missing chapters again later.
 func (s *Scanner) DeleteBookmarkDownloads(ctx context.Context, connector, mangaID string, expectedPaths []string) (int, []string, error) {

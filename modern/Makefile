@@ -17,5 +17,6 @@ help:
 	@printf '%s\n' '  make backfill-page-counts preview downloaded archive page counts' '  make backfill-page-counts-apply count and persist missing chapter page totals'
 	@printf '%s\n' '  make verify-browser     test the main UI flows with headless Chrome/Firefox' '  make verify-running-pages check all pages on the running local app in headless Chrome' '  make verify-running-reader verify nHentai reader pages and saved progress' '  make verify-live-reader-toolbar check the compact two-row reader toolbar in a browser'
 	@printf '%s\n' '  make plan-bookmark-links LINK_FILE=... LINK_PLAN=/tmp/... classify HTML/Telegram exports by host before importing'
+	@printf '%s\n' '  make detach-bookmarks-plan BOOKMARK_DETACH_INPUT=... BOOKMARK_DETACH_PLAN=... preview bookmark removal while preserving reviewed files and reading history' '  make detach-bookmarks-apply BOOKMARK_DETACH_PLAN=... apply the reviewed detach plan'
 	@printf '%s\n' '  make retry-failed-plan   preview a bounded connector/error retry plan' '  make retry-failed-apply  apply the reviewed retry plan from /tmp'
 	@printf '%s\n' '  make faulty-connectors-plan FAULTY_CONNECTOR_PLAN=/tmp/... preview empty duplicates from all-error connectors' '  make faulty-connectors-apply FAULTY_CONNECTOR_PLAN=/tmp/... remove only reviewed, still-empty duplicates'

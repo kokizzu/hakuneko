@@ -58,6 +58,15 @@ QUEUE_CONNECTOR ?=
 import-bookmarks:
 	sh ./scripts/import-bookmarks.sh -file "$(BOOKMARK_FILE)" -queue-connector "$(QUEUE_CONNECTOR)"
 
+.PHONY: detach-bookmarks-plan detach-bookmarks-apply
+BOOKMARK_DETACH_INPUT ?=
+BOOKMARK_DETACH_PLAN ?=
+detach-bookmarks-plan:
+	node ./scripts/detach-bookmarks.mjs plan "$(BOOKMARK_DETACH_INPUT)" "$(BOOKMARK_DETACH_PLAN)"
+
+detach-bookmarks-apply:
+	node ./scripts/detach-bookmarks.mjs apply "$(BOOKMARK_DETACH_PLAN)"
+
 .PHONY: plan-bookmark-links
 LINK_FILE ?=
 LINK_PLAN ?=

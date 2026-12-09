@@ -244,3 +244,68 @@ func TestBookmarkRemovalDoesNotWaitForDownloadOfDifferentTitle(t *testing.T) {
 		t.Fatal("cancelled fixture download unexpectedly succeeded")
 	}
 }
+
+func TestDetachBookmarkPreservesFilesAndFullReadHistory(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Manga Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "alpha", "ch-7", "chapter-7", "Chapter 7", 18); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteReadingProgressAtPage(ctx, "fixture", "alpha", "ch-7", "chapter-7", "Chapter 7", 42); err != nil {
+		t.Fatal(err)
+	}
+	downloadDir := filepath.Join(root, "downloads")
+	chapterPath := filepath.Join(downloadDir, "Manga Alpha", "Chapter 7.cbz")
+	if err := os.MkdirAll(filepath.Dir(chapterPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chapterPath, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: "chapter-7", Title: "Chapter 7", Path: chapterPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	scanner := NewScanner(store, downloadDir, false, ".cbz")
+	_, paths, err := scanner.PreviewBookmarkRemoval(ctx, "fixture", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted, preservedFiles, err := scanner.DetachBookmarkWithReason(ctx, "fixture", "alpha", paths, "Moved to a verified alternate connector")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deleted.Title != bookmark.Title || !deleted.WasRead || deleted.LastReadStatus != model.ReadingStatusRead || deleted.LastReadPage != 42 || deleted.DownloadedChapters != 1 {
+		t.Fatalf("detached history = %+v", deleted)
+	}
+	if len(preservedFiles) != 1 || preservedFiles[0] != chapterPath {
+		t.Fatalf("preserved files = %v; want exactly %s", preservedFiles, chapterPath)
+	}
+	if len(deleted.PreservedFiles) != 1 || deleted.PreservedFiles[0] != chapterPath {
+		t.Fatalf("persisted preserved files = %v; want exactly %s", deleted.PreservedFiles, chapterPath)
+	}
+	if _, err := os.Stat(chapterPath); err != nil {
+		t.Fatalf("detach removed the local chapter file: %v", err)
+	}
+	if _, err := store.GetBookmark(ctx, "fixture", "alpha"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("bookmark remains after detach: %v", err)
+	}
+	persisted, found, err := store.GetDeletedTitle(ctx, "fixture", "alpha")
+	if err != nil || !found || persisted.LastReadPage != 42 || persisted.LastReadStatus != model.ReadingStatusRead || len(persisted.PreservedFiles) != 1 {
+		t.Fatalf("persisted detachment = %+v, found=%v, error=%v", persisted, found, err)
+	}
+	if _, err := scanner.QueueMangaChapters(ctx, bookmark, []string{"chapter-8"}); err == nil {
+		t.Fatal("QueueMangaChapters() did not block a detached title")
+	}
+}

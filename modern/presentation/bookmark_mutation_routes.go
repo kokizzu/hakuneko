@@ -80,6 +80,58 @@ func (s *Server) removeBookmark(c *fiber.Ctx) error {
 	})
 }
 
+func (s *Server) detachBookmark(c *fiber.Ctx) error {
+	if len(c.Body()) > 2<<20 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "bookmark detach request exceeds the 2 MiB limit")
+	}
+	var request struct {
+		Connector     string   `json:"connector"`
+		MangaID       string   `json:"mangaId"`
+		Reason        string   `json:"reason"`
+		ExpectedFiles []string `json:"expectedFiles"`
+	}
+	if err := c.BodyParser(&request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid bookmark detach request")
+	}
+	if request.Connector == "" || request.MangaID == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "connector and mangaId are required")
+	}
+	request.Reason = strings.TrimSpace(request.Reason)
+	if request.Reason == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "a reason is required before detaching a bookmark")
+	}
+	if len(request.Reason) > 1000 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "detach reason must be 1000 characters or fewer")
+	}
+	if len(request.ExpectedFiles) > 10000 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "a single title cannot detach more than 10000 chapter files")
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 2*time.Minute)
+	defer cancel()
+	deleted, preservedFiles, err := s.scanner.DetachBookmarkWithReason(ctx, request.Connector, request.MangaID, request.ExpectedFiles, request.Reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fiber.NewError(fiber.StatusNotFound, "bookmark not found")
+	}
+	if err != nil {
+		return fiber.NewError(fiber.StatusConflict, err.Error())
+	}
+	s.invalidateDownloadUsage()
+	return c.JSON(fiber.Map{
+		"detached":          true,
+		"title":             deleted.Title,
+		"deletedAt":         deleted.DeletedAt,
+		"reason":            deleted.Reason,
+		"warning":           deleted.WarningAt(time.Now().UTC()),
+		"wasRead":           deleted.WasRead,
+		"lastReadChapter":   deleted.LastReadChapter,
+		"lastReadStatus":    deleted.LastReadStatus,
+		"lastReadPage":      deleted.LastReadPage,
+		"lastReadAt":        deleted.LastReadAt,
+		"preservedChapters": deleted.DownloadedChapters,
+		"preservedFiles":    preservedFiles,
+	})
+}
+
 func (s *Server) deleteBookmarkDownloads(c *fiber.Ctx) error {
 	if len(c.Body()) > 2<<20 {
 		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "download deletion request exceeds the 2 MiB limit")

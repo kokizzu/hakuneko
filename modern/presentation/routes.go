@@ -62,6 +62,7 @@ func (s *Server) App() *fiber.App {
 	app.Put("/api/settings", s.updateSettings)
 	app.Get("/api/bookmarks", s.getBookmarks)
 	app.Get("/api/bookmarks/removal-preview", s.previewBookmarkRemoval)
+	app.Post("/api/bookmarks/detach", s.detachBookmark)
 	app.Delete("/api/bookmarks/downloads", s.deleteBookmarkDownloads)
 	app.Delete("/api/bookmarks", s.removeBookmark)
 	app.Get("/api/manga/chapters", s.getMangaChapters)

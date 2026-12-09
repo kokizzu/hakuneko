@@ -282,8 +282,11 @@ CREATE TABLE IF NOT EXISTS deleted_titles (
   deleted_at INTEGER NOT NULL,
   was_read INTEGER NOT NULL DEFAULT 0,
   last_read_chapter TEXT NOT NULL DEFAULT '',
+  last_read_status TEXT NOT NULL DEFAULT '',
+  last_read_page INTEGER NOT NULL DEFAULT 0,
   last_read_at INTEGER,
   downloaded_chapters INTEGER NOT NULL DEFAULT 0,
+  preserved_files_json TEXT NOT NULL DEFAULT '[]',
   PRIMARY KEY (connector, manga_id)
 );
 CREATE TRIGGER IF NOT EXISTS prevent_deleted_title_bookmark_insert
@@ -402,6 +405,15 @@ CREATE INDEX IF NOT EXISTS idx_chapters_bookmark_state ON chapters(connector,man
 	}
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE deleted_titles ADD COLUMN reason TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("add deleted-title reason: %w", err)
+	}
+	for _, column := range []struct{ name, definition string }{
+		{"last_read_status", "TEXT NOT NULL DEFAULT ''"},
+		{"last_read_page", "INTEGER NOT NULL DEFAULT 0"},
+		{"preserved_files_json", "TEXT NOT NULL DEFAULT '[]'"},
+	} {
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE deleted_titles ADD COLUMN `+column.name+` `+column.definition); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return fmt.Errorf("add deleted-title %s: %w", column.name, err)
+		}
 	}
 	for _, column := range []string{"supported", "unsupported", "deferred", "rate_limit_skipped", "oneshot_skipped"} {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE scan_status ADD COLUMN `+column+` INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {

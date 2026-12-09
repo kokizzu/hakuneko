@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -276,6 +277,74 @@ func TestBookmarkRemovalAPIPreviewsAndDeletesOnlySelectedFiles(t *testing.T) {
 	}
 	if deleted, found, err := store.GetDeletedTitle(ctx, "fixture", "alpha"); err != nil || !found || deleted.Reason != "Already read; removing it from my library" {
 		t.Fatalf("removal did not persist deletion record; found=%v error=%v", found, err)
+	}
+}
+
+func TestBookmarkDetachAPIUnbookmarksAndPreservesFilesAndProgress(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Manga Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "alpha", "ch-4", "chapter-4", "Chapter 4", 31); err != nil {
+		t.Fatal(err)
+	}
+	downloadDir := filepath.Join(root, "downloads")
+	chapterPath := filepath.Join(downloadDir, "Manga Alpha", "Chapter 4.cbz")
+	if err := os.MkdirAll(filepath.Dir(chapterPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chapterPath, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: "fixture", MangaID: "alpha", TitleKey: "chapter-4", Title: "Chapter 4", Path: chapterPath}); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, downloadDir, false, ".cbz"), t.TempDir(), filepath.Join(root, "library.sqlite"), root).App()
+	requestBody, err := json.Marshal(map[string]any{
+		"connector": "fixture", "mangaId": "alpha", "reason": "Moved to a verified alternate connector", "expectedFiles": []string{chapterPath},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest("POST", "/api/bookmarks/detach", strings.NewReader(string(requestBody)))
+	request.Header.Set("Content-Type", "application/json")
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(response.Body)
+		t.Fatalf("detach response = %d: %s", response.StatusCode, body)
+	}
+	var detached struct {
+		Detached          bool     `json:"detached"`
+		LastReadStatus    string   `json:"lastReadStatus"`
+		LastReadPage      int      `json:"lastReadPage"`
+		PreservedChapters int      `json:"preservedChapters"`
+		PreservedFiles    []string `json:"preservedFiles"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&detached); err != nil {
+		t.Fatal(err)
+	}
+	if !detached.Detached || detached.LastReadStatus != model.ReadingStatusStarted || detached.LastReadPage != 31 || detached.PreservedChapters != 1 || len(detached.PreservedFiles) != 1 || detached.PreservedFiles[0] != chapterPath {
+		t.Fatalf("detach response = %+v", detached)
+	}
+	if _, err := os.Stat(chapterPath); err != nil {
+		t.Fatalf("detach deleted the local chapter file: %v", err)
+	}
+	if _, err := store.GetBookmark(ctx, "fixture", "alpha"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("bookmark remains after detach: %v", err)
+	}
+	deleted, found, err := store.GetDeletedTitle(ctx, "fixture", "alpha")
+	if err != nil || !found || deleted.LastReadPage != 31 || deleted.LastReadStatus != model.ReadingStatusStarted || len(deleted.PreservedFiles) != 1 {
+		t.Fatalf("detached history = %+v, found=%v, error=%v", deleted, found, err)
 	}
 }
 
