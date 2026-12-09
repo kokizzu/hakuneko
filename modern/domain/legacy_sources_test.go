@@ -87,19 +87,24 @@ func TestMangaKatanaCurrentSiteLoadsAllChapterBatchesAndReaderImages(t *testing.
 	}
 }
 
-func TestMangaKatanaURLsMoveOldDomainsToCurrentHost(t *testing.T) {
-	for _, input := range []string{
-		"https://mangakatana.com/read/example/en/chapter-1",
-		"https://mangakatana.live/read/example/en/chapter-1",
-		"https://mangakatana.one/read/example/en/chapter-1",
-	} {
-		got, err := mangaKatanaURL("https://mangakatana.one", input)
+func TestMangaKatanaURLPreservesExplicitMirrorAndLegacyHost(t *testing.T) {
+	cases := []struct {
+		base  string
+		input string
+		want  string
+	}{
+		{"https://mangakatana.com", "https://mangakatana.com/read/example/en/chapter-1", "https://mangakatana.com/read/example/en/chapter-1"},
+		{"https://mangakatana.com", "https://mangakatana.live/read/example/en/chapter-1", "https://mangakatana.live/read/example/en/chapter-1"},
+		{"https://mangakatana.com", "https://mangakatana.one/read/example/en/chapter-1", "https://mangakatana.one/read/example/en/chapter-1"},
+		{"https://mangakatana.one", "https://mangakatana.com/read/example/en/chapter-1", "https://mangakatana.one/read/example/en/chapter-1"},
+	}
+	for _, test := range cases {
+		got, err := mangaKatanaURL(test.base, test.input)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "https://mangakatana.one/read/example/en/chapter-1"
-		if got != want {
-			t.Errorf("mangaKatanaURL(%q) = %q, want %q", input, got, want)
+		if got != test.want {
+			t.Errorf("mangaKatanaURL(%q, %q) = %q, want %q", test.base, test.input, got, test.want)
 		}
 	}
 }

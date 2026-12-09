@@ -213,8 +213,6 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 		canonicalize = host == "manganelo.com" || host == "readmanganato.com"
 	case "mangakakalot":
 		canonicalize = host == "mangakakalots.com"
-	case "mangakatana":
-		canonicalize = host == "mangakatana.com" || host == "mangakatana.live"
 	case "webtoon":
 		canonicalize = host == "usw.webtoons.com" || host == "usw-m.webtoons.com" || host == "m.webtoons.com"
 	}

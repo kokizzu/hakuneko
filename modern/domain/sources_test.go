@@ -20,7 +20,7 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 	}
 	for id, wantURL := range map[string]string{
 		"mangadex":        "https://mangadex.org",
-		"mangakatana":     "https://mangakatana.one",
+		"mangakatana":     "https://mangakatana.com",
 		"asurascans":      "https://asurascans.com",
 		"komascans":       "https://komascans.com",
 		"nhentai":         "https://nhentai.net",
@@ -69,8 +69,8 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed", ""},
 		{"https://mangahub.io/manga/a-title", "mangakakalotfun", "a title", ""},
 		{"https://mangakatana.one/manga/infinite-leveling-murim", "mangakatana", "infinite leveling murim", ""},
-		{"https://mangakatana.live/manga/infinite-leveling-murim", "mangakatana", "infinite leveling murim", "https://mangakatana.one/manga/infinite-leveling-murim"},
-		{"https://mangakatana.com/manga/infinite-leveling-murim", "mangakatana", "infinite leveling murim", "https://mangakatana.one/manga/infinite-leveling-murim"},
+		{"https://mangakatana.live/manga/infinite-leveling-murim", "mangakatana", "infinite leveling murim", ""},
+		{"https://mangakatana.com/manga/infinite-leveling-murim", "mangakatana", "infinite leveling murim", ""},
 		{"https://komikindo.ch/komik/tada-de-wa-dakaremasen/", "komikindo", "tada de wa dakaremasen", ""},
 		{"https://usw-m.webtoons.com/en/thriller/pigpen/list?title_no=2275", "webtoon", "pigpen", "https://www.webtoons.com/en/thriller/pigpen/list?title_no=2275"},
 		{"https://xoxocomic.com/comic/a-game-of-thrones", "xoxocomic", "a game of thrones", ""},

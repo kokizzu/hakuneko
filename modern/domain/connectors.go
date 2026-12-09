@@ -100,7 +100,7 @@ func NewConnectors() map[string]Connector {
 		"holymanga":            siteConnector{id: "holymanga", base: "https://w30.holymanga.net", kind: "holymanga", defaultLanguage: "en"},
 		"mangafreak":           siteConnector{id: "mangafreak", base: "https://mangafreak.me", kind: "mangafreak", defaultLanguage: "en"},
 		"mangajar":             siteConnector{id: "mangajar", base: "https://mangajar.com", kind: "mangajar", defaultLanguage: "en"},
-		"mangakatana":          siteConnector{id: "mangakatana", base: "https://mangakatana.one", kind: "mangakatana", defaultLanguage: "en"},
+		"mangakatana":          siteConnector{id: "mangakatana", base: "https://mangakatana.com", kind: "mangakatana", defaultLanguage: "en"},
 		"kisscomic":            siteConnector{id: "kisscomic", base: "https://readcomiconline.li", kind: "kisscomic", defaultLanguage: "en"},
 		"comicextra":           siteConnector{id: "comicextra", base: "https://comixextra.com", kind: "comicextra", defaultLanguage: "en"},
 		"readcomicsonline":     siteConnector{id: "readcomicsonline", base: "https://readcomicsonline.ru", kind: "mangareader", defaultLanguage: "en"},
