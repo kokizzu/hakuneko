@@ -261,6 +261,44 @@ func TestClaimQueuedChapterOrdersByChapterNumberAcrossVolumeLabels(t *testing.T)
 	}
 }
 
+func TestSearchDownloadQueueSortsChapterLabelsNaturally(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.AddBookmarks(ctx, []Bookmark{{Connector: "fixture", MangaID: "series", Title: "Hero X Demon Queen"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, chapter := range []struct{ id, title string }{
+		{"ch1", "Chapter 1"},
+		{"ch10", "Chapter 10"},
+		{"ch11", "Chapter 11"},
+		{"ch2", "Chapter 2"},
+	} {
+		if err := store.SaveChapter(ctx, "fixture", "series", chapter.id, chapter.title, "en", "queued", "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE chapters SET updated_at=1 WHERE connector='fixture' AND manga_id='series'`); err != nil {
+		t.Fatal(err)
+	}
+	items, total, err := store.SearchDownloadQueue(ctx, "Hero X Demon Queen", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Chapter 1", "Chapter 2", "Chapter 10", "Chapter 11"}
+	if total != len(want) || len(items) != len(want) {
+		t.Fatalf("queue result count = %d, items = %d; want %d", total, len(items), len(want))
+	}
+	for index, title := range want {
+		if items[index].Title != title {
+			t.Fatalf("queue item %d = %q, want %q", index, items[index].Title, title)
+		}
+	}
+}
+
 func TestQueueByConnectorCountsQueuedChaptersAndUniqueTitles(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))

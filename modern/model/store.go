@@ -1084,7 +1084,7 @@ func (s *Store) SearchDownloadQueue(ctx context.Context, query string, limit, of
 	}
 	queryRows, err := s.db.QueryContext(ctx, `SELECT c.connector,c.manga_id,b.title,c.chapter_id,c.title,c.language,c.state,c.error,c.updated_at
 FROM chapters c JOIN bookmarks b ON b.connector=c.connector AND b.manga_id=c.manga_id `+where+`
-ORDER BY CASE c.state WHEN 'downloading' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,c.updated_at DESC,b.title COLLATE NOCASE,c.title COLLATE NOCASE
+ORDER BY CASE c.state WHEN 'downloading' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END,c.updated_at DESC,b.title COLLATE NOCASE,c.title COLLATE CHAPTERNATURALNOCASE
 LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
