@@ -192,6 +192,8 @@ func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
 		return requestedHost == "manganelo.com" || requestedHost == "readmanganato.com"
 	case "mangakakalot":
 		return requestedHost == "mangakakalots.com"
+	case "mangakatana":
+		return requestedHost == "mangakatana.com" || requestedHost == "mangakatana.live" || requestedHost == "mangakatana.one"
 	case "webtoon":
 		switch requestedHost {
 		case "usw.webtoons.com", "usw-m.webtoons.com", "m.webtoons.com":
@@ -211,6 +213,8 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 		canonicalize = host == "manganelo.com" || host == "readmanganato.com"
 	case "mangakakalot":
 		canonicalize = host == "mangakakalots.com"
+	case "mangakatana":
+		canonicalize = host == "mangakatana.com" || host == "mangakatana.live"
 	case "webtoon":
 		canonicalize = host == "usw.webtoons.com" || host == "usw-m.webtoons.com" || host == "m.webtoons.com"
 	}

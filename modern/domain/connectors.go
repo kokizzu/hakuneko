@@ -100,7 +100,7 @@ func NewConnectors() map[string]Connector {
 		"holymanga":            siteConnector{id: "holymanga", base: "https://w30.holymanga.net", kind: "holymanga", defaultLanguage: "en"},
 		"mangafreak":           siteConnector{id: "mangafreak", base: "https://mangafreak.me", kind: "mangafreak", defaultLanguage: "en"},
 		"mangajar":             siteConnector{id: "mangajar", base: "https://mangajar.com", kind: "mangajar", defaultLanguage: "en"},
-		"mangakatana":          siteConnector{id: "mangakatana", base: "https://mangakatana.com", kind: "mangakatana", defaultLanguage: "en"},
+		"mangakatana":          siteConnector{id: "mangakatana", base: "https://mangakatana.one", kind: "mangakatana", defaultLanguage: "en"},
 		"kisscomic":            siteConnector{id: "kisscomic", base: "https://readcomiconline.li", kind: "kisscomic", defaultLanguage: "en"},
 		"comicextra":           siteConnector{id: "comicextra", base: "https://comixextra.com", kind: "comicextra", defaultLanguage: "en"},
 		"readcomicsonline":     siteConnector{id: "readcomicsonline", base: "https://readcomicsonline.ru", kind: "mangareader", defaultLanguage: "en"},
@@ -130,6 +130,8 @@ func NewConnectors() map[string]Connector {
 
 func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
 	switch c.kind {
+	case "mangakatana":
+		return mangaKatanaChapters(ctx, client, c.base, bookmark)
 	case "holymanga":
 		return holyMangaChapters(ctx, client, c.base, bookmark)
 	case "mangajar":
@@ -297,7 +299,11 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 			return node.Type == html.ElementNode && node.DataAtom == atom.Source && hasClass(node, "page-image")
 		})
 	case "mangakatana":
-		return mangaKatanaPages(ctx, client, chapter.ID)
+		chapterURL, err := mangaKatanaURL(c.base, chapter.ID)
+		if err != nil {
+			return nil, err
+		}
+		return mangaKatanaPages(ctx, client, chapterURL)
 	case "komascans":
 		return komaScansPages(ctx, client, chapter.ID)
 	case "mangafreak":
@@ -775,7 +781,12 @@ func mangaKatanaPages(ctx context.Context, client *http.Client, chapterURL strin
 	// Keep compatibility with chapter pages that still render image URLs in
 	// their DOM, but skip the `data-src="#"` placeholders used by lazy loading.
 	walk(doc, func(node *html.Node) {
-		if node.Type != html.ElementNode || node.DataAtom != atom.Img || !hasAncestorID(node, "imgs") || !hasAncestorClass(node, "wrap_img") {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Img {
+			return
+		}
+		currentReaderImage := hasClass(node, "chapter-page-img") && hasAncestorClass(node, "chapter-reader")
+		legacyReaderImage := hasAncestorID(node, "imgs") && hasAncestorClass(node, "wrap_img")
+		if !currentReaderImage && !legacyReaderImage {
 			return
 		}
 		if src := firstAttribute(node, "data-src", "data-url", "srcset", "src"); isUsablePageSource(src) {

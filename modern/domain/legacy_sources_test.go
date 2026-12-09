@@ -43,6 +43,67 @@ func TestMangaKatanaAdapterReadsScriptImageURLsAndIgnoresPlaceholders(t *testing
 	}
 }
 
+func TestMangaKatanaCurrentSiteLoadsAllChapterBatchesAndReaderImages(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manga/infinite-leveling-murim":
+			_, _ = fmt.Fprint(w, `<html><h1>Infinite Leveling: Murim</h1><div class="genres-content"><a href="/genre/action">Action</a></div><section id="chapterlist" class="panel-manga-chapter m-list" data-chapters-url="/manga/infinite-leveling-murim/chapters"><ul class="chapter-list-item" data-code="EN" data-offset="1" data-total="2" data-has-more="true"><li><a class="chapter-name" href="/read/infinite-leveling-murim/en/chapter-2">Chapter 2</a></li></ul></section></html>`)
+		case "/manga/infinite-leveling-murim/chapters":
+			if r.URL.Query().Get("lang") != "EN" || r.URL.Query().Get("offset") != "1" {
+				t.Errorf("chapter batch query = %v, want lang=EN offset=1", r.URL.Query())
+			}
+			if r.Header.Get("X-Requested-With") != "XMLHttpRequest" {
+				t.Errorf("X-Requested-With = %q, want XMLHttpRequest", r.Header.Get("X-Requested-With"))
+			}
+			_, _ = fmt.Fprint(w, `<span class="chapter-batch-meta" data-has-more="false" data-next-offset="2" data-total="2"></span><li><a class="chapter-name" href="/read/infinite-leveling-murim/en/chapter-1">Chapter 1</a></li>`)
+		case "/read/infinite-leveling-murim/en/chapter-2":
+			_, _ = fmt.Fprintf(w, `<main class="chapter-reader"><figure><img class="chapter-page-img" src="%s/images/2.webp"></figure></main>`, server.URL)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "mangakatana", base: server.URL, kind: "mangakatana", defaultLanguage: "en"}
+	bookmark := model.Bookmark{Connector: "mangakatana", MangaID: server.URL + "/manga/infinite-leveling-murim", Title: "Infinite Leveling: Murim"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 2 || chapters[0].Title != "Chapter 2" || chapters[1].Title != "Chapter 1" {
+		t.Fatalf("chapters = %+v, want both initial and paginated chapters", chapters)
+	}
+	if chapters[0].Language != "en" || chapters[0].MangaTitle != "Infinite Leveling: Murim" || len(chapters[0].MangaTags) != 1 || chapters[0].MangaTags[0] != "Action" {
+		t.Fatalf("chapter metadata = %+v, want English chapter and manga title", chapters[0])
+	}
+
+	pages, err := connector.ListPages(context.Background(), server.Client(), chapters[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 || pages[0].URL != server.URL+"/images/2.webp" {
+		t.Fatalf("pages = %+v, want the current reader's chapter-page-img", pages)
+	}
+}
+
+func TestMangaKatanaURLsMoveOldDomainsToCurrentHost(t *testing.T) {
+	for _, input := range []string{
+		"https://mangakatana.com/read/example/en/chapter-1",
+		"https://mangakatana.live/read/example/en/chapter-1",
+		"https://mangakatana.one/read/example/en/chapter-1",
+	} {
+		got, err := mangaKatanaURL("https://mangakatana.one", input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "https://mangakatana.one/read/example/en/chapter-1"
+		if got != want {
+			t.Errorf("mangaKatanaURL(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestHentai2ReadAdapterReadsInertiaChaptersAndReaderPages(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
