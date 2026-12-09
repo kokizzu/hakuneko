@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/kokizzu/hakuneko-modern/model"
@@ -18,8 +19,14 @@ type mangaBatChapterListResponse struct {
 			Name string `json:"chapter_name"`
 			Slug string `json:"chapter_slug"`
 		} `json:"chapters"`
+		Pagination struct {
+			Limit   int  `json:"limit"`
+			HasMore bool `json:"has_more"`
+		} `json:"pagination"`
 	} `json:"data"`
 }
+
+const mangaBatChapterPageSize = 100
 
 func mangaBatChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
 	mangaURL, err := siteURL(base, bookmark.MangaID)
@@ -56,21 +63,68 @@ func mangaBatChapters(ctx context.Context, client *http.Client, base string, boo
 	if err != nil {
 		return nil, err
 	}
-	var response mangaBatChapterListResponse
-	if err := fetchJSON(ctx, client, apiAddress, mangaURL, &response); err != nil {
+	apiURL, err := url.Parse(apiAddress)
+	if err != nil {
 		return nil, err
 	}
-	if !response.Success {
-		return nil, errors.New("MangaBat chapter-list API returned an unsuccessful response")
+	apiChapters := make([]struct {
+		Name string `json:"chapter_name"`
+		Slug string `json:"chapter_slug"`
+	}, 0, mangaBatChapterPageSize)
+	seenChapterSlugs := make(map[string]struct{})
+	for offset := 0; ; {
+		query := apiURL.Query()
+		query.Set("limit", strconv.Itoa(mangaBatChapterPageSize))
+		query.Set("offset", strconv.Itoa(offset))
+		apiURL.RawQuery = query.Encode()
+
+		var response mangaBatChapterListResponse
+		if err := fetchJSON(ctx, client, apiURL.String(), mangaURL, &response); err != nil {
+			return nil, err
+		}
+		if !response.Success {
+			return nil, errors.New("MangaBat chapter-list API returned an unsuccessful response")
+		}
+		if len(response.Data.Chapters) == 0 {
+			if offset == 0 {
+				return nil, errors.New("MangaBat chapter-list API returned no chapters")
+			}
+			return nil, errors.New("MangaBat chapter-list API returned an empty page before the chapter list ended")
+		}
+
+		newChapterCount := 0
+		for _, chapter := range response.Data.Chapters {
+			slug := strings.Trim(strings.TrimSpace(chapter.Slug), "/")
+			if slug == "" {
+				continue
+			}
+			if _, exists := seenChapterSlugs[slug]; exists {
+				continue
+			}
+			seenChapterSlugs[slug] = struct{}{}
+			newChapterCount++
+			apiChapters = append(apiChapters, chapter)
+		}
+		if !response.Data.Pagination.HasMore {
+			break
+		}
+		if newChapterCount == 0 {
+			return nil, errors.New("MangaBat chapter-list API pagination repeated without new chapters")
+		}
+		pageSize := response.Data.Pagination.Limit
+		if pageSize < 1 {
+			pageSize = len(response.Data.Chapters)
+		}
+		offset += pageSize
 	}
-	if len(response.Data.Chapters) == 0 {
-		return nil, errors.New("MangaBat chapter-list API returned no chapters")
+	if len(apiChapters) == 0 {
+		return nil, errors.New("MangaBat chapter-list API returned no usable chapters")
 	}
 	if chapterTemplate == "" {
 		chapterTemplate = strings.TrimRight(base, "/") + "/manga/__MANGA__/__CHAPTER__"
 	}
-	chapters := make([]Chapter, 0, len(response.Data.Chapters))
-	for _, item := range response.Data.Chapters {
+	chapters := make([]Chapter, 0, len(apiChapters))
+	for _, item := range apiChapters {
 		name := strings.TrimSpace(item.Name)
 		chapterSlug := strings.Trim(strings.TrimSpace(item.Slug), "/")
 		if name == "" || chapterSlug == "" {
