@@ -30,6 +30,7 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 		"xcomicme":        "https://xcomic.me",
 		"mangakakalotfun": "https://mangahub.io",
 		"komikindo":       "https://komikindo.ch",
+		"nexustoon":       "https://nexustoon.com",
 	} {
 		var found bool
 		for _, source := range sources {
@@ -75,6 +76,7 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://usw-m.webtoons.com/en/thriller/pigpen/list?title_no=2275", "webtoon", "pigpen", "https://www.webtoons.com/en/thriller/pigpen/list?title_no=2275"},
 		{"https://xoxocomic.com/comic/a-game-of-thrones", "xoxocomic", "a game of thrones", ""},
 		{"https://xcomic.me/source/2vawxm", "xcomicme", "2vawxm", ""},
+		{"https://nexustoon.com/comic/elf-who-likes-to-be-humiliated/", "nexustoon", "elf who likes to be humiliated", ""},
 	}
 	for _, test := range cases {
 		t.Run(test.connector, func(t *testing.T) {

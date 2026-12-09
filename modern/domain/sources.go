@@ -115,6 +115,8 @@ func sourceDisplayName(id string) string {
 		return "Xoxocomic"
 	case "nhentai":
 		return "nHentai"
+	case "nexustoon":
+		return "NexusToon"
 	case "r34porn":
 		return "R34Porn"
 	default:
@@ -151,6 +153,8 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 			if galleryID, idErr := nhentaiGalleryID(parsed.String()); idErr == nil {
 				title = "nHentai gallery " + galleryID
 			}
+		} else if source.ID == "nexustoon" {
+			title = strings.Title(title)
 		}
 		if title == "" {
 			return model.Bookmark{}, errors.New("manga URL does not contain a title")

@@ -31,7 +31,7 @@ func supportsCatalogSearch(connector Connector) bool {
 	switch source := connector.(type) {
 	case siteConnector:
 		switch source.kind {
-		case "wordpress", "mangahere", "mangatown", "mangabat", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon":
+		case "wordpress", "mangahere", "mangatown", "mangabat", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "nexustoon":
 			return true
 		case "mangastream":
 			return source.id == "komikindo" || source.id == "komikindoid"
@@ -125,6 +125,9 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	}
 	if c.kind == "komascans" {
 		return c.searchKomaScans(ctx, client, query)
+	}
+	if c.kind == "nexustoon" {
+		return nexusToonSearchManga(ctx, client, c.base, query)
 	}
 	referer := c.base
 	if c.kind == "mangabat" {

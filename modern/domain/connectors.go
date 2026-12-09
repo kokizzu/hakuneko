@@ -108,6 +108,7 @@ func NewConnectors() map[string]Connector {
 		"manganelotoday":       siteConnector{id: "manganelotoday", base: "http://manganelo.today", kind: "anyacg", defaultLanguage: "en"},
 		"mangastreamtoday":     siteConnector{id: "mangastreamtoday", base: "http://readms.today", kind: "anyacg", defaultLanguage: "en"},
 		"mangaraw":             siteConnector{id: "mangaraw", base: "https://www.mgeko.cc", kind: "mangaraw"},
+		"nexustoon":            siteConnector{id: "nexustoon", base: "https://nexustoon.com", kind: "nexustoon", defaultLanguage: "en"},
 		"comick":               comicKConnector{apiURL: "https://api.comick.io", imageBase: "https://meo.comick.pictures"},
 	}
 	connectors["batoto"] = newSourceFallbackConnectorWithRoutes("batoto", connectors["batoto"], map[string]Connector{
@@ -146,6 +147,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return xcomicChapters(ctx, client, c.base, bookmark)
 	case "mangabat":
 		return mangaBatChapters(ctx, client, c.base, bookmark)
+	case "nexustoon":
+		return nexusToonChapters(ctx, client, c.base, bookmark)
 	case "mangahere":
 		return mangaHereChapters(ctx, client, c.base, bookmark)
 	case "komascans":
@@ -274,6 +277,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
 			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasAncestorClass(node, "container-chapter-reader")
 		})
+	case "nexustoon":
+		return nexusToonPages(ctx, client, chapter.ID)
 	case "webtoon":
 		return pagesFromHTML(ctx, client, chapter.ID, c.base, func(node *html.Node) bool {
 			return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasClass(node, "_images")
