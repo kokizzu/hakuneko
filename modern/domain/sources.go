@@ -117,6 +117,8 @@ func sourceDisplayName(id string) string {
 		return "nHentai"
 	case "nexustoon":
 		return "NexusToon"
+	case "roliascan":
+		return "RoliaScan"
 	case "r34porn":
 		return "R34Porn"
 	default:
@@ -143,6 +145,15 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 		}
 		if strings.Trim(parsed.Path, "/") == "" {
 			return model.Bookmark{}, errors.New("manga URL must point to a title page, not a source homepage")
+		}
+		if source.ID == "roliascan" {
+			mangaPath, ok := roliaScanMangaPath(parsed.Path)
+			if !ok {
+				continue
+			}
+			parsed.Path = mangaPath
+			parsed.RawPath = ""
+			parsed.RawQuery = ""
 		}
 		title := titleFromMangaURL(parsed)
 		if source.ID == "asurascans" {
@@ -241,6 +252,8 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 		canonicalize = host == "isekaiscan.com"
 	case "manganel":
 		canonicalize = host == "manganelo.com" || host == "readmanganato.com"
+	case "roliascan":
+		canonicalize = host == "roliascan.com"
 	case "mangakakalot":
 		canonicalize = host == "mangakakalots.com"
 	case "webtoon":

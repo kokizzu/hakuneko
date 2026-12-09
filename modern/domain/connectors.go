@@ -109,6 +109,7 @@ func NewConnectors() map[string]Connector {
 		"mangastreamtoday":     siteConnector{id: "mangastreamtoday", base: "http://readms.today", kind: "anyacg", defaultLanguage: "en"},
 		"mangaraw":             siteConnector{id: "mangaraw", base: "https://www.mgeko.cc", kind: "mangaraw"},
 		"nexustoon":            siteConnector{id: "nexustoon", base: "https://nexustoon.com", kind: "nexustoon", defaultLanguage: "en"},
+		"roliascan":            siteConnector{id: "roliascan", base: "https://roliascan.com", kind: "roliascan", defaultLanguage: "en"},
 		"comick":               comicKConnector{apiURL: "https://api.comick.io", imageBase: "https://meo.comick.pictures"},
 	}
 	connectors["batoto"] = newSourceFallbackConnectorWithRoutes("batoto", connectors["batoto"], map[string]Connector{
@@ -155,6 +156,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return komaScansChapters(ctx, client, c.base, bookmark)
 	case "xoxocomic":
 		return xoxocomicChapters(ctx, client, c.base, bookmark)
+	case "roliascan":
+		return roliaScanChapters(ctx, client, c.base, bookmark)
 	}
 	uri, err := siteURL(c.base, bookmark.MangaID)
 	if err != nil {
@@ -285,6 +288,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		})
 	case "xoxocomic":
 		return xoxocomicPages(ctx, client, chapter.ID)
+	case "roliascan":
+		return roliaScanPages(ctx, client, chapter.ID)
 	case "mangahasu":
 		return mangaHasuPages(ctx, client, c.base, chapter.ID)
 	case "komiku":

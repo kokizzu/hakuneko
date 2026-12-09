@@ -31,6 +31,7 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 		"mangakakalotfun": "https://mangahub.io",
 		"komikindo":       "https://komikindo.ch",
 		"nexustoon":       "https://nexustoon.com",
+		"roliascan":       "https://roliascan.com",
 	} {
 		var found bool
 		for _, source := range sources {

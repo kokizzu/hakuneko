@@ -16,7 +16,7 @@ In **Bookmarks**, select a manga title to open its chapter list. Supported sourc
 
 The source pill in the library also shows connector history when available: `!` has one tooltip line per error category, and `✓` shows successful chapter-list checks. Each line contains the last local date and time, occurrence count, and error category or `OK`.
 
-The **Bookmarks** page includes a filterable directory of all 59 connectors registered in the Go app, with language tags and source links. Paste one or more manga URLs from a registered source to add each title once and start an automatic scan. The catalog search lets you select multiple indexed sources, caches results in SQLite per source and query, and currently has verified search adapters for 34 of the 59 connectors. The remaining sources are shown but disabled until their search formats are verified.
+The **Bookmarks** page includes a filterable directory of all 60 connectors registered in the Go app, with language tags and source links. Paste one or more manga URLs from a registered source to add each title once and start an automatic scan. The catalog search lets you select multiple indexed sources, caches results in SQLite per source and query, and currently has verified search adapters for 35 of the 60 connectors. The remaining sources are shown but disabled until their search formats are verified.
 
 To inspect a Telegram or HTML link export before importing it, run `make plan-bookmark-links LINK_FILE=/path/to/links.txt LINK_PLAN=/tmp/bookmark-link-plan.json`. The plan deduplicates URLs, sorts hosts, and separates supported title pages, chapter links, likely manga hosts without connectors, and unrelated links. It does not change the source file or library.
 
