@@ -92,6 +92,19 @@ test('empty Asura titles with numeric legacy IDs match their alternate titles', 
   }]);
 });
 
+test('empty legacy MangaDex numeric IDs match their verified cross-site title', () => {
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'mangadex', outcome: 'error', count: 2561 }],
+    bookmarks: [
+      { connector: 'mangadex', mangaId: 'https://www.mangadex.org/manga/26408/', title: '26408', downloadedChapters: 0 },
+      { connector: 'mangakatana', mangaId: 'gofun-go-no-sekai.21673', title: 'Gofun Go no Sekai', downloadedChapters: 53 },
+    ],
+  });
+
+  assert.deepEqual(plan.removeDuplicates.map(({ mangaId }) => mangaId), ['https://www.mangadex.org/manga/26408/']);
+  assert.equal(plan.removeDuplicates[0].alternateSources[0].connector, 'mangakatana');
+});
+
 test('empty faulty bookmarks recognize known source title variants', () => {
   const plan = buildFaultyConnectorPlan({
     outcomes: [{ connector: 'asurascans', outcome: 'error', count: 861 }],
