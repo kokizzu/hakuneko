@@ -24,6 +24,7 @@ function normalizeBookmarkTitle(bookmark) {
   if (connector === 'komiku') title = title.replace(/^komik\s+/i, '');
   const normalized = normalizeMangaTitle(title);
   const aliases = {
+    'it shows on your face ichijou san': 'ichijou san wa kao ni deyasui',
     '30 years since the prologue': '30 years have passed since the prologue',
     'capture the golem to escape clutches of poverty': 'capture the golem and escape poverty',
     'pick me up infinite gacha': 'pick me up',

@@ -120,6 +120,7 @@ test('empty faulty bookmarks recognize known source title variants', () => {
 
 test('empty faulty bookmarks match verified cross-site title variants without merging sequels or spin-offs', () => {
   const verifiedPairs = [
+    ['It Shows on Your Face, Ichijou-San', 'Ichijou San Wa Kao Ni Deyasui'],
     ['6 sai no kenja wa hikage no michi wo ayumitai', '6-sai no Kenja wa Hikage no Michi o Ayumitai'],
     ['capture the golem to escape clutches of poverty', 'Capture the Golem and Escape Poverty'],
     ['I Want You To Make a Disgusted Face and Show Me Your Underwear: I Want to See Your Underwear', 'I Want You To Show Me Your Panties With a Disgusted Face'],
