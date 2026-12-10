@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/kokizzu/hakuneko-modern/model"
@@ -111,14 +112,21 @@ func TestXcomicMeConnectorUsesSourceAndChapterPages(t *testing.T) {
 	}
 }
 
-func TestXcomicMeConnectorUsesCurrentTitleAndChapterPages(t *testing.T) {
+func TestXcomicMeTitleOverviewUsesMostCompleteEnglishSource(t *testing.T) {
+	var completeSource strings.Builder
+	for chapter := 16; chapter >= 1; chapter-- {
+		fmt.Fprintf(&completeSource, `<a href="/chapter/complete-%d">Chapter %d</a>`, chapter, chapter)
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/title/test-series":
 			_, _ = fmt.Fprint(w, `<meta property="og:title" content="The Fight Is Too Easy :: XCOMIC.ME">
-<a href="/chapter/chapter-2">Chapter 2</a>
-<a href="/chapter/chapter-1">Chapter 1</a>`)
-		case "/chapter/chapter-1":
+<div class="border border-base-300 hover:bg-base-200 relative"><span>🇬🇧</span><a href="/source/short">Fighting is Too Easy</a><span>14 chapters · 0 follows</span><a href="/chapter/short-14">Chapter 14</a></div>
+<div class="border border-base-300 hover:bg-base-200 relative"><span>🇬🇧</span><a href="/source/complete">Fighting is Too Easy</a><span>16 chapters · 0 follows</span><a href="/chapter/complete-16">Chapter 16</a></div>
+<div class="border border-base-300 hover:bg-base-200 relative"><span>🇰🇷</span><a href="/source/korean">Ssaumi Neomu Swipda</a><span>20 chapters · 0 follows</span><a href="/chapter/korean-20">Chapter 20</a></div>`)
+		case "/source/complete":
+			_, _ = fmt.Fprintf(w, `<meta property="og:title" content="Fighting is Too Easy :: XCOMIC.ME">%s`, completeSource.String())
+		case "/chapter/complete-1":
 			_, _ = fmt.Fprint(w, `<script>const pages = ["https://i01.img00.org/_f/page/1.webp"];</script>`)
 		default:
 			http.NotFound(w, r)
@@ -136,10 +144,10 @@ func TestXcomicMeConnectorUsesCurrentTitleAndChapterPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(chapters) != 2 || chapters[0].Title != "Chapter 2" || chapters[0].MangaTitle != "The Fight Is Too Easy" {
-		t.Fatalf("chapters = %+v, want two title-route chapters with parsed manga title", chapters)
+	if len(chapters) != 16 || chapters[0].Title != "Chapter 16" || chapters[0].ID != server.URL+"/chapter/complete-16" || chapters[0].MangaTitle != "Fighting is Too Easy" {
+		t.Fatalf("chapters = %+v, want 16 chapters from the most complete English source", chapters)
 	}
-	pages, err := connector.ListPages(context.Background(), http.DefaultClient, chapters[1])
+	pages, err := connector.ListPages(context.Background(), http.DefaultClient, chapters[15])
 	if err != nil {
 		t.Fatal(err)
 	}
