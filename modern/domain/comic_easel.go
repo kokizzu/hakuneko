@@ -55,7 +55,7 @@ func comicEaselChapters(ctx context.Context, client *http.Client, base string, b
 		return nil, err
 	}
 	query := endpoint.Query()
-	query.Set("search", seriesSlug)
+	query.Set("search", strings.ReplaceAll(seriesSlug, "-", " "))
 	query.Set("per_page", strconv.Itoa(comicEaselPageSize))
 	query.Set("_fields", "slug,link,title")
 	chapters := make([]Chapter, 0)

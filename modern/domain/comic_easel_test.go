@@ -28,7 +28,7 @@ func TestComicEaselListsNumericChaptersAcrossWordPressPages(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
-		if got := r.URL.Query().Get("search"); got != "hitoribocchi-no-isekai-kouryaku" {
+		if got := r.URL.Query().Get("search"); got != "hitoribocchi no isekai kouryaku" {
 			t.Errorf("search = %q; want series slug", got)
 		}
 		if got := r.URL.Query().Get("per_page"); got != "100" {
