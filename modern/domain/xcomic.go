@@ -23,10 +23,10 @@ func xcomicSourceURL(base, mangaID string) (string, error) {
 		return "", err
 	}
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) != 2 || parts[0] != "source" || parts[1] == "" {
-		return "", errors.New("XComic bookmark must point to a source title page")
+	if len(parts) != 2 || (parts[0] != "source" && parts[0] != "title") || parts[1] == "" {
+		return "", errors.New("XComic bookmark must point to a title page")
 	}
-	return siteURL(base, "/source/"+url.PathEscape(parts[1]))
+	return siteURL(base, "/"+parts[0]+"/"+url.PathEscape(parts[1]))
 }
 
 func xcomicChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {

@@ -111,6 +111,43 @@ func TestXcomicMeConnectorUsesSourceAndChapterPages(t *testing.T) {
 	}
 }
 
+func TestXcomicMeConnectorUsesCurrentTitleAndChapterPages(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/title/test-series":
+			_, _ = fmt.Fprint(w, `<meta property="og:title" content="The Fight Is Too Easy :: XCOMIC.ME">
+<a href="/chapter/chapter-2">Chapter 2</a>
+<a href="/chapter/chapter-1">Chapter 1</a>`)
+		case "/chapter/chapter-1":
+			_, _ = fmt.Fprint(w, `<script>const pages = ["https://i01.img00.org/_f/page/1.webp"];</script>`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector, ok := NewConnectors()["xcomicme"].(siteConnector)
+	if !ok {
+		t.Fatal("xcomic.me connector is not registered as a site connector")
+	}
+	connector.base = server.URL
+	bookmark := model.Bookmark{Connector: "xcomicme", MangaID: server.URL + "/title/test-series", Title: "test-series"}
+	chapters, err := connector.ListChapters(context.Background(), http.DefaultClient, bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 2 || chapters[0].Title != "Chapter 2" || chapters[0].MangaTitle != "The Fight Is Too Easy" {
+		t.Fatalf("chapters = %+v, want two title-route chapters with parsed manga title", chapters)
+	}
+	pages, err := connector.ListPages(context.Background(), http.DefaultClient, chapters[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 || pages[0].URL != "https://i01.img00.org/_f/page/1.webp" {
+		t.Fatalf("pages = %+v, want the embedded image from the chapter route", pages)
+	}
+}
+
 func TestBookmarkFromXcomicMeSourceURL(t *testing.T) {
 	bookmark, err := BookmarkFromURL("https://xcomic.me/source/2vawxm")
 	if err != nil {
