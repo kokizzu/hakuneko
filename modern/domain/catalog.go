@@ -34,7 +34,7 @@ func supportsCatalogSearch(connector Connector) bool {
 		case "wordpress", "mangahere", "mangatown", "mangabat", "mangapill", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "nexustoon", "roliascan", "asura":
 			return true
 		case "mangastream":
-			return source.id == "komikindo" || source.id == "komikindoid"
+			return source.id == "komikindo" || source.id == "komikindoid" || source.id == "komikcast"
 		default:
 			return false
 		}
@@ -122,6 +122,9 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	query = strings.TrimSpace(query)
 	if query == "" {
 		return nil, errors.New("catalog search query is empty")
+	}
+	if c.id == "komikcast" {
+		return komikcastCatalogSearch(ctx, client, c.base, query)
 	}
 	if c.kind == "komascans" {
 		return c.searchKomaScans(ctx, client, query)

@@ -91,7 +91,7 @@ func NewConnectors() map[string]Connector {
 		"platinumscans":        siteConnector{id: "platinumscans", base: "https://platinumscans.com", kind: "wordpress", defaultLanguage: "en"},
 		"mangazuki":            siteConnector{id: "mangazuki", base: "https://mangazuki.me", kind: "wordpress", defaultLanguage: "en"},
 		"manhuafast":           siteConnector{id: "manhuafast", base: "https://manhuafast.com", kind: "wordpress", defaultLanguage: "en"},
-		"komikcast":            siteConnector{id: "komikcast", base: "https://komikcast.cz", kind: "mangastream", defaultLanguage: "id"},
+		"komikcast":            siteConnector{id: "komikcast", base: komikcastCurrentBase, kind: "mangastream", defaultLanguage: "id"},
 		"komikucom":            siteConnector{id: "komikucom", base: "https://komiku.com", kind: "mangastream", defaultLanguage: "id"},
 		"readkomik":            siteConnector{id: "readkomik", base: "https://www.readkomik.com", kind: "mangastream", defaultLanguage: "en"},
 		"cosmicscansid":        siteConnector{id: "cosmicscansid", base: "https://cosmicscans.id", kind: "mangastream", defaultLanguage: "id"},
@@ -133,6 +133,9 @@ func NewConnectors() map[string]Connector {
 }
 
 func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
+	if c.id == "komikcast" && isKomikCastV2MangaID(bookmark.MangaID) {
+		return komikcastV2Chapters(ctx, client, c.base, bookmark)
+	}
 	switch c.kind {
 	case "mangakatana":
 		return mangaKatanaChapters(ctx, client, c.base, bookmark)
@@ -167,7 +170,11 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 	if err != nil {
 		return nil, err
 	}
-	doc, err := fetchHTML(ctx, client, uri, c.base)
+	referer := c.base
+	if c.id == "komikcast" {
+		referer = komikcastLegacyBase
+	}
+	doc, err := fetchHTML(ctx, client, uri, referer)
 	if err != nil {
 		return nil, err
 	}
@@ -278,6 +285,12 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 }
 
 func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
+	if c.id == "komikcast" {
+		if isKomikCastV2ChapterID(chapter.ID) {
+			return komikcastV2Pages(ctx, client, chapter.ID)
+		}
+		return mangaStreamPages(ctx, client, chapter.ID)
+	}
 	switch c.kind {
 	case "holymanga":
 		return holyMangaPages(ctx, client, chapter.ID)

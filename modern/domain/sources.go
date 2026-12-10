@@ -99,6 +99,8 @@ func sourceDisplayName(id string) string {
 		return "MangaBuddy"
 	case "komascans":
 		return "KOMA Scans"
+	case "komikcast":
+		return "KomikCast"
 	case "mangahere":
 		return "MangaHere"
 	case "mangapill":
@@ -160,7 +162,13 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 			parsed.RawQuery = ""
 		}
 		title := titleFromMangaURL(parsed)
-		if source.ID == "asurascans" {
+		if source.ID == "komikcast" {
+			if comic := parsed.Query().Get("comic"); comic != "" {
+				title = strings.ReplaceAll(strings.ReplaceAll(comic, "-", " "), "_", " ")
+			} else if !strings.HasPrefix(strings.ToLower(parsed.Path), "/komik/") {
+				continue
+			}
+		} else if source.ID == "asurascans" {
 			title = trimAsuraSlugSuffix(title)
 		} else if source.ID == "lonerlife" {
 			if _, ok := comicEaselSeriesSlug(parsed.Path); !ok {
@@ -229,6 +237,9 @@ func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
 		return true
 	}
 	if sourceID == "komikindoid" && requestedHost == "komikindo.ch" {
+		return true
+	}
+	if sourceID == "komikcast" && (requestedHost == "komikcast.cz" || requestedHost == "komikcast.mom") {
 		return true
 	}
 	switch sourceID {
