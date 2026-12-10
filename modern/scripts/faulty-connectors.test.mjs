@@ -105,6 +105,19 @@ test('empty legacy MangaDex numeric IDs match their verified cross-site title', 
   assert.equal(plan.removeDuplicates[0].alternateSources[0].connector, 'mangakatana');
 });
 
+test('empty legacy MangaDex ID 46310 matches its verified alternate title', () => {
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'mangadex', outcome: 'error', count: 2561 }],
+    bookmarks: [
+      { connector: 'mangadex', mangaId: 'https://www.mangadex.org/manga/46310/', title: '46310', downloadedChapters: 0 },
+      { connector: 'mangakakalot', mangaId: '/manga/ox922803', title: 'Are You Really Getting Married?', downloadedChapters: 47 },
+    ],
+  });
+
+  assert.deepEqual(plan.removeDuplicates.map(({ mangaId }) => mangaId), ['https://www.mangadex.org/manga/46310/']);
+  assert.equal(plan.removeDuplicates[0].alternateSources[0].connector, 'mangakakalot');
+});
+
 test('empty faulty bookmarks recognize known source title variants', () => {
   const plan = buildFaultyConnectorPlan({
     outcomes: [{ connector: 'asurascans', outcome: 'error', count: 861 }],

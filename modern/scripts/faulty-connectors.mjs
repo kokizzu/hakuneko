@@ -24,6 +24,9 @@ function normalizeBookmarkTitle(bookmark) {
   if (connector === 'mangadex' && /\/manga\/26408\/?$/u.test(String(bookmark?.mangaId ?? ''))) {
     title = 'Gofun Go no Sekai';
   }
+  if (connector === 'mangadex' && /\/manga\/46310\/?$/u.test(String(bookmark?.mangaId ?? ''))) {
+    title = 'Are You Really Getting Married?';
+  }
   if (connector === 'komiku') title = title.replace(/^komik\s+/i, '');
   const normalized = normalizeMangaTitle(title);
   const aliases = {
