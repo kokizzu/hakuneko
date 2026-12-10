@@ -78,6 +78,7 @@ func NewConnectors() map[string]Connector {
 		"asurascans":           siteConnector{id: "asurascans", base: "https://asurascans.com", kind: "asura", defaultLanguage: "en"},
 		"xcomic":               siteConnector{id: "xcomic", base: "https://xcomic.net", kind: "xcomic", defaultLanguage: "en"},
 		"xcomicme":             siteConnector{id: "xcomicme", base: "https://xcomic.me", kind: "xcomic", defaultLanguage: "en"},
+		"lonerlife":            siteConnector{id: "lonerlife", base: "https://lonerlifeinanotherworld.website", kind: "comic-easel", defaultLanguage: "en"},
 		"nhentai":              &nhentaiConnector{base: "https://nhentai.net", minInterval: 3200 * time.Millisecond},
 		"1stkissmanhua":        siteConnector{id: "1stkissmanhua", base: "https://1stkissmanhua.com", kind: "wordpress", defaultLanguage: "en"},
 		"365manga":             siteConnector{id: "365manga", base: "https://365manga.com", kind: "wordpress", defaultLanguage: "en"},
@@ -159,6 +160,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return xoxocomicChapters(ctx, client, c.base, bookmark)
 	case "roliascan":
 		return roliaScanChapters(ctx, client, c.base, bookmark)
+	case "comic-easel":
+		return comicEaselChapters(ctx, client, c.base, bookmark)
 	}
 	uri, err := siteURL(c.base, bookmark.MangaID)
 	if err != nil {
@@ -306,6 +309,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		})
 	case "wordpress":
 		return wordpressPages(ctx, client, chapter.ID)
+	case "comic-easel":
+		return comicEaselPages(ctx, client, chapter.ID)
 	case "flatmanga":
 		return flatMangaPages(ctx, client, chapter.ID)
 	case "mangastream":

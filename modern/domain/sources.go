@@ -123,6 +123,8 @@ func sourceDisplayName(id string) string {
 		return "RoliaScan"
 	case "r34porn":
 		return "R34Porn"
+	case "lonerlife":
+		return "Loner Life Mirror"
 	default:
 		if id == "" {
 			return "Unknown source"
@@ -160,6 +162,11 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 		title := titleFromMangaURL(parsed)
 		if source.ID == "asurascans" {
 			title = trimAsuraSlugSuffix(title)
+		} else if source.ID == "lonerlife" {
+			if _, ok := comicEaselSeriesSlug(parsed.Path); !ok {
+				continue
+			}
+			title = "Loner Life in Another World"
 		} else if source.ID == "webtoon" {
 			title = webtoonTitleFromURL(parsed)
 		} else if source.ID == "nhentai" {
