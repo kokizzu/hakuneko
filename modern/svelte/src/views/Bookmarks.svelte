@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
   import ConnectorHealth from './ConnectorHealth.svelte';
+  import { loadCatalogSourceSelection as loadSavedCatalogSourceSelection, saveCatalogSourceSelection as persistCatalogSourceSelection } from '../lib/catalog-source-state.js';
   import { migrateBookmarkViewState, readBookmarkViewState, saveBookmarkViewState } from '../lib/bookmark-state.js';
   import { normalizeBookmarkPage, normalizeStatusPayload } from '../lib/api-compat.js';
 
@@ -78,9 +79,7 @@
   }
 
   function saveCatalogSourceSelection() {
-    try {
-      window.localStorage.setItem('hakuneko:catalog-sources:v1', JSON.stringify(selectedCatalogSources));
-    } catch {}
+    persistCatalogSourceSelection(window.localStorage, selectedCatalogSources);
   }
 
   function setCatalogSource(sourceID, checked) {
@@ -138,14 +137,7 @@
     if (!response.ok) throw new Error(`Source list request failed (${response.status})`);
     const result = await response.json();
     availableSources = result.items || [];
-    const searchable = availableSources.filter((source) => source.searchable).map((source) => source.id);
-    let saved = null;
-    try {
-      const stored = window.localStorage.getItem('hakuneko:catalog-sources:v1');
-      const parsed = stored === null ? null : JSON.parse(stored);
-      if (Array.isArray(parsed)) saved = parsed;
-    } catch {}
-    selectedCatalogSources = saved === null ? searchable : saved.filter((id) => searchable.includes(id));
+    selectedCatalogSources = loadSavedCatalogSourceSelection(window.localStorage, availableSources);
     saveCatalogSourceSelection();
   }
 

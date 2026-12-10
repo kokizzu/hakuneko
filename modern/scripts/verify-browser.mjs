@@ -447,6 +447,10 @@ try {
         window.__connectorHealthFaultTest = new URL(location.href).searchParams.has('faultyConnectorTest');
         window.__legacyApiTest = new URL(location.href).searchParams.has('legacyApiTest');
         window.__catalogMultiTest = new URL(location.href).searchParams.has('catalogMultiTest');
+        if (new URL(location.href).searchParams.has('catalogLegacySelectionTest')) {
+          localStorage.removeItem('hakuneko:catalog-sources:v2');
+          localStorage.setItem('hakuneko:catalog-sources:v1', '["mangadex"]');
+        }
         let queueItems = [
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-2', title: 'Chapter 2', language: 'en', state: 'queued', updatedAt: '2026-12-05T01:00:00Z' },
           { connector: 'fixture', mangaId: 'alpha', mangaTitle: 'Manga Alpha', chapterId: 'chapter-3', title: 'Chapter 3', language: 'id', state: 'downloading', updatedAt: '2026-12-05T01:01:00Z' },
@@ -905,7 +909,7 @@ try {
       const importReport = await waitForBody(browserSession, (body) => body.includes('invalid 1'), 'URL import report');
       assert.match(importReport, /invalid 1/, 'unsupported clipboard links are reported without being added');
 
-      await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?catalogMultiTest=1` });
+      await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?catalogMultiTest=1&catalogLegacySelectionTest=1` });
       await waitForBody(browserSession, (body) => body.includes('Search and sync multiple manga site catalogs'), 'Catalog section');
       await browserSession.evaluate("document.querySelector('.mangaCatalog').open = true");
       const catalogSources = await waitForBody(browserSession, (body) => body.includes('Search is available for 2 indexed sites'), 'Catalog source capabilities');
@@ -913,6 +917,9 @@ try {
       assert.match(catalogSources, /Select all searchable \(2\)/);
       assert.equal(await browserSession.evaluate("document.querySelectorAll('.catalogSourceChoices input').length"), 3, 'all indexed sites appear in the source picker');
       assert.equal(await browserSession.evaluate("document.querySelectorAll('.catalogSourceChoices input:disabled').length"), 1, 'only the site without a verified adapter is disabled');
+      assert.equal(await browserSession.evaluate("document.querySelectorAll('.catalogSourceChoices input:checked').length"), 2, 'a legacy MangaDex-only preference migrates to all searchable sources');
+      assert.equal(await browserSession.evaluate("localStorage.getItem('hakuneko:catalog-sources:v2')"), '["mangadex","catalogfixture"]', 'the expanded default is persisted under the new preference key');
+      assert.equal(await browserSession.evaluate("document.querySelector('.catalogSourceChoices input:disabled').checked"), false, 'unsearchable indexed sites remain unselected');
       assert.match(catalogSources, /Komiku/);
       await browserSession.evaluate("document.querySelectorAll('.catalogSourceHeading .quietButton')[1]?.click()");
       await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?catalogMultiTest=1` });
