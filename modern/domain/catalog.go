@@ -31,7 +31,7 @@ func supportsCatalogSearch(connector Connector) bool {
 	switch source := connector.(type) {
 	case siteConnector:
 		switch source.kind {
-		case "wordpress", "mangahere", "mangatown", "mangabat", "mangapill", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "nexustoon", "roliascan", "asura":
+		case "wordpress", "mangahere", "mangatown", "mangabat", "mangapill", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "nexustoon", "roliascan", "asura", "mangadot":
 			return true
 		case "mangastream":
 			return source.id == "komikindo" || source.id == "komikindoid" || source.id == "komikcast"
@@ -189,6 +189,9 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	case "mangapill":
 		searchURL.Path = "/search"
 		params.Set("q", query)
+	case "mangadot":
+		searchURL.Path = "/search"
+		params.Set("search", query)
 	case "mangahere", "mangatown":
 		searchURL.Path = "/search"
 		params.Set("name", query)
@@ -292,6 +295,12 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 		if c.kind == "webtoon" {
 			if titleNode := descendant(node, func(child *html.Node) bool {
 				return child.Type == html.ElementNode && hasClass(child, "title")
+			}); titleNode != nil {
+				title = strings.TrimSpace(cleanText(titleNode))
+			}
+		} else if c.kind == "mangadot" {
+			if titleNode := descendant(node, func(child *html.Node) bool {
+				return child.Type == html.ElementNode && hasCatalogAttribute(child, "data-tl-en")
 			}); titleNode != nil {
 				title = strings.TrimSpace(cleanText(titleNode))
 			}
@@ -406,9 +415,20 @@ func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
 		return hasClass(node, "_card_item") && strings.HasSuffix(strings.ToLower(path), "/list")
 	case "mangastream":
 		return hasAncestorName(node, "h3") && strings.HasPrefix(strings.ToLower(path), "/komik/")
+	case "mangadot":
+		return hasClass(node, "group") && mangaDotMangaPathPattern.MatchString(path)
 	default:
 		return false
 	}
+}
+
+func hasCatalogAttribute(node *html.Node, name string) bool {
+	for _, attr := range node.Attr {
+		if attr.Key == name {
+			return true
+		}
+	}
+	return false
 }
 
 func (c sourceFallbackConnector) SearchManga(ctx context.Context, client *http.Client, query string) ([]CatalogManga, error) {

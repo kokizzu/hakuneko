@@ -282,6 +282,10 @@ func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 			html: `<div><a href="/manga/alpha-story/" title="Alpha Story"><img alt="Alpha Story"></a><a href="/manga/alpha-story/">Alpha Story</a></div>`,
 		},
 		{
+			name: "MangaDot", kind: "mangadot", path: "/search", queryKey: "search", queryValue: "Alpha Story",
+			html: `<a class="group flex flex-col" href="/manga/118"><span data-tl-en="">Alpha Story</span><span data-tl-show="na">別名</span></a><a class="group" href="/chapter/1">Chapter 1</a><a href="/manga/not-numeric">Ignored slug</a>`,
+		},
+		{
 			name: "Webtoon", kind: "webtoon", path: "/en/search", queryKey: "keyword", queryValue: "Alpha Story",
 			html: `<li><a class="link _card_item" href="/en/action/alpha-story/list?title_no=123"><div class="info_text"><strong class="title">Alpha Story</strong></div></a></li>`,
 		},
@@ -327,7 +331,7 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "komikcast", "nexustoon", "roliascan", "asurascans"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "komikcast", "nexustoon", "roliascan", "asurascans", "mangadot"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}
