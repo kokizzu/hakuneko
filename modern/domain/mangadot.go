@@ -129,7 +129,22 @@ func mangaDotEnglishChapter(node *html.Node, label string) bool {
 func mangaDotMetadata(doc *html.Node, fallbackTitle string) (string, []string) {
 	title, tags := mangaMetadataFromHTML(doc, fallbackTitle)
 	walk(doc, func(node *html.Node) {
-		if node.Type != html.ElementNode || node.DataAtom != atom.A {
+		if node.Type != html.ElementNode {
+			return
+		}
+		if node.DataAtom == atom.Meta {
+			key := strings.ToLower(strings.TrimSpace(attribute(node, "property")))
+			if key == "" {
+				key = strings.ToLower(strings.TrimSpace(attribute(node, "name")))
+			}
+			if key == "og:title" || key == "twitter:title" {
+				if primaryTitle := stripSiteSuffix(attribute(node, "content")); primaryTitle != "" {
+					title = primaryTitle
+				}
+			}
+			return
+		}
+		if node.DataAtom != atom.A {
 			return
 		}
 		value := strings.TrimSpace(cleanText(node))

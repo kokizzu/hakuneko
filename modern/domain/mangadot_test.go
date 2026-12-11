@@ -23,8 +23,8 @@ func TestMangaDotListsPointGifterEnglishChaptersAndPages(t *testing.T) {
 			if r.Header.Get("Referer") != server.URL {
 				t.Errorf("manga page Referer = %q, want %q", r.Header.Get("Referer"), server.URL)
 			}
-			_, _ = fmt.Fprint(w, `<html><head><meta property="og:title" content="Point Gifter | MangaDot"></head><body>
-				<h1>The Strongest Solo Life in Another World of a Point Gifter.</h1>
+			_, _ = fmt.Fprint(w, `<html><head><meta property="og:title" content="The Strongest Solo Life in Another World of a Point Gifter. | MangaDot"></head><body>
+				<h1><span data-tl-en="">The Strongest Solo Life in Another World of a Point Gifter.</span><span data-tl-show="ro">Point Gifter no Isekai Saikyou Slow Life</span></h1>
 				<div class="flex flex-wrap items-center gap-1.5"><a href="/search?genre=Action&amp;page=1">Action</a><a href="/search?genre=Fantasy&amp;page=1">Fantasy</a></div>
 				<a href="/chapter/3208575?source=user" aria-label="Ch. 28.3: Chapter 28.3 (English, Thunderscans), unread"></a>
 				<a href="/chapter/3208574?source=user" aria-label="Ch. 28.2: Chapter 28.2 (Japanese, Raw), unread"></a>
