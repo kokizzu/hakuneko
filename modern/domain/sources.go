@@ -91,6 +91,8 @@ func sourceDisplayName(id string) string {
 		return "MangaDex"
 	case "mangafire":
 		return "MangaFire"
+	case "mangadot":
+		return "MangaDot"
 	case "asurascans":
 		return "Asura Scans"
 	case "xcomic":
@@ -242,6 +244,9 @@ func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
 	if sourceID == "komikcast" && (requestedHost == "komikcast.cz" || requestedHost == "komikcast.mom") {
 		return true
 	}
+	if sourceID == "mangadot" && requestedHost == "mangadot.to" {
+		return true
+	}
 	switch sourceID {
 	case "isekaiscan":
 		return requestedHost == "isekaiscan.com"
@@ -280,6 +285,8 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 		canonicalize = strings.HasPrefix(strings.ToLower(requested.Hostname()), "www.")
 	case "webtoon":
 		canonicalize = host == "usw.webtoons.com" || host == "usw-m.webtoons.com" || host == "m.webtoons.com"
+	case "mangadot":
+		canonicalize = host == "mangadot.to" || strings.HasPrefix(strings.ToLower(requested.Hostname()), "www.")
 	}
 	if canonicalize {
 		requested.Scheme = base.Scheme

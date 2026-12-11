@@ -1,0 +1,156 @@
+package domain
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+
+	"github.com/kokizzu/hakuneko-modern/model"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+var (
+	mangaDotMangaPathPattern   = regexp.MustCompile(`^/manga/[1-9][0-9]*/?$`)
+	mangaDotChapterPathPattern = regexp.MustCompile(`^/chapter/[1-9][0-9]*/?$`)
+	mangaDotChapterNumber      = regexp.MustCompile(`(?i)\bch(?:apter)?\.?\s*([0-9]+(?:\.[0-9]+)*(?:[a-z])?)\b`)
+	mangaDotEnglishLabel       = regexp.MustCompile(`(?i)(^|[^a-z])english($|[^a-z])`)
+)
+
+func mangaDotChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
+	mangaURL, err := siteURL(base, bookmark.MangaID)
+	if err != nil {
+		return nil, err
+	}
+	mangaURI, err := mangaDotPageURL(base, mangaURL, mangaDotMangaPathPattern)
+	if err != nil {
+		return nil, err
+	}
+	mangaURL = mangaURI.String()
+
+	doc, err := fetchHTML(ctx, client, mangaURL, base)
+	if err != nil {
+		return nil, err
+	}
+	title, tags := mangaDotMetadata(doc, bookmark.Title)
+	chapters := make([]Chapter, 0)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.A {
+			return
+		}
+		label := attribute(node, "aria-label")
+		if !mangaDotEnglishChapter(node, label) {
+			return
+		}
+		match := mangaDotChapterNumber.FindStringSubmatch(label)
+		if len(match) != 2 {
+			match = mangaDotChapterNumber.FindStringSubmatch(cleanText(node))
+		}
+		if len(match) != 2 {
+			return
+		}
+		chapterURL, err := siteURL(mangaURL, attribute(node, "href"))
+		if err != nil {
+			return
+		}
+		chapterURI, err := mangaDotPageURL(base, chapterURL, mangaDotChapterPathPattern)
+		if err != nil {
+			return
+		}
+		chapterURI.Fragment = ""
+		chapters = append(chapters, Chapter{
+			ID:       chapterURI.String(),
+			Title:    "Chapter " + match[1],
+			Language: "en",
+		})
+	})
+	chapters = uniqueChapters(chapters)
+	if len(chapters) == 0 {
+		return nil, errors.New("MangaDot manga has no English chapter links")
+	}
+	attachMangaMetadata(chapters, title, tags)
+	return chapters, nil
+}
+
+func mangaDotPages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
+	chapterURI, err := mangaDotPageURL(base, chapterURL, mangaDotChapterPathPattern)
+	if err != nil {
+		return nil, err
+	}
+	chapterURL = chapterURI.String()
+	pages, err := pagesFromHTML(ctx, client, chapterURL, base, func(node *html.Node) bool {
+		return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasClass(node, "reader-fp-img")
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(pages) == 0 {
+		return nil, errors.New("MangaDot chapter has no reader images")
+	}
+	return pages, nil
+}
+
+func mangaDotPageURL(base, rawURL string, pathPattern *regexp.Regexp) (*url.URL, error) {
+	baseURL, err := url.Parse(base)
+	if err != nil {
+		return nil, err
+	}
+	pageURL, err := url.Parse(rawURL)
+	if err != nil {
+		return nil, err
+	}
+	if !pageURL.IsAbs() {
+		pageURL = baseURL.ResolveReference(pageURL)
+	}
+	if pageURL.Scheme != "https" && pageURL.Scheme != "http" {
+		return nil, errors.New("MangaDot URL must use HTTP or HTTPS")
+	}
+	if normalizeSourceHost(pageURL.Hostname()) != normalizeSourceHost(baseURL.Hostname()) {
+		return nil, errors.New("MangaDot URL points to a different host")
+	}
+	if !pathPattern.MatchString(pageURL.Path) {
+		return nil, errors.New("MangaDot URL has an unsupported page path")
+	}
+	return pageURL, nil
+}
+
+func mangaDotEnglishChapter(node *html.Node, label string) bool {
+	for _, key := range []string{"lang", "data-language", "data-lang"} {
+		if strings.EqualFold(strings.TrimSpace(attribute(node, key)), "en") {
+			return true
+		}
+	}
+	return mangaDotEnglishLabel.MatchString(label)
+}
+
+func mangaDotMetadata(doc *html.Node, fallbackTitle string) (string, []string) {
+	title, tags := mangaMetadataFromHTML(doc, fallbackTitle)
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.A {
+			return
+		}
+		value := strings.TrimSpace(cleanText(node))
+		if !plausibleMangaTag(value) {
+			return
+		}
+		href, err := url.Parse(attribute(node, "href"))
+		if err != nil {
+			return
+		}
+		if href.IsAbs() && normalizeSourceHost(href.Hostname()) != "mangadot.net" {
+			return
+		}
+		query := href.Query()
+		for _, key := range []string{"genre", "tag", "theme", "demographic"} {
+			for _, listed := range query[key] {
+				if strings.EqualFold(strings.TrimSpace(listed), value) {
+					tags = append(tags, value)
+				}
+			}
+		}
+	})
+	return title, mergeTags(tags)
+}

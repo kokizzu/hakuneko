@@ -53,6 +53,7 @@ func NewConnectors() map[string]Connector {
 	connectors := map[string]Connector{
 		"mangadex":             mangaDexConnector{},
 		"mangafire":            mangaFireConnector{base: "https://mangafire.to"},
+		"mangadot":             siteConnector{id: "mangadot", base: "https://mangadot.net", kind: "mangadot", defaultLanguage: "en"},
 		"webtoon":              siteConnector{id: "webtoon", base: "https://www.webtoons.com", kind: "webtoon", defaultLanguage: "en"},
 		"xoxocomic":            siteConnector{id: "xoxocomic", base: "https://xoxocomic.com", kind: "xoxocomic", defaultLanguage: "en"},
 		"batoto":               batotoConnector{base: "https://bato.to"},
@@ -163,6 +164,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return xoxocomicChapters(ctx, client, c.base, bookmark)
 	case "roliascan":
 		return roliaScanChapters(ctx, client, c.base, bookmark)
+	case "mangadot":
+		return mangaDotChapters(ctx, client, c.base, bookmark)
 	case "comic-easel":
 		return comicEaselChapters(ctx, client, c.base, bookmark)
 	}
@@ -314,6 +317,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		return xoxocomicPages(ctx, client, chapter.ID)
 	case "roliascan":
 		return roliaScanPages(ctx, client, chapter.ID)
+	case "mangadot":
+		return mangaDotPages(ctx, client, c.base, chapter.ID)
 	case "mangahasu":
 		return mangaHasuPages(ctx, client, c.base, chapter.ID)
 	case "komiku":

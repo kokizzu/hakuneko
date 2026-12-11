@@ -20,6 +20,7 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 	}
 	for id, wantURL := range map[string]string{
 		"mangadex":        "https://mangadex.org",
+		"mangadot":        "https://mangadot.net",
 		"mangakatana":     "https://mangakatana.com",
 		"asurascans":      "https://asurascans.com",
 		"komascans":       "https://komascans.com",
@@ -67,6 +68,8 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://readmanganato.com/manga/example", "manganel", "example", "https://www.manganato.gg/manga/example"},
 		{"https://komascans.com/en/series/worn-and-torn-newbie", "komascans", "worn and torn newbie", ""},
 		{"https://nhentai.net/g/529925/", "nhentai", "nHentai gallery 529925", ""},
+		{"https://mangadot.net/manga/22331", "mangadot", "22331", ""},
+		{"https://mangadot.to/manga/22331", "mangadot", "22331", "https://mangadot.net/manga/22331"},
 		{"https://www.mangahere.cc/manga/example_title/", "mangahere", "example title", "/manga/example_title/"},
 		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed", ""},
 		{"https://mangahub.io/manga/a-title", "mangakakalotfun", "a title", ""},
