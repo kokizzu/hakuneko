@@ -331,12 +331,33 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "komikcast", "nexustoon", "roliascan", "asurascans", "mangadot"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "komikcast", "nexustoon", "roliascan", "asurascans", "mangadot", "zazamanga"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}
 	}
 	if !searchable["komiku"] {
 		t.Fatal("Komiku should advertise its catalog search adapter")
+	}
+}
+
+func TestZazaMangaCatalogSearchUsesItsMadaraTitleCard(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("s") != "Loner Life in Another World" || r.URL.Query().Get("post_type") != "wp-manga" {
+			t.Errorf("search request = %s; want WordPress manga search", r.URL.String())
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<div role="tabpanel" class="c-tabs-item"><div class="post-title font-title"><a href="/manga/loner-life-in-another-world">Loner Life in Another World</a></div></div><a href="/manga/loner-life-in-another-world/chapter-57-1">Chapter 57.1</a>`)
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "zazamanga", base: server.URL, kind: "wordpress", defaultLanguage: "en"}
+	results, err := connector.SearchManga(context.Background(), server.Client(), "Loner Life in Another World")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantURL := server.URL + "/manga/loner-life-in-another-world"
+	if len(results) != 1 || results[0].Title != "Loner Life in Another World" || results[0].URL != wantURL {
+		t.Fatalf("ZazaManga search = %+v; want one exact title result", results)
 	}
 }

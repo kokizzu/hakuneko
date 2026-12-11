@@ -274,7 +274,14 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 			return
 		}
 		parsed, parseErr := url.Parse(absolute)
-		if parseErr != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || !sourceHostMatches(c.id, baseURL.Hostname(), parsed.Hostname()) || strings.Trim(parsed.Path, "/") == "" || !catalogResultLinkMatches(c.kind, node, parsed.Path) {
+		if parseErr != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || !sourceHostMatches(c.id, baseURL.Hostname(), parsed.Hostname()) || strings.Trim(parsed.Path, "/") == "" {
+			return
+		}
+		catalogKind := c.kind
+		if c.id == "zazamanga" {
+			catalogKind = "zazamanga"
+		}
+		if !catalogResultLinkMatches(catalogKind, node, parsed.Path) {
 			return
 		}
 		parsed.Fragment = ""
@@ -389,6 +396,9 @@ func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
 	switch kind {
 	case "wordpress":
 		return hasAncestorName(node, "h3") && hasAncestorClass(node, "h4")
+	case "zazamanga":
+		segments := strings.Split(strings.Trim(path, "/"), "/")
+		return len(segments) == 2 && strings.EqualFold(segments[0], "manga") && segments[1] != ""
 	case "mangahere":
 		return hasAncestorClass(node, "manga-list-4-item-title")
 	case "mangatown":
