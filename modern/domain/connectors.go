@@ -54,6 +54,7 @@ func NewConnectors() map[string]Connector {
 		"mangadex":             mangaDexConnector{},
 		"mangafire":            mangaFireConnector{base: "https://mangafire.to"},
 		"mangadot":             siteConnector{id: "mangadot", base: "https://mangadot.net", kind: "mangadot", defaultLanguage: "en"},
+		"zazamanga":            siteConnector{id: "zazamanga", base: "https://www.zazamanga.com", kind: "wordpress", defaultLanguage: "en"},
 		"webtoon":              siteConnector{id: "webtoon", base: "https://www.webtoons.com", kind: "webtoon", defaultLanguage: "en"},
 		"xoxocomic":            siteConnector{id: "xoxocomic", base: "https://xoxocomic.com", kind: "xoxocomic", defaultLanguage: "en"},
 		"batoto":               batotoConnector{base: "https://bato.to"},
