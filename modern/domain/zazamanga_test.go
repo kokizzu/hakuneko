@@ -21,7 +21,7 @@ func TestZazaMangaConnectorReadsChaptersAndPages(t *testing.T) {
 				http.Error(w, "expected list style", http.StatusBadRequest)
 				return
 			}
-			_, _ = w.Write([]byte(`<div class="page-break"><img src="https://img.example/chapter-56-1/0.webp"></div><div class="page-break"><img src="https://img.example/chapter-56-1/1.webp"></div>`))
+			_, _ = w.Write([]byte(`<div class="reading-content"><img src="https://img.example/banner.png"><div class="page-break"><img class="wp-manga-chapter-img" src="https://img.example/chapter-56-1/0.webp"></div><div class="page-break"><img class="wp-manga-chapter-img" src="https://img.example/chapter-56-1/1.webp"></div></div>`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -60,5 +60,8 @@ func TestZazaMangaConnectorReadsChaptersAndPages(t *testing.T) {
 	}
 	if len(pages) != 2 || pages[0].URL != "https://img.example/chapter-56-1/0.webp" || pages[1].URL != "https://img.example/chapter-56-1/1.webp" {
 		t.Fatalf("pages = %+v; want both page image URLs", pages)
+	}
+	if pages[0].Referer != server.URL+"/" || pages[1].Referer != server.URL+"/" {
+		t.Fatalf("page referrers = %q and %q; want the source origin", pages[0].Referer, pages[1].Referer)
 	}
 }

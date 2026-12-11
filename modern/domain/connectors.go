@@ -295,6 +295,9 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		}
 		return mangaStreamPages(ctx, client, chapter.ID)
 	}
+	if c.id == "zazamanga" {
+		return zazaMangaPages(ctx, client, c.base, chapter.ID)
+	}
 	switch c.kind {
 	case "holymanga":
 		return holyMangaPages(ctx, client, chapter.ID)
@@ -869,6 +872,32 @@ func wordpressPages(ctx context.Context, client *http.Client, chapterURL string)
 			return node.Type == html.ElementNode && (node.DataAtom == atom.Source || node.DataAtom == atom.Img) &&
 				(hasAncestorClass(node, "page-break") || hasAncestorClass(node, "blocks-gallery-item") || hasAncestorClass(node, "reading-content") || hasAncestorName(node, "figure"))
 		})
+	}
+	return pages, nil
+}
+
+func zazaMangaPages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {
+	uri, err := url.Parse(chapterURL)
+	if err != nil {
+		return nil, err
+	}
+	query := uri.Query()
+	query.Set("style", "list")
+	uri.RawQuery = query.Encode()
+
+	origin, err := siteURL(base, "/")
+	if err != nil {
+		return nil, err
+	}
+	pages, err := pagesFromHTML(ctx, client, uri.String(), origin, func(node *html.Node) bool {
+		return node.Type == html.ElementNode && node.DataAtom == atom.Img &&
+			hasClass(node, "wp-manga-chapter-img") && hasAncestorClass(node, "page-break")
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range pages {
+		pages[i].Referer = origin
 	}
 	return pages, nil
 }
