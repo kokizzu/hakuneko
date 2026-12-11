@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-// SkipQueuedChapters removes selected pending chapters from automatic download
-// scans while keeping a reason in the chapter record. A manual queue request can
-// re-enable a skipped chapter later.
+// SkipQueuedChapters removes selected pending or failed chapters from automatic
+// download scans while keeping a reason in the chapter record. A manual queue
+// request can re-enable a skipped chapter later.
 func (s *Store) SkipQueuedChapters(ctx context.Context, connector, mangaID string, chapterIDs []string, reason string) (int, error) {
 	connector = strings.ToLower(strings.TrimSpace(connector))
 	mangaID = strings.TrimSpace(mangaID)
@@ -37,7 +37,7 @@ func (s *Store) SkipQueuedChapters(ctx context.Context, connector, mangaID strin
 	defer tx.Rollback()
 	skipped := 0
 	for chapterID := range unique {
-		result, err := tx.ExecContext(ctx, `UPDATE chapters SET state='skipped',error=?,updated_at=? WHERE connector=? AND manga_id=? AND chapter_id=? AND state='queued'`, reason, time.Now().UTC().Unix(), connector, mangaID, chapterID)
+		result, err := tx.ExecContext(ctx, `UPDATE chapters SET state='skipped',error=?,updated_at=? WHERE connector=? AND manga_id=? AND chapter_id=? AND state IN ('queued','error')`, reason, time.Now().UTC().Unix(), connector, mangaID, chapterID)
 		if err != nil {
 			return skipped, err
 		}

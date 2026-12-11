@@ -28,8 +28,11 @@ func TestSkipQueueRouteReturnsSkippedChapterState(t *testing.T) {
 	if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", "Chapter 1", "en", "queued", "", ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, "chapter-2", "Chapter 2", "en", "error", "", "HTTP 502"); err != nil {
+		t.Fatal(err)
+	}
 	app := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, root, false, ".cbz"), root, filepath.Join(root, "library.sqlite"), root).App()
-	request := httptest.NewRequest(http.MethodPost, "/api/queue/skip", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterIds":["chapter-1"],"reason":"duplicate exists locally"}`))
+	request := httptest.NewRequest(http.MethodPost, "/api/queue/skip", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterIds":["chapter-1","chapter-2"],"reason":"duplicate exists locally"}`))
 	request.Header.Set("Content-Type", "application/json")
 	response, err := app.Test(request)
 	if err != nil {
@@ -46,11 +49,11 @@ func TestSkipQueueRouteReturnsSkippedChapterState(t *testing.T) {
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Skipped != 1 || result.Unchanged != 0 {
-		t.Fatalf("skip result = %+v; want one skipped and none unchanged", result)
+	if result.Skipped != 2 || result.Unchanged != 0 {
+		t.Fatalf("skip result = %+v; want queued and failed chapters skipped", result)
 	}
 	states, err := store.ListChapterQueueStates(ctx, bookmark.Connector, bookmark.MangaID)
-	if err != nil || states["chapter-1"].State != "skipped" {
-		t.Fatalf("saved queue states = %+v, %v; want chapter-1 skipped", states, err)
+	if err != nil || states["chapter-1"].State != "skipped" || states["chapter-2"].State != "skipped" {
+		t.Fatalf("saved queue states = %+v, %v; want chapter-1 and chapter-2 skipped", states, err)
 	}
 }
