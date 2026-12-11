@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,6 +131,85 @@ func TestRemoveBookmarkRequiresFreshExactFilePreview(t *testing.T) {
 	}
 	if time.Since(deleted.DeletedAt) > time.Minute {
 		t.Fatal("deletion record timestamp is not recent")
+	}
+}
+
+func TestDeleteDownloadedChapterFilesPreservesSelectedArchivesAndReadProgress(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "zazamanga", MangaID: "loner-life", Title: "Loner Life"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, bookmark.Connector, bookmark.MangaID, "chapter-56-1", "chapter 56.1 lang en", "Chapter 56.1", 4); err != nil {
+		t.Fatal(err)
+	}
+	downloadDir := filepath.Join(root, "downloads")
+	paths := map[string]string{
+		"Chapter 56.1": filepath.Join(downloadDir, "Loner Life", "Chapter 56.1.cbz"),
+		"Chapter 57.1": filepath.Join(downloadDir, "Loner Life", "Chapter 57.1.cbz"),
+		"Chapter 10":   filepath.Join(downloadDir, "Loner Life", "Chapter 10.cbz"),
+	}
+	for title, path := range paths {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("archive"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		chapterID := "chapter-" + strings.TrimPrefix(title, "Chapter ")
+		titleKey := strings.ToLower(title) + " lang en"
+		if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapterID, title, "en", "downloaded", path, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+			Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: title, Path: path, PageCount: 2,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scanner := NewScanner(store, downloadDir, false, ".cbz")
+	_, allPaths, err := scanner.PreviewBookmarkRemoval(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil || len(allPaths) != 3 {
+		t.Fatalf("removal preview = %v, %v; want three tracked files", allPaths, err)
+	}
+
+	const reason = "Only Chapters 56.1 and 57.1 were requested"
+	deleted, cleanupErrors, err := scanner.DeleteDownloadedChapterFiles(ctx, bookmark.Connector, bookmark.MangaID, []string{paths["Chapter 10"]}, reason)
+	if err != nil || deleted != 1 {
+		t.Fatalf("DeleteDownloadedChapterFiles() = %d, %v; want one deleted chapter", deleted, err)
+	}
+	if len(cleanupErrors) != 0 {
+		t.Fatalf("cleanup errors = %v", cleanupErrors)
+	}
+	if _, err := os.Stat(paths["Chapter 10"]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("selected unwanted archive still exists; stat error = %v", err)
+	}
+	for _, title := range []string{"Chapter 56.1", "Chapter 57.1"} {
+		if _, err := os.Stat(paths[title]); err != nil {
+			t.Fatalf("kept %s archive: %v", title, err)
+		}
+	}
+	remaining, err := store.ListDownloadedChapters(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil || len(remaining) != 2 {
+		t.Fatalf("remaining downloaded chapters = %d, %v; want 2", len(remaining), err)
+	}
+	state, path, found, err := store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, "chapter-10", "en")
+	if err != nil || !found || state != "skipped" || path != "" {
+		t.Fatalf("removed chapter state = %q, %q, found=%v, err=%v; want skipped without stale path", state, path, found, err)
+	}
+	states, err := store.ListChapterQueueStates(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil || states["chapter-10"].State != "skipped" || states["chapter-10"].Error != reason {
+		t.Fatalf("removed chapter queue state = %+v, err=%v", states["chapter-10"], err)
+	}
+	progress, found, err := store.GetReadingProgress(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil || !found || progress.ChapterID != "chapter-56-1" || progress.Page != 4 || progress.Status != model.ReadingStatusStarted {
+		t.Fatalf("reading progress = %+v, found=%v, err=%v; want unchanged Chapter 56.1 page 4", progress, found, err)
 	}
 }
 

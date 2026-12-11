@@ -172,6 +172,57 @@ func (s *Scanner) DeleteBookmarkDownloads(ctx context.Context, connector, mangaI
 	return count, cleanupErrors, nil
 }
 
+// DeleteDownloadedChapterFiles removes an exact selected subset of a
+// bookmark's archives and persists a skipped state for those chapters.
+func (s *Scanner) DeleteDownloadedChapterFiles(ctx context.Context, connector, mangaID string, expectedPaths []string, reason string) (int, []string, error) {
+	unlock := s.titleLocks.acquire(titleOperationKey(connector, mangaID), true)
+	defer unlock()
+
+	_, currentPaths, err := s.previewBookmarkRemovalLocked(ctx, connector, mangaID)
+	if err != nil {
+		return 0, nil, err
+	}
+	expected, err := canonicalRemovalPaths(expectedPaths)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(expected) == 0 {
+		return 0, nil, errors.New("at least one downloaded chapter file must be selected")
+	}
+	currentSet := make(map[string]struct{}, len(currentPaths))
+	for _, path := range currentPaths {
+		currentSet[path] = struct{}{}
+	}
+	for _, path := range expected {
+		if _, found := currentSet[path]; !found {
+			return 0, nil, errors.New("selected chapter files changed after review; refresh the file list before deleting")
+		}
+	}
+
+	unlockFiles := s.lockRemovalFiles(expected)
+	defer unlockFiles()
+	for _, path := range expected {
+		if err := s.validateRemovalPath(path); err != nil {
+			return 0, nil, err
+		}
+	}
+	count, err := s.store.DeleteDownloadedChapterFiles(ctx, connector, mangaID, expected, reason)
+	if err != nil {
+		return 0, nil, err
+	}
+	cleanupErrors := make([]string, 0)
+	for _, path := range expected {
+		if err := s.validateRemovalPath(path); err != nil {
+			cleanupErrors = append(cleanupErrors, err.Error())
+			continue
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			cleanupErrors = append(cleanupErrors, fmt.Sprintf("delete %s: %v", path, err))
+		}
+	}
+	return count, cleanupErrors, nil
+}
+
 func (s *Scanner) rejectDeletedTitle(ctx context.Context, connector, mangaID string) error {
 	deleted, found, err := s.store.GetDeletedTitle(ctx, connector, mangaID)
 	if err != nil {
