@@ -165,6 +165,56 @@ func TestChapterAugmentationAddsOnlyConfiguredMangaUnoChapters(t *testing.T) {
 	}
 }
 
+func TestMangaHereListChaptersUsesConfiguredMangaUnoAugmentation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/manga/hitoribocchi_no_isekai_kouryaku/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte(`<html><head><title>Hitoribocchi no Isekai Kouryaku</title></head><body><div id="chapterlist"><a href="/manga/hitoribocchi_no_isekai_kouryaku/c001/1.html"><p class="title3">Ch.1</p></a></div></body></html>`))
+		case "/api/manga/loner-life-in-another-world":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"manga": map[string]any{"english_title": "Loner Life in Another World"},
+				"chapters": []map[string]any{
+					{"id": 16955513, "title": "Chapter 26.1", "chapter_number": "26.1000", "language": "en"},
+					{"id": 16955512, "title": "Chapter 26.2", "chapter_number": "26.2000", "language": "en"},
+					{"id": 16955511, "title": "Chapter 27", "chapter_number": "27", "language": "en"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	bookmark := model.Bookmark{
+		Connector: "mangahere",
+		MangaID:   "/manga/hitoribocchi_no_isekai_kouryaku/",
+		Title:     "Hitoribocchi no Isekai Kouryaku",
+	}
+	connector := siteConnector{
+		id: "mangahere", base: server.URL, kind: "mangahere", defaultLanguage: "en",
+		chapterAugmentConnectors: map[string]Connector{"mangauno": mangaUnoConnector{base: server.URL}},
+		chapterAugmentRoutes: map[string]chapterAugmentRoute{
+			bookmark.MangaID: {
+				connectorID: "mangauno",
+				mangaID:     server.URL + "/m/loner-life-in-another-world",
+				chapterNumbers: map[string]struct{}{
+					"26.1": {},
+					"26.2": {},
+				},
+			},
+		},
+	}
+
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 3 || chapters[0].Title != "Ch.1" || chapters[1].Title != "Ch.26.1" || chapters[2].Title != "Ch.26.2" {
+		t.Fatalf("MangaHere ListChapters() = %+v; want original chapter plus configured 26.1 and 26.2 only", chapters)
+	}
+}
+
 func TestMangaUnoChapterNumberNormalizesFixedPrecision(t *testing.T) {
 	for input, want := range map[string]string{"26.1000": "26.1", "26.2000": "26.2", "330.0000": "330", "026.0100": "26.01"} {
 		if got := mangaUnoChapterNumber(input); got != want {

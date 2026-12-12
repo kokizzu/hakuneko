@@ -175,7 +175,17 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 	case "nexustoon":
 		return nexusToonChapters(ctx, client, c.base, bookmark)
 	case "mangahere":
-		return mangaHereChapters(ctx, client, c.base, bookmark)
+		chapters, err := mangaHereChapters(ctx, client, c.base, bookmark)
+		if err != nil {
+			return nil, err
+		}
+		if len(c.chapterAugmentRoutes) > 0 {
+			chapters, err = augmentChapterList(ctx, client, bookmark, chapters, c.chapterAugmentConnectors, c.chapterAugmentRoutes)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return uniqueChapters(chapters), nil
 	case "komascans":
 		return komaScansChapters(ctx, client, c.base, bookmark)
 	case "xoxocomic":
