@@ -133,6 +133,8 @@ func sourceDisplayName(id string) string {
 		return "R34Porn"
 	case "lonerlife":
 		return "Loner Life Mirror"
+	case "dynasty":
+		return "Dynasty Reader"
 	default:
 		if id == "" {
 			return "Unknown source"
@@ -201,6 +203,12 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 				continue
 			}
 			title = strings.ReplaceAll(strings.ReplaceAll(slug, "-", " "), "_", " ")
+		} else if source.ID == "dynasty" {
+			if !dynastySeriesPathPattern.MatchString(parsed.Path) {
+				continue
+			}
+			parsed.RawQuery = ""
+			title = strings.Title(strings.ReplaceAll(path.Base(parsed.Path), "_", " "))
 		}
 		if title == "" {
 			return model.Bookmark{}, errors.New("manga URL does not contain a title")

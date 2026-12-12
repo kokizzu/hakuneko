@@ -133,6 +133,7 @@ func NewConnectors() map[string]Connector {
 		"nexustoon":            siteConnector{id: "nexustoon", base: "https://nexustoon.com", kind: "nexustoon", defaultLanguage: "en"},
 		"roliascan":            siteConnector{id: "roliascan", base: "https://roliascan.com", kind: "roliascan", defaultLanguage: "en"},
 		"comick":               comicKConnector{apiURL: "https://api.comick.io", catalogAPIURL: "https://api.comick.dev", imageBase: "https://meo.comick.pictures"},
+		"dynasty":              siteConnector{id: "dynasty", base: "https://dynasty-scans.com", kind: "dynasty", defaultLanguage: "en"},
 	}
 	connectors["batoto"] = newSourceFallbackConnectorWithRoutes("batoto", connectors["batoto"], map[string]Connector{
 		"mangadex":  connectors["mangadex"],
@@ -197,6 +198,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return mangaDotChapters(ctx, client, c.base, bookmark)
 	case "comic-easel":
 		return comicEaselChapters(ctx, client, c.base, bookmark)
+	case "dynasty":
+		return dynastyChapters(ctx, client, c.base, bookmark)
 	}
 	uri, err := siteURL(c.base, bookmark.MangaID)
 	if err != nil {
@@ -387,6 +390,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		return wordpressPages(ctx, client, chapter.ID)
 	case "comic-easel":
 		return comicEaselPages(ctx, client, chapter.ID)
+	case "dynasty":
+		return dynastyPages(ctx, client, c.base, chapter.ID)
 	case "flatmanga":
 		return flatMangaPages(ctx, client, chapter.ID)
 	case "mangastream":
