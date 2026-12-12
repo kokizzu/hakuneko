@@ -195,6 +195,12 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 			}
 		} else if source.ID == "nexustoon" {
 			title = strings.Title(title)
+		} else if source.ID == "comick" {
+			slug, ok := comicKMangaSlug(parsed.Path)
+			if !ok {
+				continue
+			}
+			title = strings.ReplaceAll(strings.ReplaceAll(slug, "-", " "), "_", " ")
 		}
 		if title == "" {
 			return model.Bookmark{}, errors.New("manga URL does not contain a title")
@@ -204,6 +210,8 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 		mangaID := parsed.String()
 		if source.ID == "mangahere" {
 			mangaID = canonicalMangaHereID(parsed)
+		} else if source.ID == "comick" {
+			mangaID, _ = comicKMangaSlug(parsed.Path)
 		}
 		return model.Bookmark{
 			Connector:     source.ID,
@@ -257,6 +265,9 @@ func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
 	if sourceID == "mangadot" && requestedHost == "mangadot.to" {
 		return true
 	}
+	if sourceID == "comick" && requestedHost == "comick.dev" {
+		return true
+	}
 	switch sourceID {
 	case "isekaiscan":
 		return requestedHost == "isekaiscan.com"
@@ -297,11 +308,25 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 		canonicalize = host == "usw.webtoons.com" || host == "usw-m.webtoons.com" || host == "m.webtoons.com"
 	case "mangadot":
 		canonicalize = host == "mangadot.to" || strings.HasPrefix(strings.ToLower(requested.Hostname()), "www.")
+	case "comick":
+		canonicalize = host == "comick.dev"
 	}
 	if canonicalize {
 		requested.Scheme = base.Scheme
 		requested.Host = base.Host
 	}
+}
+
+func comicKMangaSlug(pathValue string) (string, bool) {
+	segments := strings.Split(strings.Trim(pathValue, "/"), "/")
+	if len(segments) != 2 || !strings.EqualFold(segments[0], "comic") {
+		return "", false
+	}
+	slug := strings.TrimSpace(segments[1])
+	if slug == "" {
+		return "", false
+	}
+	return slug, true
 }
 
 func webtoonTitleFromURL(parsed *url.URL) string {

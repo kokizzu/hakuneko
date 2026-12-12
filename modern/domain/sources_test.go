@@ -70,6 +70,8 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://readmanganato.com/manga/example", "manganel", "example", "https://www.manganato.gg/manga/example"},
 		{"https://komascans.com/en/series/worn-and-torn-newbie", "komascans", "worn and torn newbie", ""},
 		{"https://nhentai.net/g/529925/", "nhentai", "nHentai gallery 529925", ""},
+		{"https://comick.dev/comic/underground-colosseum-sen", "comick", "underground colosseum sen", "underground-colosseum-sen"},
+		{"https://comick.io/comic/underground-colosseum-sen", "comick", "underground colosseum sen", "underground-colosseum-sen"},
 		{"https://mangadot.net/manga/22331", "mangadot", "22331", ""},
 		{"https://mangadot.to/manga/22331", "mangadot", "22331", "https://mangadot.net/manga/22331"},
 		{"https://manga.uno/m/loner-life-in-another-world", "mangauno", "loner life in another world", ""},
@@ -124,6 +126,7 @@ func TestBookmarkFromURLRejectsUnsupportedAndUnsafeInputs(t *testing.T) {
 	for _, input := range []string{
 		"https://example.invalid/manga/title",
 		"https://asuracomic.net/",
+		"https://comick.dev/search?q=sample",
 		"javascript:alert(1)",
 		"https://user@asuracomic.net/series/title",
 		"not a URL",
