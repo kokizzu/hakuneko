@@ -210,101 +210,110 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 	if err != nil {
 		return nil, err
 	}
-	var result []Chapter
-	walk(doc, func(node *html.Node) {
-		if node.Type != html.ElementNode || node.DataAtom != atom.A {
-			return
-		}
-		var parentMatch bool
-		switch c.kind {
-		case "mangahere":
-			parentMatch = hasAncestorID(node, "chapterlist")
-		case "mangapill":
-			href, parseErr := url.Parse(attribute(node, "href"))
-			parentMatch = parseErr == nil && strings.HasPrefix(href.Path, "/chapters/")
-		case "mangahasu":
-			parentMatch = hasAncestorClass(node, "list-chapter")
-		case "manganel":
-			parentMatch = hasAncestorClass(node, "chapter-list")
-		case "komiku":
-			parentMatch = hasAncestorID(node, "Daftar_Chapter")
-		case "mangatown":
-			parentMatch = hasAncestorClass(node, "chapter_list")
-		case "wordpress":
-			parentMatch = hasClass(node, "wp-manga-chapter") || hasAncestorClass(node, "wp-manga-chapter")
-		case "flatmanga":
-			parentMatch = hasClass(node, "chapter") && hasAncestorID(node, "tab-chapper")
-		case "mangastream":
-			parentMatch = hasAncestorID(node, "chapterlist") || hasAncestorID(node, "chapter_list") || hasAncestorClass(node, "komik_info-chapters")
-		case "mangakatana":
-			parentMatch = hasAncestorClass(node, "chapters")
-		case "mangafreak":
-			parentMatch = hasAncestorClass(node, "manga_series_list")
-		case "mangareader":
-			parentMatch = hasAncestorClass(node, "chapters")
-		case "comicextra":
-			parentMatch = hasAncestorID(node, "list")
-		case "kisscomic":
-			parentMatch = hasAncestorClass(node, "episodeList") || (hasAncestorClass(node, "section") && hasAncestorClass(node, "list"))
-		case "readcomicbooksonline":
-			parentMatch = hasAncestorClass(node, "field-item") && hasAncestorClass(node, "chapter")
-		case "anyacg":
-			parentMatch = hasAncestorClass(node, "cl")
-		case "webtoon":
-			parentMatch = hasClass(node, "detail_list_link") && hasAncestorClass(node, "_episodeItem")
-		}
-		if !parentMatch {
-			return
-		}
-		href := attribute(node, "href")
-		if href == "" {
-			return
-		}
-		chapterURI, err := siteURL(uri, href)
+	chapterDocs := []*html.Node{doc}
+	if c.kind == "webtoon" {
+		chapterDocs, err = webtoonChapterListDocs(ctx, client, uri, referer, doc)
 		if err != nil {
-			return
+			return nil, err
 		}
-		title := cleanText(node)
-		if c.kind == "mangahere" {
-			if titleNode := descendant(node, func(n *html.Node) bool {
-				return n.Type == html.ElementNode && n.DataAtom == atom.P && hasClass(n, "title3")
-			}); titleNode != nil {
-				title = cleanText(titleNode)
+	}
+	var result []Chapter
+	for _, chapterDoc := range chapterDocs {
+		walk(chapterDoc, func(node *html.Node) {
+			if node.Type != html.ElementNode || node.DataAtom != atom.A {
+				return
 			}
-		}
-		if c.kind == "mangastream" {
-			if titleNode := descendant(node, func(n *html.Node) bool {
-				return n.Type == html.ElementNode && n.DataAtom == atom.Span && hasClass(n, "chapternum")
-			}); titleNode != nil {
-				title = cleanText(titleNode)
+			var parentMatch bool
+			switch c.kind {
+			case "mangahere":
+				parentMatch = hasAncestorID(node, "chapterlist")
+			case "mangapill":
+				href, parseErr := url.Parse(attribute(node, "href"))
+				parentMatch = parseErr == nil && strings.HasPrefix(href.Path, "/chapters/")
+			case "mangahasu":
+				parentMatch = hasAncestorClass(node, "list-chapter")
+			case "manganel":
+				parentMatch = hasAncestorClass(node, "chapter-list")
+			case "komiku":
+				parentMatch = hasAncestorID(node, "Daftar_Chapter")
+			case "mangatown":
+				parentMatch = hasAncestorClass(node, "chapter_list")
+			case "wordpress":
+				parentMatch = hasClass(node, "wp-manga-chapter") || hasAncestorClass(node, "wp-manga-chapter")
+			case "flatmanga":
+				parentMatch = hasClass(node, "chapter") && hasAncestorID(node, "tab-chapper")
+			case "mangastream":
+				parentMatch = hasAncestorID(node, "chapterlist") || hasAncestorID(node, "chapter_list") || hasAncestorClass(node, "komik_info-chapters")
+			case "mangakatana":
+				parentMatch = hasAncestorClass(node, "chapters")
+			case "mangafreak":
+				parentMatch = hasAncestorClass(node, "manga_series_list")
+			case "mangareader":
+				parentMatch = hasAncestorClass(node, "chapters")
+			case "comicextra":
+				parentMatch = hasAncestorID(node, "list")
+			case "kisscomic":
+				parentMatch = hasAncestorClass(node, "episodeList") || (hasAncestorClass(node, "section") && hasAncestorClass(node, "list"))
+			case "readcomicbooksonline":
+				parentMatch = hasAncestorClass(node, "field-item") && hasAncestorClass(node, "chapter")
+			case "anyacg":
+				parentMatch = hasAncestorClass(node, "cl")
+			case "webtoon":
+				parentMatch = hasClass(node, "detail_list_link") && hasAncestorClass(node, "_episodeItem")
 			}
-		}
-		if c.kind == "webtoon" {
-			if titleNode := descendant(node, func(n *html.Node) bool {
-				return n.Type == html.ElementNode && hasClass(n, "subj")
-			}); titleNode != nil {
-				title = cleanText(titleNode)
+			if !parentMatch {
+				return
 			}
-		}
-		title = strings.TrimSpace(strings.ReplaceAll(title, bookmark.Title, ""))
-		if c.kind == "mangatown" {
-			title = stripMangaTitlePrefixFold(title, bookmark.Title)
-		}
-		if c.kind == "manganel" {
-			title = regexp.MustCompile(`(?i)\s+(manga|webtoon|others)\s*$`).ReplaceAllString(title, "")
-		}
-		if title == "" {
-			return
-		}
-		language := c.defaultLanguage
-		if c.kind == "komiku" {
-			language = "id"
-		}
-		if c.kind == "flatmanga" {
-			language = flagLanguage(doc, c.defaultLanguage)
-		}
-		result = append(result, Chapter{ID: chapterURI, Title: title, Language: language})
-	})
+			href := attribute(node, "href")
+			if href == "" {
+				return
+			}
+			chapterURI, err := siteURL(uri, href)
+			if err != nil {
+				return
+			}
+			title := cleanText(node)
+			if c.kind == "mangahere" {
+				if titleNode := descendant(node, func(n *html.Node) bool {
+					return n.Type == html.ElementNode && n.DataAtom == atom.P && hasClass(n, "title3")
+				}); titleNode != nil {
+					title = cleanText(titleNode)
+				}
+			}
+			if c.kind == "mangastream" {
+				if titleNode := descendant(node, func(n *html.Node) bool {
+					return n.Type == html.ElementNode && n.DataAtom == atom.Span && hasClass(n, "chapternum")
+				}); titleNode != nil {
+					title = cleanText(titleNode)
+				}
+			}
+			if c.kind == "webtoon" {
+				if titleNode := descendant(node, func(n *html.Node) bool {
+					return n.Type == html.ElementNode && hasClass(n, "subj")
+				}); titleNode != nil {
+					title = cleanText(titleNode)
+				}
+			}
+			title = strings.TrimSpace(strings.ReplaceAll(title, bookmark.Title, ""))
+			if c.kind == "mangatown" {
+				title = stripMangaTitlePrefixFold(title, bookmark.Title)
+			}
+			if c.kind == "manganel" {
+				title = regexp.MustCompile(`(?i)\s+(manga|webtoon|others)\s*$`).ReplaceAllString(title, "")
+			}
+			if title == "" {
+				return
+			}
+			language := c.defaultLanguage
+			if c.kind == "komiku" {
+				language = "id"
+			}
+			if c.kind == "flatmanga" {
+				language = flagLanguage(chapterDoc, c.defaultLanguage)
+			}
+			result = append(result, Chapter{ID: chapterURI, Title: title, Language: language})
+		})
+	}
 	if c.kind == "wordpress" && len(result) == 0 {
 		result, err = wordpressChapterList(ctx, client, uri, doc, bookmark, c.defaultLanguage)
 		if err != nil {
