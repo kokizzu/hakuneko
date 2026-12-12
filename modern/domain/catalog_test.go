@@ -331,13 +331,45 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "komikcast", "nexustoon", "roliascan", "asurascans", "mangadot", "zazamanga"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "komikcast", "nexustoon", "roliascan", "asurascans", "mangadot", "zazamanga", "lonerlife"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}
 	}
 	if !searchable["komiku"] {
 		t.Fatal("Komiku should advertise its catalog search adapter")
+	}
+}
+
+func TestComicEaselCatalogSearchReturnsOneSeriesForChapterResults(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" || r.URL.Query().Get("s") != "Loner Life" {
+			t.Errorf("search request = %s, want /?s=Loner+Life", r.URL.String())
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprintf(w, `<html><body>
+			<article><a rel="bookmark" href="%s/manga/hitoribocchi-no-isekai-kouryaku-chapter-344/">Hitoribocchi no Isekai Kouryaku Chapter 344</a></article>
+			<article><a rel="bookmark" href="%s/manga/hitoribocchi-no-isekai-kouryaku-chapter-343/">Hitoribocchi no Isekai Kouryaku Chapter 343</a></article>
+			<article><a rel="bookmark" href="%s/manga/other-series-chapter-1/">Unrelated Series Chapter 1</a></article>
+			<a href="%s/manga/hitoribocchi-no-isekai-kouryaku/">Series archive</a>
+		</body></html>`, server.URL, server.URL, server.URL, server.URL)
+	}))
+	defer server.Close()
+
+	connector := NewConnectors()["lonerlife"].(siteConnector)
+	connector.base = server.URL
+	got, err := connector.SearchManga(context.Background(), server.Client(), " Loner Life ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{{
+		ID:    "hitoribocchi-no-isekai-kouryaku",
+		Title: "Loner Life in Another World",
+		URL:   server.URL + "/manga/hitoribocchi-no-isekai-kouryaku-chapter-344/",
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Comic Easel catalog search = %+v, want %+v", got, want)
 	}
 }
 

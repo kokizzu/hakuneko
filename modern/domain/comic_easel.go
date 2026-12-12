@@ -17,7 +17,10 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-const comicEaselPageSize = 100
+const (
+	comicEaselPageSize      = 100
+	comicEaselLonerLifeSlug = "hitoribocchi-no-isekai-kouryaku"
+)
 
 var (
 	comicEaselChapterSlugPattern  = regexp.MustCompile(`(?i)^(.+)-chapter-(\d+(?:-\d+)*)$`)

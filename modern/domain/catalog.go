@@ -31,7 +31,7 @@ func supportsCatalogSearch(connector Connector) bool {
 	switch source := connector.(type) {
 	case siteConnector:
 		switch source.kind {
-		case "wordpress", "mangahere", "mangatown", "mangabat", "mangapill", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "nexustoon", "roliascan", "asura", "mangadot":
+		case "wordpress", "mangahere", "mangatown", "mangabat", "mangapill", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "nexustoon", "roliascan", "asura", "mangadot", "comic-easel":
 			return true
 		case "mangastream":
 			return source.id == "komikindo" || source.id == "komikindoid" || source.id == "komikcast"
@@ -211,6 +211,9 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	case "mangaraw":
 		searchURL.Path = "/search/"
 		params.Set("search", query)
+	case "comic-easel":
+		searchURL.Path = "/"
+		params.Set("s", query)
 	}
 	searchURL.RawQuery = params.Encode()
 	doc, err := fetchHTML(ctx, client, searchURL.String(), referer)
@@ -295,7 +298,17 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 			parsed.RawQuery = ""
 		}
 		canonicalURL := parsed.String()
-		if _, duplicate := seen[canonicalURL]; duplicate {
+		resultID := canonicalURL
+		seenID := canonicalURL
+		if c.kind == "comic-easel" {
+			seriesSlug, ok := comicEaselSeriesSlug(parsed.Path)
+			if !ok || seriesSlug != comicEaselLonerLifeSlug {
+				return
+			}
+			resultID = seriesSlug
+			seenID = seriesSlug
+		}
+		if _, duplicate := seen[seenID]; duplicate {
 			return
 		}
 		title := strings.TrimSpace(cleanText(node))
@@ -311,6 +324,8 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 			}); titleNode != nil {
 				title = strings.TrimSpace(cleanText(titleNode))
 			}
+		} else if c.kind == "comic-easel" {
+			title = "Loner Life in Another World"
 		}
 		if title == "" {
 			title = strings.TrimSpace(attribute(node, "title"))
@@ -318,8 +333,8 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 		if title == "" {
 			return
 		}
-		seen[canonicalURL] = struct{}{}
-		items = append(items, CatalogManga{ID: canonicalURL, Title: title, URL: canonicalURL})
+		seen[seenID] = struct{}{}
+		items = append(items, CatalogManga{ID: resultID, Title: title, URL: canonicalURL})
 	})
 	sort.Slice(items, func(i, j int) bool {
 		left, right := strings.ToLower(items[i].Title), strings.ToLower(items[j].Title)
@@ -417,6 +432,9 @@ func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
 		return strings.HasPrefix(strings.ToLower(path), "/manga/")
 	case "mangaraw":
 		return strings.HasPrefix(strings.ToLower(path), "/manga/")
+	case "comic-easel":
+		seriesSlug, ok := comicEaselSeriesSlug(path)
+		return ok && seriesSlug == comicEaselLonerLifeSlug
 	case "komiku":
 		return descendant(node, func(child *html.Node) bool {
 			return child.Type == html.ElementNode && child.DataAtom == atom.H3
