@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 )
@@ -48,12 +49,15 @@ func (l *Library) ImportLegacy(ctx context.Context) (ImportReport, error) {
 func (l *Library) BookmarkSource() string { return l.bookmarkFile }
 
 func (l *Library) RekeyDownloadedChapters(ctx context.Context) error {
-	return l.store.RekeyDownloadedChapters(ctx, func(connector, title string) string {
+	return l.store.RekeyDownloadedChapters(ctx, func(connector, _, mangaTitle, title string) (string, string) {
+		if connector == "mangatown" {
+			title = stripMangaTitlePrefixFold(title, mangaTitle)
+		}
 		language := chapterLanguage(title)
 		if language == "" && connector != "mangadex" {
 			language = "en"
 		}
-		return ChapterTitleKey(title, language)
+		return title, ChapterTitleKey(title, language)
 	})
 }
 
@@ -96,6 +100,9 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 					}
 					chapterTitle = strings.TrimSuffix(chapterTitle, filepath.Ext(chapterTitle))
 				}
+				if bookmark.Connector == "mangatown" {
+					chapterTitle = stripMangaTitlePrefixFold(chapterTitle, bookmark.Title)
+				}
 				language := chapterLanguage(chapterTitle)
 				if language == "" && bookmark.Connector != "mangadex" {
 					language = "en"
@@ -134,6 +141,25 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 		return DownloadImportReport{}, err
 	}
 	return DownloadImportReport{Files: len(entries), Rows: rows}, nil
+}
+
+func stripMangaTitlePrefixFold(title, mangaTitle string) string {
+	title = strings.TrimSpace(title)
+	mangaTitle = strings.TrimSpace(mangaTitle)
+	if title == "" || mangaTitle == "" {
+		return title
+	}
+	titleRunes := []rune(title)
+	mangaTitleRunes := []rune(mangaTitle)
+	if len(titleRunes) <= len(mangaTitleRunes) || !strings.EqualFold(string(titleRunes[:len(mangaTitleRunes)]), mangaTitle) {
+		return title
+	}
+	remainder := string(titleRunes[len(mangaTitleRunes):])
+	first, _ := utf8.DecodeRuneInString(remainder)
+	if !unicode.IsSpace(first) && !strings.ContainsRune(":-–—.#", first) {
+		return title
+	}
+	return strings.TrimLeft(remainder, " \t\r\n:-–—.#")
 }
 
 func NormalizeChapterTitle(title string) string {

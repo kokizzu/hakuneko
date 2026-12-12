@@ -1413,29 +1413,32 @@ func (s *Store) GetDownloadedChapter(ctx context.Context, connector, mangaID, ti
 	return chapter, nil
 }
 
-func (s *Store) RekeyDownloadedChapters(ctx context.Context, keyFor func(connector, title string) string) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT connector,manga_id,title_key,title,download_path,page_count FROM downloaded_chapters`)
+func (s *Store) RekeyDownloadedChapters(ctx context.Context, canonicalize func(connector, mangaID, mangaTitle, title string) (string, string)) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.connector,d.manga_id,coalesce(b.title,''),d.title_key,d.title,d.download_path,d.page_count
+FROM downloaded_chapters d LEFT JOIN bookmarks b ON b.connector=d.connector AND b.manga_id=d.manga_id`)
 	if err != nil {
 		return err
 	}
 	type rekey struct {
-		connector string
-		mangaID   string
-		oldKey    string
-		title     string
-		path      string
-		pageCount int
-		newKey    string
+		connector  string
+		mangaID    string
+		mangaTitle string
+		oldKey     string
+		title      string
+		path       string
+		pageCount  int
+		newTitle   string
+		newKey     string
 	}
 	items := make([]rekey, 0)
 	for rows.Next() {
 		var item rekey
-		if err := rows.Scan(&item.connector, &item.mangaID, &item.oldKey, &item.title, &item.path, &item.pageCount); err != nil {
+		if err := rows.Scan(&item.connector, &item.mangaID, &item.mangaTitle, &item.oldKey, &item.title, &item.path, &item.pageCount); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		item.newKey = keyFor(item.connector, item.title)
-		if item.newKey != "" && item.newKey != item.oldKey {
+		item.newTitle, item.newKey = canonicalize(item.connector, item.mangaID, item.mangaTitle, item.title)
+		if item.newTitle != "" && item.newKey != "" && (item.newKey != item.oldKey || item.newTitle != item.title) {
 			items = append(items, item)
 		}
 	}
@@ -1452,9 +1455,16 @@ func (s *Store) RekeyDownloadedChapters(ctx context.Context, keyFor func(connect
 	}
 	defer tx.Rollback()
 	for _, item := range items {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at)
-SELECT connector,manga_id,?,title,download_path,page_count,discovered_at,downloaded_at FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`,
-			item.newKey, item.connector, item.mangaID, item.oldKey); err != nil {
+		if item.newKey == item.oldKey {
+			if _, err := tx.ExecContext(ctx, `UPDATE downloaded_chapters SET title=? WHERE connector=? AND manga_id=? AND title_key=?`,
+				item.newTitle, item.connector, item.mangaID, item.oldKey); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at,file_size_bytes)
+SELECT connector,manga_id,?,?,download_path,page_count,discovered_at,downloaded_at,file_size_bytes FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`,
+			item.newKey, item.newTitle, item.connector, item.mangaID, item.oldKey); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.connector, item.mangaID, item.oldKey); err != nil {

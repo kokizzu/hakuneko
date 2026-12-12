@@ -286,6 +286,9 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 			}
 		}
 		title = strings.TrimSpace(strings.ReplaceAll(title, bookmark.Title, ""))
+		if c.kind == "mangatown" {
+			title = stripMangaTitlePrefixFold(title, bookmark.Title)
+		}
 		if c.kind == "manganel" {
 			title = regexp.MustCompile(`(?i)\s+(manga|webtoon|others)\s*$`).ReplaceAllString(title, "")
 		}
