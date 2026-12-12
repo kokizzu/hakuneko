@@ -435,3 +435,42 @@ func TestZazaMangaCatalogSearchUsesItsMadaraTitleCard(t *testing.T) {
 		t.Fatalf("ZazaManga search = %+v; want one exact title result", results)
 	}
 }
+
+func TestDynastyCatalogSearchReturnsSeriesOnly(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/search" || r.URL.Query().Get("q") != "Yotsuba & Touhou" {
+			t.Errorf("search request = %s, want Dynasty search for Yotsuba & Touhou", r.URL.String())
+		}
+		if r.Header.Get("Referer") != server.URL {
+			t.Errorf("search Referer = %q, want %q", r.Header.Get("Referer"), server.URL)
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<dl class="chapter-list">
+			<dd><a class="name" href="/series/suwakoto">Suwakoto!</a></dd>
+			<dd><a class="name" href="/chapters/suwakoto_ch01">Suwakoto! ch01</a></dd>
+			<dd><a class="name" href="/doujins/touhou_project">Touhou Project Doujin</a></dd>
+			<dd><a class="name" href="/series/alpha_story">Alpha &amp; Story</a></dd>
+			<dd><a class="name" href="/series/suwakoto">Duplicate</a></dd>
+			<dd><a class="name" href="https://outside.example/series/external">External</a></dd>
+		</dl>`)
+	}))
+	defer server.Close()
+
+	connector := NewConnectors()["dynasty"].(siteConnector)
+	connector.base = server.URL
+	if !supportsCatalogSearch(connector) {
+		t.Fatal("Dynasty should be advertised as supporting catalog search")
+	}
+	got, err := connector.SearchManga(context.Background(), server.Client(), " Yotsuba & Touhou ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{
+		{ID: server.URL + "/series/alpha_story", Title: "Alpha & Story", URL: server.URL + "/series/alpha_story"},
+		{ID: server.URL + "/series/suwakoto", Title: "Suwakoto!", URL: server.URL + "/series/suwakoto"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Dynasty catalog results = %+v, want %+v", got, want)
+	}
+}

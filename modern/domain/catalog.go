@@ -31,7 +31,7 @@ func supportsCatalogSearch(connector Connector) bool {
 	switch source := connector.(type) {
 	case siteConnector:
 		switch source.kind {
-		case "wordpress", "mangahere", "mangatown", "mangabat", "mangapill", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "nexustoon", "roliascan", "asura", "mangadot", "comic-easel":
+		case "wordpress", "mangahere", "mangatown", "mangabat", "mangapill", "mangakatana", "xcomic", "xoxocomic", "komascans", "mangafreak", "mangaraw", "komiku", "webtoon", "nexustoon", "roliascan", "asura", "mangadot", "comic-easel", "dynasty":
 			return true
 		case "mangastream":
 			return source.id == "komikindo" || source.id == "komikindoid" || source.id == "komikcast"
@@ -268,6 +268,9 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 	case "comic-easel":
 		searchURL.Path = "/"
 		params.Set("s", query)
+	case "dynasty":
+		searchURL.Path = "/search"
+		params.Set("q", query)
 	}
 	searchURL.RawQuery = params.Encode()
 	doc, err := fetchHTML(ctx, client, searchURL.String(), referer)
@@ -499,6 +502,8 @@ func catalogResultLinkMatches(kind string, node *html.Node, path string) bool {
 		return hasAncestorName(node, "h3") && strings.HasPrefix(strings.ToLower(path), "/komik/")
 	case "mangadot":
 		return hasClass(node, "group") && mangaDotMangaPathPattern.MatchString(path)
+	case "dynasty":
+		return hasClass(node, "name") && hasAncestorClass(node, "chapter-list") && dynastySeriesPathPattern.MatchString(path)
 	default:
 		return false
 	}
