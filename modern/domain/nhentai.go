@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,12 @@ import (
 )
 
 const nhentaiUserAgent = "HakuNeko-Modern/1.0 (+https://github.com/kokizzu/Hakuneko)"
+const nhentaiCatalogSearchInterval = 7 * time.Second
+
+var nhentaiCatalogSearchRequest = struct {
+	sync.Mutex
+	last time.Time
+}{}
 
 type nhentaiConnector struct {
 	base        string
@@ -57,7 +64,95 @@ type nhentaiPage struct {
 	Path   string `json:"path"`
 }
 
+type nhentaiSearchResponse struct {
+	Result []nhentaiSearchResult `json:"result"`
+}
+
+type nhentaiSearchResult struct {
+	ID            int64  `json:"id"`
+	EnglishTitle  string `json:"english_title"`
+	JapaneseTitle string `json:"japanese_title"`
+}
+
 func (nhentaiConnector) ID() string { return "nhentai" }
+
+func (c *nhentaiConnector) SearchManga(ctx context.Context, client *http.Client, query string) ([]CatalogManga, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, errors.New("catalog search query is empty")
+	}
+	if err := waitForNHentaiCatalogSearch(ctx); err != nil {
+		return nil, err
+	}
+
+	searchURL, err := url.Parse(strings.TrimRight(c.base, "/") + "/api/v2/search")
+	if err != nil {
+		return nil, err
+	}
+	params := searchURL.Query()
+	params.Set("query", query)
+	params.Set("page", "1")
+	searchURL.RawQuery = params.Encode()
+
+	address := searchURL.String()
+	body, err := fetchBytesWithUserAgent(ctx, client, address, strings.TrimRight(c.base, "/")+"/", nhentaiUserAgent, 8<<20)
+	if err != nil {
+		return nil, fmt.Errorf("nHentai catalog search: %w", err)
+	}
+	var response nhentaiSearchResponse
+	if err := decodeJSONResponse(address, body, &response); err != nil {
+		return nil, fmt.Errorf("nHentai catalog search: %w", err)
+	}
+
+	items := make([]CatalogManga, 0, len(response.Result))
+	seen := make(map[int64]struct{}, len(response.Result))
+	for _, result := range response.Result {
+		if result.ID < 1 {
+			continue
+		}
+		if _, duplicate := seen[result.ID]; duplicate {
+			continue
+		}
+		title := strings.TrimSpace(result.EnglishTitle)
+		if title == "" {
+			title = strings.TrimSpace(result.JapaneseTitle)
+		}
+		if title == "" {
+			continue
+		}
+		seen[result.ID] = struct{}{}
+		id := strconv.FormatInt(result.ID, 10)
+		items = append(items, CatalogManga{
+			ID:    id,
+			Title: title,
+			URL:   strings.TrimRight(c.base, "/") + "/g/" + id + "/",
+		})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		left, right := strings.ToLower(items[i].Title), strings.ToLower(items[j].Title)
+		if left == right {
+			return items[i].ID < items[j].ID
+		}
+		return left < right
+	})
+	return items, nil
+}
+
+func waitForNHentaiCatalogSearch(ctx context.Context) error {
+	nhentaiCatalogSearchRequest.Lock()
+	defer nhentaiCatalogSearchRequest.Unlock()
+	if wait := time.Until(nhentaiCatalogSearchRequest.last.Add(nhentaiCatalogSearchInterval)); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	nhentaiCatalogSearchRequest.last = time.Now()
+	return nil
+}
 
 func (c *nhentaiConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
 	id, err := nhentaiGalleryID(bookmark.MangaID)

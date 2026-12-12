@@ -373,7 +373,7 @@ func TestOnlySearchableSourcesAdvertiseCatalogSearch(t *testing.T) {
 	if !searchable["mangadex"] {
 		t.Fatal("MangaDex should advertise catalog search")
 	}
-	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "komikcast", "nexustoon", "roliascan", "asurascans", "mangadot", "zazamanga", "lonerlife", "mangauno"} {
+	for _, connector := range []string{"mangaread", "kissmangain", "mangahere", "mangatown", "mangakatana", "xcomic", "xcomicme", "xoxocomic", "komascans", "mangabat", "mangafreak", "mangaraw", "komiku", "webtoon", "komikindo", "komikindoid", "komikcast", "nexustoon", "roliascan", "asurascans", "mangadot", "zazamanga", "lonerlife", "mangauno", "nhentai"} {
 		if !searchable[connector] {
 			t.Errorf("%s should advertise its catalog search adapter", connector)
 		}
@@ -472,5 +472,48 @@ func TestDynastyCatalogSearchReturnsSeriesOnly(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Dynasty catalog results = %+v, want %+v", got, want)
+	}
+}
+
+func TestNHentaiCatalogSearchReturnsUniqueGalleryTitles(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/search" || r.URL.Query().Get("query") != "Conception Colosseum" {
+			t.Errorf("search request = %s, want nHentai search for Conception Colosseum", r.URL.String())
+		}
+		if r.URL.Query().Get("page") != "1" {
+			t.Errorf("search page = %q, want 1", r.URL.Query().Get("page"))
+		}
+		if r.Header.Get("User-Agent") != nhentaiUserAgent {
+			t.Errorf("User-Agent = %q, want %q", r.Header.Get("User-Agent"), nhentaiUserAgent)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"result":[
+			{"id":243038,"english_title":"[Motsu Aki] Conception Colosseum! 1 [English]","japanese_title":"種付けコロシアム！ 1","num_pages":31},
+			{"id":254696,"english_title":"[Motsu Aki] Conception Colosseum! 2 [English]","japanese_title":"種付けコロシアム！ 2","num_pages":30},
+			{"id":243038,"english_title":"Duplicate result","japanese_title":"Duplicate","num_pages":31},
+			{"id":0,"english_title":"Invalid gallery","japanese_title":"Invalid","num_pages":1},
+			{"id":987654,"english_title":"  ","japanese_title":"Fallback title","num_pages":12}
+		],"num_pages":1,"per_page":25,"total":4}`)
+	}))
+	defer server.Close()
+
+	connector := &nhentaiConnector{base: server.URL}
+	if !supportsCatalogSearch(connector) {
+		t.Fatal("nHentai should be advertised as supporting catalog search")
+	}
+	got, err := connector.SearchManga(context.Background(), server.Client(), " Conception Colosseum ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{
+		{ID: "243038", Title: "[Motsu Aki] Conception Colosseum! 1 [English]", URL: server.URL + "/g/243038/"},
+		{ID: "254696", Title: "[Motsu Aki] Conception Colosseum! 2 [English]", URL: server.URL + "/g/254696/"},
+		{ID: "987654", Title: "Fallback title", URL: server.URL + "/g/987654/"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("nHentai catalog results = %+v, want %+v", got, want)
+	}
+	if _, err := connector.SearchManga(context.Background(), server.Client(), "  "); err == nil {
+		t.Fatal("empty nHentai catalog query should fail")
 	}
 }
