@@ -41,28 +41,45 @@ type Connector interface {
 }
 
 type siteConnector struct {
-	id              string
-	base            string
-	kind            string
-	defaultLanguage string
+	id                       string
+	base                     string
+	kind                     string
+	defaultLanguage          string
+	chapterAugmentConnectors map[string]Connector
+	chapterAugmentRoutes     map[string]chapterAugmentRoute
 }
 
 func (c siteConnector) ID() string { return c.id }
 
 func NewConnectors() map[string]Connector {
+	mangaUno := mangaUnoConnector{base: "https://manga.uno"}
 	connectors := map[string]Connector{
-		"mangadex":             mangaDexConnector{},
-		"mangafire":            mangaFireConnector{base: "https://mangafire.to"},
-		"mangadot":             siteConnector{id: "mangadot", base: "https://mangadot.net", kind: "mangadot", defaultLanguage: "en"},
-		"zazamanga":            siteConnector{id: "zazamanga", base: "https://www.zazamanga.com", kind: "wordpress", defaultLanguage: "en"},
-		"webtoon":              siteConnector{id: "webtoon", base: "https://www.webtoons.com", kind: "webtoon", defaultLanguage: "en"},
-		"xoxocomic":            siteConnector{id: "xoxocomic", base: "https://xoxocomic.com", kind: "xoxocomic", defaultLanguage: "en"},
-		"batoto":               batotoConnector{base: "https://bato.to"},
-		"hentai2read":          hentai2ReadConnector{base: "https://hentai2read.com"},
-		"mangakakalotfun":      mangaHubConnector{base: "https://mangahub.io", apiURL: "https://api.mghcdn.com/graphql", cdnBase: "https://imgx.mghcdn.com", path: "m01", access: &mangaHubAccessState{}},
-		"mangant":              siteConnector{id: "mangant", base: "https://mangant.com", kind: "wordpress", defaultLanguage: "en"},
-		"tsumino":              tsuminoConnector{base: "https://www.tsumino.com"},
-		"mangahere":            siteConnector{id: "mangahere", base: "https://www.mangahere.cc", kind: "mangahere", defaultLanguage: "en"},
+		"mangadex":        mangaDexConnector{},
+		"mangafire":       mangaFireConnector{base: "https://mangafire.to"},
+		"mangadot":        siteConnector{id: "mangadot", base: "https://mangadot.net", kind: "mangadot", defaultLanguage: "en"},
+		"mangauno":        mangaUno,
+		"zazamanga":       siteConnector{id: "zazamanga", base: "https://www.zazamanga.com", kind: "wordpress", defaultLanguage: "en"},
+		"webtoon":         siteConnector{id: "webtoon", base: "https://www.webtoons.com", kind: "webtoon", defaultLanguage: "en"},
+		"xoxocomic":       siteConnector{id: "xoxocomic", base: "https://xoxocomic.com", kind: "xoxocomic", defaultLanguage: "en"},
+		"batoto":          batotoConnector{base: "https://bato.to"},
+		"hentai2read":     hentai2ReadConnector{base: "https://hentai2read.com"},
+		"mangakakalotfun": mangaHubConnector{base: "https://mangahub.io", apiURL: "https://api.mghcdn.com/graphql", cdnBase: "https://imgx.mghcdn.com", path: "m01", access: &mangaHubAccessState{}},
+		"mangant":         siteConnector{id: "mangant", base: "https://mangant.com", kind: "wordpress", defaultLanguage: "en"},
+		"tsumino":         tsuminoConnector{base: "https://www.tsumino.com"},
+		"mangahere": siteConnector{
+			id: "mangahere", base: "https://www.mangahere.cc", kind: "mangahere", defaultLanguage: "en",
+			chapterAugmentConnectors: map[string]Connector{"mangauno": mangaUno},
+			chapterAugmentRoutes: map[string]chapterAugmentRoute{
+				"/manga/hitoribocchi_no_isekai_kouryaku/": {
+					connectorID: "mangauno",
+					mangaID:     "https://manga.uno/m/loner-life-in-another-world",
+					chapterNumbers: map[string]struct{}{
+						"26.1": {},
+						"26.2": {},
+					},
+				},
+			},
+		},
 		"mangahasu":            siteConnector{id: "mangahasu", base: "https://mangahasu.me", kind: "mangahasu", defaultLanguage: "en"},
 		"manganel":             siteConnector{id: "manganel", base: "https://www.manganato.gg", kind: "manganel", defaultLanguage: "en"},
 		"mangabat":             siteConnector{id: "mangabat", base: "https://www.mangabats.com", kind: "mangabat", defaultLanguage: "en"},
@@ -285,10 +302,24 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		tags = mergeTags(tags, webtoonGenreTags(doc))
 	}
 	attachMangaMetadata(result, title, tags)
+	if len(c.chapterAugmentRoutes) > 0 {
+		result, err = augmentChapterList(ctx, client, bookmark, result, c.chapterAugmentConnectors, c.chapterAugmentRoutes)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return uniqueChapters(result), nil
 }
 
 func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapter Chapter) ([]Page, error) {
+	if connectorID, chapterID, ok := decodeFallbackChapterID(chapter.ID); ok {
+		provider, found := c.chapterAugmentConnectors[connectorID]
+		if !found {
+			return nil, fmt.Errorf("chapter augmentation connector %q is not registered", connectorID)
+		}
+		chapter.ID = chapterID
+		return provider.ListPages(ctx, client, chapter)
+	}
 	if c.id == "komikcast" {
 		if isKomikCastV2ChapterID(chapter.ID) {
 			return komikcastV2Pages(ctx, client, chapter.ID)

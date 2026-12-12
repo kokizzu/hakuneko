@@ -93,6 +93,8 @@ func sourceDisplayName(id string) string {
 		return "MangaFire"
 	case "mangadot":
 		return "MangaDot"
+	case "mangauno":
+		return "MangaUno"
 	case "zazamanga":
 		return "ZazaManga"
 	case "asurascans":
@@ -179,6 +181,12 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 				continue
 			}
 			title = "Loner Life in Another World"
+		} else if source.ID == "mangauno" {
+			if _, slugErr := mangaUnoSlug(parsed.String()); slugErr != nil {
+				continue
+			}
+			title = strings.ReplaceAll(strings.TrimPrefix(parsed.Path, "/m/"), "-", " ")
+			parsed.RawQuery = ""
 		} else if source.ID == "webtoon" {
 			title = webtoonTitleFromURL(parsed)
 		} else if source.ID == "nhentai" {
