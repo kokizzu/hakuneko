@@ -132,7 +132,7 @@ func NewConnectors() map[string]Connector {
 		"mangaraw":             siteConnector{id: "mangaraw", base: "https://www.mgeko.cc", kind: "mangaraw"},
 		"nexustoon":            siteConnector{id: "nexustoon", base: "https://nexustoon.com", kind: "nexustoon", defaultLanguage: "en"},
 		"roliascan":            siteConnector{id: "roliascan", base: "https://roliascan.com", kind: "roliascan", defaultLanguage: "en"},
-		"comick":               comicKConnector{apiURL: "https://api.comick.io", imageBase: "https://meo.comick.pictures"},
+		"comick":               comicKConnector{apiURL: "https://api.comick.io", catalogAPIURL: "https://api.comick.dev", imageBase: "https://meo.comick.pictures"},
 	}
 	connectors["batoto"] = newSourceFallbackConnectorWithRoutes("batoto", connectors["batoto"], map[string]Connector{
 		"mangadex":  connectors["mangadex"],
@@ -1562,8 +1562,9 @@ func readPackedJSString(input string) (string, string, bool) {
 }
 
 type comicKConnector struct {
-	apiURL    string
-	imageBase string
+	apiURL        string
+	catalogAPIURL string
+	imageBase     string
 }
 
 func (comicKConnector) ID() string { return "comick" }

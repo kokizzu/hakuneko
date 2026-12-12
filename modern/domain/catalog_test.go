@@ -46,6 +46,48 @@ func TestMangaDexCatalogSearchReturnsStableTitleResults(t *testing.T) {
 	}
 }
 
+func TestComickCatalogSearchReturnsTitleSlugs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1.0/search" || r.URL.Query().Get("q") != "One Piece" {
+			t.Errorf("search request = %s, want Comick search for One Piece", r.URL.String())
+		}
+		if r.URL.Query().Get("type") != "comic" || r.URL.Query().Get("limit") != "100" {
+			t.Errorf("search filters = %s, want type=comic and limit=100", r.URL.RawQuery)
+		}
+		if r.Header.Get("Referer") != "https://comick.dev/" {
+			t.Errorf("Referer = %q, want https://comick.dev/", r.Header.Get("Referer"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `[
+			{"hid":"stable-1","slug":"02-one-piece","title":"One Piece"},
+			{"hid":"stable-2","slug":"02-one-piece-digital-colored-comics","title":"One Piece (Official Colored)"},
+			{"hid":"duplicate","slug":"02-one-piece","title":"Duplicate title"},
+			{"hid":"missing-slug","slug":"","title":"Missing slug"},
+			{"hid":"missing-title","slug":"no-title","title":" "}
+		]`)
+	}))
+	defer server.Close()
+
+	connector := comicKConnector{catalogAPIURL: server.URL}
+	got, err := connector.SearchManga(context.Background(), server.Client(), " One Piece ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{
+		{ID: "02-one-piece", Title: "One Piece", URL: "https://comick.dev/comic/02-one-piece"},
+		{ID: "02-one-piece-digital-colored-comics", Title: "One Piece (Official Colored)", URL: "https://comick.dev/comic/02-one-piece-digital-colored-comics"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Comick catalog results = %+v, want %+v", got, want)
+	}
+	if !supportsCatalogSearch(NewConnectors()["comick"]) {
+		t.Fatal("Comick should be advertised as supporting catalog search")
+	}
+	if _, err := connector.SearchManga(context.Background(), server.Client(), "  "); err == nil {
+		t.Fatal("empty Comick search query should be rejected")
+	}
+}
+
 func TestAsuraCatalogSearchUsesPublicSearchAPI(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query().Get("q")

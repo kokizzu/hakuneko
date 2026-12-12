@@ -115,6 +115,60 @@ func (m mangaDexConnector) SearchManga(ctx context.Context, client *http.Client,
 	return items, nil
 }
 
+func (c comicKConnector) SearchManga(ctx context.Context, client *http.Client, query string) ([]CatalogManga, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, errors.New("catalog search query is empty")
+	}
+	apiURL := strings.TrimRight(c.catalogAPIURL, "/")
+	if apiURL == "" {
+		apiURL = "https://api.comick.dev"
+	}
+	searchURL, err := url.Parse(apiURL + "/v1.0/search")
+	if err != nil {
+		return nil, err
+	}
+	params := searchURL.Query()
+	params.Set("q", query)
+	params.Set("type", "comic")
+	params.Set("limit", "100")
+	searchURL.RawQuery = params.Encode()
+
+	var response []struct {
+		Slug  string `json:"slug"`
+		Title string `json:"title"`
+	}
+	if err := fetchJSON(ctx, client, searchURL.String(), "https://comick.dev/", &response); err != nil {
+		return nil, fmt.Errorf("Comick catalog search: %w", err)
+	}
+	items := make([]CatalogManga, 0, len(response))
+	seen := make(map[string]struct{}, len(response))
+	for _, result := range response {
+		slug := strings.TrimSpace(result.Slug)
+		title := strings.TrimSpace(result.Title)
+		if slug == "" || title == "" {
+			continue
+		}
+		if _, duplicate := seen[slug]; duplicate {
+			continue
+		}
+		seen[slug] = struct{}{}
+		items = append(items, CatalogManga{
+			ID:    slug,
+			Title: title,
+			URL:   "https://comick.dev/comic/" + url.PathEscape(slug),
+		})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		left, right := strings.ToLower(items[i].Title), strings.ToLower(items[j].Title)
+		if left == right {
+			return items[i].ID < items[j].ID
+		}
+		return left < right
+	})
+	return items, nil
+}
+
 func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, query string) ([]CatalogManga, error) {
 	if !supportsCatalogSearch(c) {
 		return nil, fmt.Errorf("%s does not support catalog search", c.id)
