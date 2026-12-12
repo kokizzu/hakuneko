@@ -20,6 +20,68 @@ type mangaUnoConnector struct {
 
 func (mangaUnoConnector) ID() string { return "mangauno" }
 
+type mangaUnoSearchResponse struct {
+	Data []struct {
+		Slug         string `json:"slug"`
+		Title        string `json:"title"`
+		EnglishTitle string `json:"english_title"`
+	} `json:"data"`
+}
+
+func (c mangaUnoConnector) SearchManga(ctx context.Context, client *http.Client, query string) ([]CatalogManga, error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, errors.New("catalog search query is empty")
+	}
+	baseURL, err := url.Parse(strings.TrimRight(c.base, "/"))
+	if err != nil {
+		return nil, err
+	}
+	searchURL := *baseURL
+	searchURL.Path = "/search"
+	searchParams := searchURL.Query()
+	searchParams.Set("title", query)
+	searchURL.RawQuery = searchParams.Encode()
+
+	apiURL := *baseURL
+	apiURL.Path = "/api/search/advanced"
+	apiParams := apiURL.Query()
+	apiParams.Set("title", query)
+	apiParams.Set("limit", "24")
+	apiURL.RawQuery = apiParams.Encode()
+
+	var response mangaUnoSearchResponse
+	if err := fetchMangaUnoJSON(ctx, client, c.base, apiURL.String(), searchURL.String(), &response); err != nil {
+		return nil, fmt.Errorf("MangaUno catalog search: %w", err)
+	}
+	items := make([]CatalogManga, 0, len(response.Data))
+	seen := make(map[string]struct{}, len(response.Data))
+	for _, result := range response.Data {
+		slug := strings.TrimSpace(result.Slug)
+		if !mangaUnoSlugPattern.MatchString(slug) {
+			continue
+		}
+		key := strings.ToLower(slug)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		title := strings.TrimSpace(result.EnglishTitle)
+		if title == "" {
+			title = strings.TrimSpace(result.Title)
+		}
+		if title == "" {
+			continue
+		}
+		seen[key] = struct{}{}
+		items = append(items, CatalogManga{
+			ID:    slug,
+			Title: title,
+			URL:   strings.TrimRight(c.base, "/") + "/m/" + url.PathEscape(slug),
+		})
+	}
+	return items, nil
+}
+
 type mangaUnoMangaResponse struct {
 	Manga struct {
 		EnglishTitle string `json:"english_title"`

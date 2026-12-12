@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -75,6 +76,45 @@ func TestMangaUnoConnectorListsSupportedChaptersAndPages(t *testing.T) {
 	}
 	if pages[0].Referer != server.URL+"/r/loner-life-in-another-world/16955513" {
 		t.Fatalf("page Referer = %q", pages[0].Referer)
+	}
+}
+
+func TestMangaUnoCatalogSearchUsesItsJSONAPI(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/search/advanced" || r.URL.Query().Get("title") != "Loner Life in Another World" || r.URL.Query().Get("limit") != "24" {
+			t.Errorf("search URL = %s", r.URL.String())
+		}
+		if r.Header.Get("Origin") != server.URL || r.Header.Get("Referer") != server.URL+"/search?title=Loner+Life+in+Another+World" {
+			t.Errorf("Origin/Referer = %q / %q", r.Header.Get("Origin"), r.Header.Get("Referer"))
+		}
+		if !strings.Contains(r.Header.Get("Accept"), "application/json") || !strings.Contains(r.Header.Get("User-Agent"), "Chrome/126.0") {
+			t.Errorf("search headers missing JSON/browser identity: Accept=%q User-Agent=%q", r.Header.Get("Accept"), r.Header.Get("User-Agent"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []map[string]any{
+				{"id": 28943, "slug": "loner-life-in-another-world", "title": "Hitoribocchi no Isekai Kouryaku", "english_title": "Loner Life in Another World"},
+				{"id": 42, "slug": "series-without-title", "title": "", "english_title": ""},
+			},
+			"total":      2,
+			"totalPages": 1,
+		})
+	}))
+	defer server.Close()
+
+	connector := mangaUnoConnector{base: server.URL}
+	got, err := connector.SearchManga(context.Background(), server.Client(), " Loner Life in Another World ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CatalogManga{{
+		ID:    "loner-life-in-another-world",
+		Title: "Loner Life in Another World",
+		URL:   server.URL + "/m/loner-life-in-another-world",
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("MangaUno catalog search = %+v, want %+v", got, want)
 	}
 }
 
