@@ -2,12 +2,16 @@ package domain
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 )
@@ -121,6 +125,85 @@ func TestMangaTownLoadsInlineChapterImages(t *testing.T) {
 		}
 		if page.Referer != server.URL {
 			t.Errorf("page %d referer = %q, want %q", i+1, page.Referer, server.URL)
+		}
+	}
+}
+
+func TestMangaTownFetchesSelectedPagesConcurrentlyInOrder(t *testing.T) {
+	var mu sync.Mutex
+	chapterPageVisits := 0
+	activePages, maxActivePages, pageRequests := 0, 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/manga/example/c001/" {
+			mu.Lock()
+			chapterPageVisits++
+			initialChapterRequest := chapterPageVisits == 1
+			mu.Unlock()
+			if initialChapterRequest {
+				var document strings.Builder
+				for selector := 0; selector < 2; selector++ {
+					document.WriteString(`<div class="page_select"><select>`)
+					for page := 1; page <= 12; page++ {
+						pageURL := "/manga/example/c001/"
+						if page > 1 {
+							pageURL += strconv.Itoa(page) + ".html"
+						}
+						fmt.Fprintf(&document, `<option value="%s">%02d</option>`, pageURL, page)
+					}
+					document.WriteString(`</select></div>`)
+				}
+				_, _ = io.WriteString(w, document.String())
+				return
+			}
+		}
+
+		page := 1
+		if r.URL.Path != "/manga/example/c001/" {
+			pagePath := strings.TrimPrefix(r.URL.Path, "/manga/example/c001/")
+			var err error
+			page, err = strconv.Atoi(strings.TrimSuffix(pagePath, ".html"))
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+		}
+
+		mu.Lock()
+		pageRequests++
+		activePages++
+		if activePages > maxActivePages {
+			maxActivePages = activePages
+		}
+		mu.Unlock()
+		time.Sleep(25 * time.Millisecond)
+		mu.Lock()
+		activePages--
+		mu.Unlock()
+		fmt.Fprintf(w, `<img id="image" src="/pages/%02d.jpg">`, page)
+	}))
+	defer server.Close()
+
+	chapterURL := server.URL + "/manga/example/c001/"
+	pages, err := mangaTownPages(context.Background(), server.Client(), server.URL, chapterURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 12 {
+		t.Fatalf("got %d pages, want all 12 selected pages", len(pages))
+	}
+	if maxActivePages < 2 {
+		t.Fatalf("maximum concurrent page requests = %d, want more than one", maxActivePages)
+	}
+	if pageRequests != 12 {
+		t.Fatalf("page URL requests = %d, want 12 unique requests despite duplicated selectors", pageRequests)
+	}
+	for index, page := range pages {
+		wantURL := fmt.Sprintf("%s/pages/%02d.jpg", server.URL, index+1)
+		if page.URL != wantURL {
+			t.Errorf("page %d URL = %q, want %q", index+1, page.URL, wantURL)
+		}
+		if page.Referer != server.URL {
+			t.Errorf("page %d referer = %q, want %q", index+1, page.Referer, server.URL)
 		}
 	}
 }

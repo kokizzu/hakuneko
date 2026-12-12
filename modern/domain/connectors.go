@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf16"
 
@@ -1017,22 +1018,60 @@ func mangaTownPages(ctx context.Context, client *http.Client, base, chapterURL s
 			pageURLs = append(pageURLs, absolute)
 		}
 	})
-	result := make([]Page, 0, len(pageURLs))
+	seenPageURLs := make(map[string]struct{}, len(pageURLs))
+	uniquePageURLs := make([]string, 0, len(pageURLs))
 	for _, pageURL := range pageURLs {
-		pageDoc, err := fetchHTML(ctx, client, pageURL, base)
-		if err != nil {
-			return nil, err
+		if _, exists := seenPageURLs[pageURL]; exists {
+			continue
 		}
-		walk(pageDoc, func(node *html.Node) {
-			if node.Type != html.ElementNode || (node.DataAtom != atom.Source && node.DataAtom != atom.Img) || attribute(node, "id") != "image" {
-				return
-			}
-			if src := firstAttribute(node, "src", "data-src"); src != "" {
-				if absolute, err := siteURL(pageURL, strings.Replace(src, "hakuneko://", "https://", 1)); err == nil {
-					result = append(result, Page{URL: absolute, Referer: base})
+		seenPageURLs[pageURL] = struct{}{}
+		uniquePageURLs = append(uniquePageURLs, pageURL)
+	}
+	pageURLs = uniquePageURLs
+	pageResults := make([][]Page, len(pageURLs))
+	pageErrors := make([]error, len(pageURLs))
+	const pageRequestConcurrency = 4
+	workerCount := pageRequestConcurrency
+	if workerCount > len(pageURLs) {
+		workerCount = len(pageURLs)
+	}
+	jobs := make(chan int, len(pageURLs))
+	var workers sync.WaitGroup
+	for worker := 0; worker < workerCount; worker++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for index := range jobs {
+				pageURL := pageURLs[index]
+				pageDoc, err := fetchHTML(ctx, client, pageURL, base)
+				if err != nil {
+					pageErrors[index] = err
+					continue
 				}
+				walk(pageDoc, func(node *html.Node) {
+					if node.Type != html.ElementNode || (node.DataAtom != atom.Source && node.DataAtom != atom.Img) || attribute(node, "id") != "image" {
+						return
+					}
+					if src := firstAttribute(node, "src", "data-src"); src != "" {
+						if absolute, err := siteURL(pageURL, strings.Replace(src, "hakuneko://", "https://", 1)); err == nil {
+							pageResults[index] = append(pageResults[index], Page{URL: absolute, Referer: base})
+						}
+					}
+				})
 			}
-		})
+		}()
+	}
+	for index := range pageURLs {
+		jobs <- index
+	}
+	close(jobs)
+	workers.Wait()
+	result := make([]Page, 0, len(pageURLs))
+	for index, pageResult := range pageResults {
+		if pageErrors[index] != nil {
+			return nil, pageErrors[index]
+		}
+		result = append(result, pageResult...)
 	}
 	if len(result) == 0 {
 		walk(doc, func(node *html.Node) {
