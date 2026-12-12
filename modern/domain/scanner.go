@@ -314,6 +314,13 @@ func (s *Scanner) queueCachedChapters(ctx context.Context, bookmark model.Bookma
 		return fmt.Errorf("read cached chapter list: %w", err)
 	}
 	for _, cached := range chapters {
+		state, _, found, err := s.store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, cached.ID, cached.Language)
+		if err != nil {
+			return fmt.Errorf("read cached chapter state: %w", err)
+		}
+		if found && state == "error" {
+			continue
+		}
 		chapter := Chapter{ID: cached.ID, Title: cached.Title, Language: cached.Language}
 		if err := s.queueChapter(ctx, bookmark, chapter, status); err != nil {
 			return fmt.Errorf("queue cached chapter %s: %w", cached.ID, err)

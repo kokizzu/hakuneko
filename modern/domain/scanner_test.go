@@ -635,6 +635,47 @@ func TestScannerRateLimitSkipIsSeparateFromConnectorRetryDeferral(t *testing.T) 
 	}
 }
 
+func TestScannerRateLimitSkipDoesNotRequeueCachedFailures(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	if err := store.ReplaceChapterCache(ctx, bookmark.Connector, bookmark.MangaID, []model.CachedChapter{{ID: "chapter-1", Title: "Chapter 1", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", "Chapter 1", "en", "error", "", "upstream returned HTTP 502"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordBookmarkScanAttempt(ctx, bookmark.Connector, bookmark.MangaID, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	connector := &rateLimitFixtureConnector{}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.SetRateLimitSkipDelay(24 * time.Hour)
+	scanner.connectors = map[string]Connector{"fixture": connector}
+
+	if err := scanner.run(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	state, _, found, err := store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", "en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := store.ScanStatus(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || state != "error" || status.Queued != 0 || status.RateLimitSkipped != 1 || connector.calls != 0 {
+		t.Fatalf("recent-failure scan: found=%v state=%q queued=%d rateLimitSkipped=%d calls=%d; want existing error preserved and no connector work", found, state, status.Queued, status.RateLimitSkipped, connector.calls)
+	}
+}
+
 func TestScannerSkipsDownloadedNHentaiOneshotWithoutRechecking(t *testing.T) {
 	for _, fileExists := range []bool{true, false} {
 		name := "missing local archive is checked again"
