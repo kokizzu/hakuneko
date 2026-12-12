@@ -337,3 +337,149 @@ INSERT INTO scan_status(singleton) VALUES (1);`)
 		t.Fatalf("migrated one-shot skip count = %d, want 4", status.OneshotSkipped)
 	}
 }
+
+func TestResetConnectorScanStateClearsOnlyRequestedSource(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(t.TempDir() + "/library.sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	data := []byte(`[
+  {"title":{"connector":"Asura","manga":"Alpha"},"key":{"connector":"asurascans","manga":"alpha"}},
+  {"title":{"connector":"Asura","manga":"Beta"},"key":{"connector":"asurascans","manga":"beta"}},
+  {"title":{"connector":"Fixture","manga":"Gamma"},"key":{"connector":"fixture","manga":"gamma"}}
+]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", data); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	for _, attempt := range []BookmarkScanAttempt{
+		{Connector: "asurascans", MangaID: "alpha", CheckedAt: now},
+		{Connector: "asurascans", MangaID: "beta", CheckedAt: now},
+		{Connector: "fixture", MangaID: "gamma", CheckedAt: now},
+	} {
+		if err := store.RecordBookmarkScanAttempt(ctx, attempt.Connector, attempt.MangaID, attempt.CheckedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SetConnectorCooldown(ctx, "asurascans", now.Add(24*time.Hour), "old host failure"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetConnectorCooldown(ctx, "fixture", now.Add(24*time.Hour), "fixture failure"); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := store.ResetConnectorScanState(ctx, "asurascans")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared != 2 {
+		t.Fatalf("cleared attempts = %d, want 2 for Asura", cleared)
+	}
+	attempts, err := store.RecentBookmarkScanAttempts(ctx, now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(attempts) != 1 || attempts[0].Connector != "fixture" {
+		t.Fatalf("remaining scan attempts = %+v, want only the fixture attempt", attempts)
+	}
+	cooldowns, err := store.ActiveConnectorCooldowns(ctx, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := cooldowns["asurascans"]; found {
+		t.Fatal("Asura cooldown still active after reset")
+	}
+	if _, found := cooldowns["fixture"]; !found {
+		t.Fatal("reset unexpectedly cleared the fixture cooldown")
+	}
+}
+
+func TestReadingProgressPersistsPerBookmark(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(t.TempDir() + "/library.sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	data := []byte(`[
+  {"title":{"connector":"Fixture","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}},
+  {"title":{"connector":"Fixture","manga":"Beta"},"key":{"connector":"fixture","manga":"beta"}}
+]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", data); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-3", "chapter 3 lang en", "Chapter 3"); err != nil {
+		t.Fatal(err)
+	}
+	progress, found, err := store.GetReadingProgress(ctx, "fixture", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || progress.ChapterID != "chapter-3" || progress.TitleKey != "chapter 3 lang en" || progress.ChapterTitle != "Chapter 3" || progress.UpdatedAt.IsZero() {
+		t.Fatalf("reading progress = %+v, found=%v; want Chapter 3 for Alpha", progress, found)
+	}
+
+	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-4", "chapter 4 lang en", "Chapter 4"); err != nil {
+		t.Fatal(err)
+	}
+	items, total, err := store.ListBookmarks(ctx, "", "", 10, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 2 || len(items) != 2 {
+		t.Fatalf("bookmark list = total %d, items %d; want two", total, len(items))
+	}
+	for _, item := range items {
+		switch item.MangaID {
+		case "alpha":
+			if item.LastReadChapter != "Chapter 4" || item.LastReadChapterID != "chapter-4" || item.LastReadTitleKey != "chapter 4 lang en" || item.LastReadAt.IsZero() {
+				t.Errorf("Alpha bookmark reading progress = %+v", item)
+			}
+		case "beta":
+			if item.LastReadChapter != "" || !item.LastReadAt.IsZero() {
+				t.Errorf("Beta unexpectedly has reading progress: %+v", item)
+			}
+		}
+	}
+}
+
+func TestCachedBookmarkChaptersRespectSearchAndSourceFilters(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(t.TempDir() + "/library.sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	data := []byte(`[
+  {"title":{"connector":"Fixture","manga":"Alpha"},"key":{"connector":"fixture","manga":"alpha"}},
+  {"title":{"connector":"Fixture","manga":"Beta"},"key":{"connector":"fixture","manga":"beta"}}
+]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", data); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", []CachedChapter{
+		{ID: "alpha-1", Title: "Chapter 1", Language: "en"},
+		{ID: "alpha-2", Title: "Chapter 2", Language: "en"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "beta", []CachedChapter{{ID: "beta-1", Title: "Chapter 1", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	chapters, err := store.ListCachedBookmarkChapters(ctx, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 3 {
+		t.Fatalf("cached chapter count = %d, want 3 across both bookmarks", len(chapters))
+	}
+	filtered, err := store.ListCachedBookmarkChapters(ctx, "Alpha", "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(filtered) != 2 || filtered[0].MangaID != "alpha" || filtered[1].MangaID != "alpha" {
+		t.Fatalf("filtered cached chapters = %#v, want Alpha's two chapters", filtered)
+	}
+}
