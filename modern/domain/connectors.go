@@ -1590,6 +1590,20 @@ var comicKHIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8}$`)
 
 func (comicKConnector) ID() string { return "comick" }
 
+func comicKSlugWithoutNumericPrefix(slug string) string {
+	slug = strings.TrimSpace(slug)
+	prefix, suffix, hasSuffix := strings.Cut(slug, "-")
+	if !hasSuffix || prefix == "" {
+		return slug
+	}
+	for _, char := range prefix {
+		if char < '0' || char > '9' {
+			return slug
+		}
+	}
+	return suffix
+}
+
 func (c comicKConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
 	comicID := strings.TrimSpace(bookmark.MangaID)
 	if !comicKHIDPattern.MatchString(comicID) {
@@ -1597,14 +1611,29 @@ func (c comicKConnector) ListChapters(ctx context.Context, client *http.Client, 
 		if err != nil {
 			return nil, fmt.Errorf("resolve ComicK slug %q: %w", comicID, err)
 		}
+		// Search for an exact slug first. Comick's API may add a numeric
+		// ordering prefix (for example, "00-"), which is safe to ignore only
+		// as a fallback after exact matches have been ruled out.
 		for _, item := range items {
 			parsed, parseErr := url.Parse(item.URL)
 			if parseErr != nil {
 				continue
 			}
-			if slug, ok := comicKMangaSlug(parsed.Path); ok && slug == comicID {
+			if slug, ok := comicKMangaSlug(parsed.Path); ok && strings.EqualFold(slug, comicID) {
 				comicID = item.ID
 				break
+			}
+		}
+		if !comicKHIDPattern.MatchString(comicID) {
+			for _, item := range items {
+				parsed, parseErr := url.Parse(item.URL)
+				if parseErr != nil {
+					continue
+				}
+				if slug, ok := comicKMangaSlug(parsed.Path); ok && strings.EqualFold(comicKSlugWithoutNumericPrefix(slug), comicKSlugWithoutNumericPrefix(bookmark.MangaID)) {
+					comicID = item.ID
+					break
+				}
 			}
 		}
 		if !comicKHIDPattern.MatchString(comicID) {

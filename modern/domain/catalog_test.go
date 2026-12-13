@@ -98,7 +98,7 @@ func TestComickListChaptersResolvesLegacySlugToHID(t *testing.T) {
 				t.Errorf("slug lookup query = %q, want one-piece", r.URL.Query().Get("q"))
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, `[{"hid":"stable01","slug":"one-piece","title":"One Piece"}]`)
+			_, _ = fmt.Fprint(w, `[{"hid":"stable01","slug":"00-one-piece","title":"One Piece"}]`)
 		case "/comic/stable01/chapters":
 			w.Header().Set("Content-Type", "application/json")
 			if r.URL.Query().Get("page") == "1" {
@@ -119,6 +119,30 @@ func TestComickListChaptersResolvesLegacySlugToHID(t *testing.T) {
 	}
 	if len(chapters) != 1 || chapters[0].ID != "chapter01" || chapters[0].Language != "en" {
 		t.Fatalf("ListChapters() = %+v, want one English chapter resolved through stable HID", chapters)
+	}
+}
+
+func TestComickLegacySlugPrefersExactOverSequencePrefixedSlug(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.0/search":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `[{"hid":"stable01","slug":"00-one-piece","title":"One Piece (numbered)"},{"hid":"exact001","slug":"one-piece","title":"One Piece"}]`)
+		case "/comic/exact001/chapters":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"chapters":[]}`)
+		case "/comic/stable01/chapters":
+			t.Error("resolver selected a sequence-prefixed slug before the exact slug")
+			http.Error(w, "wrong HID", http.StatusInternalServerError)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector := comicKConnector{apiURL: server.URL, catalogAPIURL: server.URL}
+	if _, err := connector.ListChapters(context.Background(), server.Client(), model.Bookmark{MangaID: "one-piece", Title: "One Piece"}); err != nil {
+		t.Fatal(err)
 	}
 }
 
