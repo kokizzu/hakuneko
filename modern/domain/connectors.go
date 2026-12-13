@@ -134,6 +134,7 @@ func NewConnectors() map[string]Connector {
 		"nexustoon":            siteConnector{id: "nexustoon", base: "https://nexustoon.com", kind: "nexustoon", defaultLanguage: "en"},
 		"roliascan":            siteConnector{id: "roliascan", base: "https://roliascan.com", kind: "roliascan", defaultLanguage: "en"},
 		"comick":               comicKConnector{apiURL: "https://api.comick.dev", catalogAPIURL: "https://api.comick.dev", imageBase: "https://meo.comick.pictures"},
+		"arcticcoldwar":        arcticColdWarConnector{base: "https://arcticcoldwar.com"},
 		"dynasty":              siteConnector{id: "dynasty", base: "https://dynasty-scans.com", kind: "dynasty", defaultLanguage: "en"},
 	}
 	connectors["batoto"] = newSourceFallbackConnectorWithRoutes("batoto", connectors["batoto"], map[string]Connector{

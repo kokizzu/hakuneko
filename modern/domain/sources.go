@@ -58,6 +58,9 @@ func connectorSourceMetadata(connector Connector) (baseURL, language string) {
 	if _, ok := connector.(comicKConnector); ok {
 		return "https://comick.dev", "multi"
 	}
+	if source, ok := connector.(arcticColdWarConnector); ok {
+		return source.base, "en"
+	}
 	if _, ok := connector.(mangaHubConnector); ok {
 		return "https://mangahub.io", "multi"
 	}
@@ -137,6 +140,8 @@ func sourceDisplayName(id string) string {
 		return "Loner Life Mirror"
 	case "dynasty":
 		return "Dynasty Reader"
+	case "arcticcoldwar":
+		return "Arctic Cold War"
 	default:
 		if id == "" {
 			return "Unknown source"
@@ -210,6 +215,16 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 				continue
 			}
 			title = strings.ReplaceAll(strings.ReplaceAll(slug, "-", " "), "_", " ")
+		} else if source.ID == "arcticcoldwar" {
+			if _, _, ok := arcticColdWarChapterParts(strings.TrimSpace(titleFromMangaURL(parsed))); !ok {
+				continue
+			}
+			title = "Arctic Cold War"
+			parsed.Scheme = "https"
+			parsed.Host = "arcticcoldwar.com"
+			parsed.Path = "/"
+			parsed.RawPath = ""
+			parsed.RawQuery = ""
 		} else if source.ID == "dynasty" {
 			if !dynastySeriesPathPattern.MatchString(parsed.Path) {
 				continue
