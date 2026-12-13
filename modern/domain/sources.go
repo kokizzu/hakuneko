@@ -103,6 +103,8 @@ func sourceDisplayName(id string) string {
 		return "XComic"
 	case "mangabuddy":
 		return "MangaBuddy"
+	case "mangak":
+		return "MangaK"
 	case "komascans":
 		return "KOMA Scans"
 	case "komikcast":
@@ -189,6 +191,11 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 			}
 			title = strings.ReplaceAll(strings.TrimPrefix(parsed.Path, "/m/"), "-", " ")
 			parsed.RawQuery = ""
+		} else if source.ID == "mangak" {
+			title = mangakTitleFromURL(parsed)
+			if title == "" {
+				continue
+			}
 		} else if source.ID == "webtoon" {
 			title = webtoonTitleFromURL(parsed)
 		} else if source.ID == "nhentai" {
