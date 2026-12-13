@@ -31,6 +31,11 @@ type DeletedTitleError struct {
 	Deleted DeletedTitle
 }
 
+var (
+	ErrNoActiveDeletedTitle = errors.New("no active deletion record exists for this title")
+	ErrDeletedTitleHasData  = errors.New("only deleted titles with no downloads or reading progress can be restored")
+)
+
 func (e *DeletedTitleError) Error() string {
 	return e.Deleted.WarningAt(time.Now().UTC())
 }
@@ -64,7 +69,7 @@ func (s *Store) GetDeletedTitle(ctx context.Context, connector, mangaID string) 
 	var lastReadAt sql.NullInt64
 	var preservedFilesJSON string
 	err := s.db.QueryRowContext(ctx, `SELECT connector,manga_id,title,reason,deleted_at,was_read,last_read_chapter,last_read_status,last_read_page,last_read_at,downloaded_chapters,preserved_files_json
-FROM deleted_titles WHERE connector=? AND manga_id=?`, connector, mangaID).
+FROM deleted_titles WHERE connector=? AND manga_id=? AND restored_at IS NULL`, connector, mangaID).
 		Scan(&deleted.Connector, &deleted.MangaID, &deleted.Title, &deleted.Reason, &deletedAt, &wasRead, &deleted.LastReadChapter, &deleted.LastReadStatus, &deleted.LastReadPage, &lastReadAt, &deleted.DownloadedChapters, &preservedFilesJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DeletedTitle{}, false, nil
@@ -81,6 +86,77 @@ FROM deleted_titles WHERE connector=? AND manga_id=?`, connector, mangaID).
 		deleted.LastReadAt = time.Unix(lastReadAt.Int64, 0).UTC()
 	}
 	return deleted, true, nil
+}
+
+// RestoreDeletedBookmark reinstates a tombstoned title only when it contains
+// no downloaded files or reading progress. The deletion row remains as an
+// audit record, while restored_at disables the re-import block until deletion.
+func (s *Store) RestoreDeletedBookmark(ctx context.Context, connector, mangaID, connectorName, reason string) (Bookmark, error) {
+	connector = strings.ToLower(strings.TrimSpace(connector))
+	mangaID = strings.TrimSpace(mangaID)
+	connectorName = strings.TrimSpace(connectorName)
+	reason = strings.TrimSpace(reason)
+	if connector == "" || mangaID == "" {
+		return Bookmark{}, errors.New("connector and manga ID are required to restore a deleted title")
+	}
+	if reason == "" || len(reason) > 1000 {
+		return Bookmark{}, errors.New("restore reason must contain 1 to 1000 characters")
+	}
+	if connectorName == "" {
+		connectorName = connector
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Bookmark{}, err
+	}
+	defer tx.Rollback()
+
+	var title, lastReadChapter, lastReadStatus, preservedFilesJSON string
+	var wasRead, downloadedChapters int
+	var lastReadPage int
+	var lastReadAt sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT title,was_read,last_read_chapter,last_read_status,last_read_page,last_read_at,downloaded_chapters,preserved_files_json
+FROM deleted_titles WHERE connector=? AND manga_id=? AND restored_at IS NULL`, connector, mangaID).
+		Scan(&title, &wasRead, &lastReadChapter, &lastReadStatus, &lastReadPage, &lastReadAt, &downloadedChapters, &preservedFilesJSON)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Bookmark{}, ErrNoActiveDeletedTitle
+	}
+	if err != nil {
+		return Bookmark{}, err
+	}
+	var preservedFiles []string
+	if err := json.Unmarshal([]byte(preservedFilesJSON), &preservedFiles); err != nil {
+		return Bookmark{}, fmt.Errorf("decode preserved file list: %w", err)
+	}
+	if wasRead != 0 || lastReadChapter != "" || lastReadStatus != "" || lastReadPage != 0 || lastReadAt.Valid || downloadedChapters != 0 || len(preservedFiles) != 0 {
+		return Bookmark{}, ErrDeletedTitleHasData
+	}
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return Bookmark{}, errors.New("deleted title has no title to restore")
+	}
+
+	now := time.Now().UTC()
+	result, err := tx.ExecContext(ctx, `UPDATE deleted_titles SET restored_at=?,restore_reason=?
+WHERE connector=? AND manga_id=? AND restored_at IS NULL`, now.Unix(), reason, connector, mangaID)
+	if err != nil {
+		return Bookmark{}, err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return Bookmark{}, err
+	}
+	if changed != 1 {
+		return Bookmark{}, ErrNoActiveDeletedTitle
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO bookmarks(connector,manga_id,connector_name,title,tags_json,imported_at) VALUES(?,?,?,?,?,?)`, connector, mangaID, connectorName, title, "[]", now.Unix()); err != nil {
+		return Bookmark{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Bookmark{}, err
+	}
+	return Bookmark{Connector: connector, ConnectorName: connectorName, MangaID: mangaID, Title: title, ImportedAt: now}, nil
 }
 
 // RemoveBookmark records the user's deletion decision independently of the
@@ -185,8 +261,8 @@ WHERE b.connector=? AND b.manga_id=?`, connector, mangaID).
 		return DeletedTitle{}, nil, fmt.Errorf("encode preserved file list: %w", err)
 	}
 	deleted.Reason = reason
-	if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_titles(connector,manga_id,title,reason,deleted_at,was_read,last_read_chapter,last_read_status,last_read_page,last_read_at,downloaded_chapters,preserved_files_json)
-VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id) DO UPDATE SET title=excluded.title,reason=excluded.reason,deleted_at=excluded.deleted_at,was_read=excluded.was_read,last_read_chapter=excluded.last_read_chapter,last_read_status=excluded.last_read_status,last_read_page=excluded.last_read_page,last_read_at=excluded.last_read_at,downloaded_chapters=excluded.downloaded_chapters,preserved_files_json=excluded.preserved_files_json`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO deleted_titles(connector,manga_id,title,reason,deleted_at,was_read,last_read_chapter,last_read_status,last_read_page,last_read_at,downloaded_chapters,preserved_files_json,restored_at,restore_reason)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,'') ON CONFLICT(connector,manga_id) DO UPDATE SET title=excluded.title,reason=excluded.reason,deleted_at=excluded.deleted_at,was_read=excluded.was_read,last_read_chapter=excluded.last_read_chapter,last_read_status=excluded.last_read_status,last_read_page=excluded.last_read_page,last_read_at=excluded.last_read_at,downloaded_chapters=excluded.downloaded_chapters,preserved_files_json=excluded.preserved_files_json,restored_at=NULL,restore_reason=''`,
 		deleted.Connector, deleted.MangaID, deleted.Title, deleted.Reason, deleted.DeletedAt.Unix(), deleted.WasRead, deleted.LastReadChapter, deleted.LastReadStatus, deleted.LastReadPage, lastReadValue, deleted.DownloadedChapters, string(preservedFilesJSON)); err != nil {
 		return DeletedTitle{}, nil, err
 	}

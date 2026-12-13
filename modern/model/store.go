@@ -287,14 +287,10 @@ CREATE TABLE IF NOT EXISTS deleted_titles (
   last_read_at INTEGER,
   downloaded_chapters INTEGER NOT NULL DEFAULT 0,
   preserved_files_json TEXT NOT NULL DEFAULT '[]',
+  restored_at INTEGER,
+  restore_reason TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (connector, manga_id)
 );
-CREATE TRIGGER IF NOT EXISTS prevent_deleted_title_bookmark_insert
-BEFORE INSERT ON bookmarks
-WHEN EXISTS (SELECT 1 FROM deleted_titles WHERE connector=NEW.connector AND manga_id=NEW.manga_id)
-BEGIN
-  SELECT RAISE(ABORT, 'title was previously deleted by user');
-END;
 CREATE TABLE IF NOT EXISTS scan_status (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   state TEXT NOT NULL DEFAULT 'idle',
@@ -410,10 +406,21 @@ CREATE INDEX IF NOT EXISTS idx_chapters_bookmark_state ON chapters(connector,man
 		{"last_read_status", "TEXT NOT NULL DEFAULT ''"},
 		{"last_read_page", "INTEGER NOT NULL DEFAULT 0"},
 		{"preserved_files_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"restored_at", "INTEGER"},
+		{"restore_reason", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE deleted_titles ADD COLUMN `+column.name+` `+column.definition); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			return fmt.Errorf("add deleted-title %s: %w", column.name, err)
 		}
+	}
+	if _, err := s.db.ExecContext(ctx, `DROP TRIGGER IF EXISTS prevent_deleted_title_bookmark_insert;
+CREATE TRIGGER prevent_deleted_title_bookmark_insert
+BEFORE INSERT ON bookmarks
+WHEN EXISTS (SELECT 1 FROM deleted_titles WHERE connector=NEW.connector AND manga_id=NEW.manga_id AND restored_at IS NULL)
+BEGIN
+  SELECT RAISE(ABORT, 'title was previously deleted by user');
+END;`); err != nil {
+		return fmt.Errorf("migrate deleted-title restore guard: %w", err)
 	}
 	for _, column := range []string{"supported", "unsupported", "deferred", "rate_limit_skipped", "oneshot_skipped"} {
 		if _, err := s.db.ExecContext(ctx, `ALTER TABLE scan_status ADD COLUMN `+column+` INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {

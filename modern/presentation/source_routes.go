@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"errors"
 	"strings"
 	"time"
 	txt "unicode"
@@ -75,4 +76,42 @@ func (s *Server) importMangaURLs(c *fiber.Ctx) error {
 		"requested": len(fields), "recognized": len(bookmarks), "added": added,
 		"skipped": len(bookmarks) - added, "invalid": failures, "scanStarted": scanStarted,
 	})
+}
+
+func (s *Server) restoreDeletedBookmark(c *fiber.Ctx) error {
+	if len(c.Body()) > 4096 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "restore request exceeds the 4 KiB limit")
+	}
+	var request struct {
+		Connector string `json:"connector"`
+		MangaID   string `json:"mangaId"`
+		Reason    string `json:"reason"`
+	}
+	if err := c.BodyParser(&request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid restore request")
+	}
+	request.Connector = strings.ToLower(strings.TrimSpace(request.Connector))
+	request.MangaID = strings.TrimSpace(request.MangaID)
+	request.Reason = strings.TrimSpace(request.Reason)
+	if request.Connector == "" || request.MangaID == "" || request.Reason == "" || len(request.Reason) > 1000 {
+		return fiber.NewError(fiber.StatusBadRequest, "connector, mangaId, and a 1–1000 character restore reason are required")
+	}
+	connectorName := request.Connector
+	for _, source := range domain.AvailableSources() {
+		if source.ID == request.Connector {
+			connectorName = source.Name
+			break
+		}
+	}
+	bookmark, err := s.store.RestoreDeletedBookmark(c.Context(), request.Connector, request.MangaID, connectorName, request.Reason)
+	if errors.Is(err, model.ErrNoActiveDeletedTitle) {
+		return fiber.NewError(fiber.StatusNotFound, err.Error())
+	}
+	if errors.Is(err, model.ErrDeletedTitleHasData) {
+		return fiber.NewError(fiber.StatusConflict, err.Error())
+	}
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(fiber.Map{"restored": true, "bookmark": bookmark})
 }
