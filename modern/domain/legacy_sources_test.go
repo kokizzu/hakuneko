@@ -16,24 +16,27 @@ import (
 
 func TestMangaKatanaMetadataIgnoresGlobalGenreNavigation(t *testing.T) {
 	doc, err := html.Parse(strings.NewReader(`<html><body>
-		<nav class="genre-menu">
-			<a href="/genre/loli">Loli</a>
-			<a href="/genre/shota">Shota</a>
-			<a href="/genre/school-life">School Life</a>
-		</nav>
-		<h1>The Rising Of The Vibrator Hero</h1>
-		<div class="genres-content">
-			<a href="/genre/isekai">Isekai</a>
-			<a href="/genre/fantasy">Fantasy</a>
-			<a href="/genre/adult">Adult</a>
-			<a href="/genre/erotica">Erotica</a>
+		<ul id="navbar-mobile"><li><a>Genres</a><ul class="sub-menu genres">
+			<li><a href="/genre/loli"><h3>Loli</h3></a></li>
+			<li><a href="/genre/shota"><h3>Shota</h3></a></li>
+			<li><a href="/genre/school-life"><h3>School Life</h3></a></li>
+		</ul></li></ul>
+		<div class="info">
+			<h1 class="heading">The Rising Of The Vibrator Hero</h1>
+			<ul class="meta d-table"><li class="d-row-small">
+				<div class="label">Genres:</div><div class="value"><div class="genres">
+					<a href="/genre/seinen">Seinen</a><a href="/genre/reincarnation">Reincarnation</a>
+					<a href="/genre/isekai">Isekai</a><a href="/genre/fantasy">Fantasy</a>
+					<a href="/genre/adult">Adult</a><a href="/genre/erotica">Erotica</a>
+				</div></div>
+			</li></ul>
 		</div>
 	</body></html>`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	title, tags := mangaKatanaMetadataFromHTML(doc, "fallback")
-	want := []string{"Adult", "Erotica", "Fantasy", "Isekai"}
+	want := []string{"Adult", "Erotica", "Fantasy", "Isekai", "Reincarnation", "Seinen"}
 	if title != "The Rising Of The Vibrator Hero" || strings.Join(tags, "|") != strings.Join(want, "|") {
 		t.Fatalf("MangaKatana metadata = title %q tags %v, want title %q tags %v", title, tags, "The Rising Of The Vibrator Hero", want)
 	}

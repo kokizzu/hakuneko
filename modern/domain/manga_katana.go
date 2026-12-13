@@ -157,15 +157,13 @@ func mangaKatanaChapters(ctx context.Context, client *http.Client, base string, 
 func mangaKatanaMetadataFromHTML(doc *html.Node, fallbackTitle string) (string, []string) {
 	title, _ := mangaMetadataFromHTML(doc, fallbackTitle)
 	var pageTags, structuredTags []string
+	var info *html.Node
 	walk(doc, func(node *html.Node) {
 		if node.Type != html.ElementNode {
 			return
 		}
-		if node.DataAtom == atom.A && hasAncestorClass(node, "genres-content") {
-			if value := strings.TrimSpace(cleanText(node)); plausibleMangaTag(value) {
-				pageTags = append(pageTags, value)
-			}
-			return
+		if info == nil && node.DataAtom == atom.Div && hasClass(node, "info") {
+			info = node
 		}
 		if node.DataAtom != atom.Script || !strings.EqualFold(attribute(node, "type"), "application/ld+json") {
 			return
@@ -193,6 +191,49 @@ func mangaKatanaMetadataFromHTML(doc *html.Node, fallbackTitle string) (string, 
 	})
 	if len(structuredTags) > 0 {
 		return title, structuredTags
+	}
+	if info == nil {
+		info = doc
+	}
+	meta := descendant(info, func(node *html.Node) bool {
+		return node.Type == html.ElementNode && node.DataAtom == atom.Ul && hasClass(node, "meta")
+	})
+	if meta != nil {
+		walk(meta, func(row *html.Node) {
+			if row.Type != html.ElementNode || row.DataAtom != atom.Li {
+				return
+			}
+			label := descendant(row, func(node *html.Node) bool {
+				return node.Type == html.ElementNode && hasClass(node, "label")
+			})
+			if label == nil || !strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(cleanText(label)), ":"), "Genres") {
+				return
+			}
+			genreBlock := descendant(row, func(node *html.Node) bool {
+				return node.Type == html.ElementNode && (hasClass(node, "genres") || hasClass(node, "genres-content"))
+			})
+			if genreBlock == nil {
+				return
+			}
+			walk(genreBlock, func(node *html.Node) {
+				if node.Type != html.ElementNode || node.DataAtom != atom.A {
+					return
+				}
+				if value := strings.TrimSpace(cleanText(node)); plausibleMangaTag(value) {
+					pageTags = append(pageTags, value)
+				}
+			})
+		})
+	}
+	if len(pageTags) == 0 {
+		walk(info, func(node *html.Node) {
+			if node.Type != html.ElementNode || node.DataAtom != atom.A || !hasAncestorClass(node, "genres-content") {
+				return
+			}
+			if value := strings.TrimSpace(cleanText(node)); plausibleMangaTag(value) {
+				pageTags = append(pageTags, value)
+			}
+		})
 	}
 	return title, mergeTags(pageTags)
 }
