@@ -270,7 +270,20 @@ func (s *Scanner) ListMangaChapters(ctx context.Context, bookmark model.Bookmark
 	}
 	chapters, err := connector.ListChapters(ctx, s.clientFor(bookmark.Connector), bookmark)
 	if err != nil {
+		recordErr := s.store.RecordConnectorOutcome(ctx, bookmark.Connector, "error", connectorErrorCategory(err))
+		if recordErr != nil {
+			err = errors.Join(err, fmt.Errorf("record connector error: %w", recordErr))
+		}
 		return nil, err
+	}
+	if len(chapters) == 0 {
+		if err := s.store.RecordConnectorOutcome(ctx, bookmark.Connector, "error", "returned no chapters"); err != nil {
+			return nil, fmt.Errorf("record connector error for %s: %w", bookmark.Connector, err)
+		}
+		return chapters, nil
+	}
+	if err := s.store.RecordConnectorOutcome(ctx, bookmark.Connector, "ok", "OK"); err != nil {
+		return nil, fmt.Errorf("record connector success for %s: %w", bookmark.Connector, err)
 	}
 	if err := s.updateMangaMetadata(ctx, bookmark, chapters); err != nil {
 		return nil, fmt.Errorf("store manga metadata: %w", err)

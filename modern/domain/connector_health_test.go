@@ -36,6 +36,36 @@ func (c *connectorHealthFixture) ListPages(context.Context, *http.Client, Chapte
 	return []Page{{URL: c.pageURL}}, nil
 }
 
+func TestListMangaChaptersRecordsSuccessfulConnectorCheck(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	legacy := []byte(`[{"title":{"connector":"Fixture","manga":"Manga Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	connector := &connectorHealthFixture{failFor: map[string]error{}}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.connectors = map[string]Connector{"fixture": connector}
+	bookmark, err := store.GetBookmark(ctx, "fixture", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if chapters, err := scanner.ListMangaChapters(ctx, bookmark); err != nil || len(chapters) != 1 {
+		t.Fatalf("ListMangaChapters() = %d chapters, %v; want one chapter", len(chapters), err)
+	}
+	outcomes, err := store.ConnectorOutcomes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outcomes) != 1 || outcomes[0].Connector != "fixture" || outcomes[0].Outcome != "ok" || outcomes[0].Count != 1 {
+		t.Fatalf("connector outcomes = %+v, want one successful chapter-list check", outcomes)
+	}
+}
+
 func TestManualMangaChapterDownloadCreatesReadableCBZAndSkipsDuplicates(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
