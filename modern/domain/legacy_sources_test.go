@@ -11,7 +11,33 @@ import (
 	"testing"
 
 	"github.com/kokizzu/hakuneko-modern/model"
+	"golang.org/x/net/html"
 )
+
+func TestMangaKatanaMetadataIgnoresGlobalGenreNavigation(t *testing.T) {
+	doc, err := html.Parse(strings.NewReader(`<html><body>
+		<nav class="genre-menu">
+			<a href="/genre/loli">Loli</a>
+			<a href="/genre/shota">Shota</a>
+			<a href="/genre/school-life">School Life</a>
+		</nav>
+		<h1>The Rising Of The Vibrator Hero</h1>
+		<div class="genres-content">
+			<a href="/genre/isekai">Isekai</a>
+			<a href="/genre/fantasy">Fantasy</a>
+			<a href="/genre/adult">Adult</a>
+			<a href="/genre/erotica">Erotica</a>
+		</div>
+	</body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	title, tags := mangaKatanaMetadataFromHTML(doc, "fallback")
+	want := []string{"Adult", "Erotica", "Fantasy", "Isekai"}
+	if title != "The Rising Of The Vibrator Hero" || strings.Join(tags, "|") != strings.Join(want, "|") {
+		t.Fatalf("MangaKatana metadata = title %q tags %v, want title %q tags %v", title, tags, "The Rising Of The Vibrator Hero", want)
+	}
+}
 
 func TestMangaKatanaAdapterReadsScriptImageURLsAndIgnoresPlaceholders(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

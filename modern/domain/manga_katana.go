@@ -155,9 +155,19 @@ func mangaKatanaChapters(ctx context.Context, client *http.Client, base string, 
 }
 
 func mangaKatanaMetadataFromHTML(doc *html.Node, fallbackTitle string) (string, []string) {
-	title, tags := mangaMetadataFromHTML(doc, fallbackTitle)
+	title, _ := mangaMetadataFromHTML(doc, fallbackTitle)
+	var pageTags, structuredTags []string
 	walk(doc, func(node *html.Node) {
-		if node.Type != html.ElementNode || node.DataAtom != atom.Script || !strings.EqualFold(attribute(node, "type"), "application/ld+json") {
+		if node.Type != html.ElementNode {
+			return
+		}
+		if node.DataAtom == atom.A && hasAncestorClass(node, "genres-content") {
+			if value := strings.TrimSpace(cleanText(node)); plausibleMangaTag(value) {
+				pageTags = append(pageTags, value)
+			}
+			return
+		}
+		if node.DataAtom != atom.Script || !strings.EqualFold(attribute(node, "type"), "application/ld+json") {
 			return
 		}
 		var metadata struct {
@@ -173,15 +183,18 @@ func mangaKatanaMetadataFromHTML(doc *html.Node, fallbackTitle string) (string, 
 		}
 		var genre string
 		if json.Unmarshal(metadata.Genre, &genre) == nil {
-			tags = mergeTags(strings.Split(genre, ","))
+			structuredTags = mergeTags(strings.Split(genre, ","))
 			return
 		}
 		var genres []string
 		if json.Unmarshal(metadata.Genre, &genres) == nil && len(genres) > 0 {
-			tags = mergeTags(genres)
+			structuredTags = mergeTags(genres)
 		}
 	})
-	return title, tags
+	if len(structuredTags) > 0 {
+		return title, structuredTags
+	}
+	return title, mergeTags(pageTags)
 }
 
 func mangaKatanaChapterLinks(doc *html.Node, baseURL, fallbackLanguage, mangaTitle string) []Chapter {
