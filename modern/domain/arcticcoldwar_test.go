@@ -117,6 +117,7 @@ func TestArcticColdWarListsOnlyChapterImages(t *testing.T) {
   <img data-src="https://cdn.black-clover.org/file/mookitosh/frozen-frontiers/chapter-63/24.webp" alt="Frozen Frontiers chapter 63" />
   <img src="https://cdn.black-clover.org/file/mookitosh/frozen-frontiers/chapter-63/ad.webp" alt="advertisement" />
 </div>
+<div class="wp-block-image"><figure><img src="https://cdn.black-clover.org/file/leveling/arctic-cold-war/chapter-63/25.webp" alt="Frozen Frontiers chapter 63" /></figure></div>
 <img src="https://cdn.black-clover.org/file/mookitosh/frozen-frontiers/chapter-63/25.webp" alt="outside reader" />
 </body></html>`)
 	}))
@@ -128,12 +129,13 @@ func TestArcticColdWarListsOnlyChapterImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pages) != 2 {
-		t.Fatalf("got %d pages, want only the two numbered webp pages: %+v", len(pages), pages)
+	if len(pages) != 3 {
+		t.Fatalf("got %d pages, want only the numbered webp pages in supported reader containers: %+v", len(pages), pages)
 	}
 	want := []string{
 		"https://cdn.black-clover.org/file/mookitosh/frozen-frontiers/chapter-63/1.webp",
 		"https://cdn.black-clover.org/file/mookitosh/frozen-frontiers/chapter-63/24.webp",
+		"https://cdn.black-clover.org/file/leveling/arctic-cold-war/chapter-63/25.webp",
 	}
 	for i := range want {
 		if pages[i].URL != want[i] {

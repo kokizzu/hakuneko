@@ -112,7 +112,8 @@ func (c arcticColdWarConnector) ListPages(ctx context.Context, client *http.Clie
 		return nil, errors.New("invalid Arctic Cold War chapter URL")
 	}
 	pages, err := pagesFromHTML(ctx, client, chapterURL, strings.TrimRight(c.base, "/")+"/", func(node *html.Node) bool {
-		if node.Type != html.ElementNode || node.DataAtom != atom.Img || (!hasAncestorClass(node, "entry-content") && !hasAncestorClass(node, "separator")) {
+		inReader := hasAncestorClass(node, "entry-content") || hasAncestorClass(node, "separator") || hasAncestorClass(node, "wp-block-image")
+		if node.Type != html.ElementNode || node.DataAtom != atom.Img || !inReader {
 			return false
 		}
 		source := firstAttribute(node, "data-src", "data-url", "src", "srcset")
