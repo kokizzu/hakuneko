@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -41,6 +42,90 @@ func mangaDotChapters(ctx context.Context, client *http.Client, base string, boo
 		return nil, err
 	}
 	title, tags := mangaDotMetadata(doc, bookmark.Title)
+	chapters, apiErr := mangaDotAPIChapters(ctx, client, mangaURI, mangaURL)
+	if apiErr == nil && len(chapters) > 0 {
+		attachMangaMetadata(chapters, title, tags)
+		return chapters, nil
+	}
+	chapters = mangaDotHTMLChapters(doc, mangaURL, base)
+	if len(chapters) == 0 && apiErr != nil {
+		return nil, apiErr
+	}
+	chapters = uniqueChapters(chapters)
+	if len(chapters) == 0 {
+		return nil, errors.New("MangaDot manga has no English chapter links")
+	}
+	attachMangaMetadata(chapters, title, tags)
+	return chapters, nil
+}
+
+type mangaDotChapterRecord struct {
+	ID            int64           `json:"id"`
+	ChapterNumber json.RawMessage `json:"chapter_number"`
+	ChapterTitle  string          `json:"chapter_title"`
+	Language      string          `json:"language"`
+	Source        string          `json:"source"`
+}
+
+func mangaDotAPIChapters(ctx context.Context, client *http.Client, mangaURI *url.URL, referer string) ([]Chapter, error) {
+	apiURI := *mangaURI
+	apiURI.Path = path.Join("/api/manga", path.Base(mangaURI.Path), "chapters", "list")
+	query := apiURI.Query()
+	query.Set("lang", "en")
+	apiURI.RawQuery = query.Encode()
+
+	var records []mangaDotChapterRecord
+	if err := fetchJSON(ctx, client, apiURI.String(), referer, &records); err != nil {
+		return nil, err
+	}
+	chapters := make([]Chapter, 0, len(records))
+	for _, record := range records {
+		if record.ID <= 0 || !mangaDotEnglishLanguage(record.Language) {
+			continue
+		}
+		title := strings.TrimSpace(record.ChapterTitle)
+		if title == "" {
+			chapterNumber := mangaDotChapterNumberText(record.ChapterNumber)
+			if chapterNumber == "" {
+				continue
+			}
+			title = "Chapter " + chapterNumber
+		}
+		source := strings.TrimSpace(record.Source)
+		if source == "" {
+			source = "user"
+		}
+		chapterURI := *mangaURI
+		chapterURI.Path = path.Join("/chapter", strconv.FormatInt(record.ID, 10))
+		chapterURI.RawQuery = url.Values{"source": []string{source}}.Encode()
+		chapterURI.Fragment = ""
+		chapters = append(chapters, Chapter{
+			ID:       chapterURI.String(),
+			Title:    title,
+			Language: "en",
+		})
+	}
+	return uniqueChapters(chapters), nil
+}
+
+func mangaDotChapterNumberText(raw json.RawMessage) string {
+	value := strings.TrimSpace(string(raw))
+	if value == "" || value == "null" {
+		return ""
+	}
+	var quoted string
+	if err := json.Unmarshal(raw, &quoted); err == nil {
+		return strings.TrimSpace(quoted)
+	}
+	return value
+}
+
+func mangaDotEnglishLanguage(language string) bool {
+	language = strings.ToLower(strings.TrimSpace(language))
+	return language == "en" || strings.HasPrefix(language, "en-")
+}
+
+func mangaDotHTMLChapters(doc *html.Node, mangaURL, base string) []Chapter {
 	chapters := make([]Chapter, 0)
 	walk(doc, func(node *html.Node) {
 		if node.Type != html.ElementNode || node.DataAtom != atom.A {
@@ -72,12 +157,7 @@ func mangaDotChapters(ctx context.Context, client *http.Client, base string, boo
 			Language: "en",
 		})
 	})
-	chapters = uniqueChapters(chapters)
-	if len(chapters) == 0 {
-		return nil, errors.New("MangaDot manga has no English chapter links")
-	}
-	attachMangaMetadata(chapters, title, tags)
-	return chapters, nil
+	return chapters
 }
 
 func mangaDotPages(ctx context.Context, client *http.Client, base, chapterURL string) ([]Page, error) {

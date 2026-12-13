@@ -66,6 +66,51 @@ func TestMangaDotListsPointGifterEnglishChaptersAndPages(t *testing.T) {
 	}
 }
 
+func TestMangaDotListsCompleteEnglishChapterAPI(t *testing.T) {
+	const mangaPath = "/manga/22331"
+	const chaptersPath = "/api/manga/22331/chapters/list"
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case mangaPath:
+			_, _ = fmt.Fprint(w, `<html><head><meta property="og:title" content="Complete MangaDot Fixture | MangaDot"></head><body>
+				<a href="/search?genre=Action&amp;page=1">Action</a>
+				<a href="/chapter/10?source=user" aria-label="Ch. 1: Chapter 1 (English), unread"></a>
+			</body></html>`)
+		case chaptersPath:
+			if r.URL.Query().Get("lang") != "en" {
+				t.Errorf("chapter API language = %q, want en", r.URL.Query().Get("lang"))
+			}
+			if r.Header.Get("Referer") != server.URL+mangaPath {
+				t.Errorf("chapter API Referer = %q, want %q", r.Header.Get("Referer"), server.URL+mangaPath)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `[
+				{"id":18,"chapter_number":18,"chapter_title":"Chapter 18","language":"en","page_count":22},
+				{"id":19,"chapter_number":19,"chapter_title":"Chapter 19","language":"en","page_count":16},
+				{"id":20,"chapter_number":20,"chapter_title":"Chapter 20","language":"ja","page_count":18}
+			]`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "mangadot", base: server.URL, kind: "mangadot", defaultLanguage: "en"}
+	bookmark := model.Bookmark{Connector: "mangadot", MangaID: server.URL + mangaPath, Title: "22331"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Chapter{
+		{ID: server.URL + "/chapter/18?source=user", Title: "Chapter 18", Language: "en", MangaTitle: "Complete MangaDot Fixture", MangaTags: []string{"Action"}},
+		{ID: server.URL + "/chapter/19?source=user", Title: "Chapter 19", Language: "en", MangaTitle: "Complete MangaDot Fixture", MangaTags: []string{"Action"}},
+	}
+	if !reflect.DeepEqual(chapters, want) {
+		t.Fatalf("chapters = %+v, want complete English API list %+v", chapters, want)
+	}
+}
+
 func TestMangaDotPagesReadsCompleteEmbeddedImageListInPageOrder(t *testing.T) {
 	const mangaPath = "/manga/22331"
 	const chapterPath = "/chapter/3208575"
