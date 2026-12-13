@@ -66,6 +66,44 @@ func TestMangaDotListsPointGifterEnglishChaptersAndPages(t *testing.T) {
 	}
 }
 
+func TestMangaDotPagesReadsCompleteEmbeddedImageListInPageOrder(t *testing.T) {
+	const mangaPath = "/manga/22331"
+	const chapterPath = "/chapter/3208575"
+	const chapterURLSuffix = "?source=user"
+	const pageDir = "/chapters/manga_22331/chapter_28_3_g16345"
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != chapterPath {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Referer") != server.URL {
+			t.Errorf("chapter page Referer = %q, want site origin", r.Header.Get("Referer"))
+		}
+		_, _ = fmt.Fprintf(w, `<html><body>
+			<img class="reader-fp-img" src=%q alt="page 1">
+			<img class="reader-fp-img" src=%q alt="page 2">
+			<script>window.__reactRouterContext.streamController.enqueue("[{\\"images\\":[{\\"url\\":\\"%s/003.webp\\"},{\\"url\\":\\"%s/001.webp\\"},{\\"url\\":\\"%s/002.webp\\"}]}]")</script>
+		</body></html>`, pageDir+"/001.webp", pageDir+"/002.webp", pageDir, pageDir, pageDir)
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "mangadot", base: server.URL, kind: "mangadot", defaultLanguage: "en"}
+	chapter := Chapter{ID: server.URL + chapterPath + chapterURLSuffix}
+	pages, err := connector.ListPages(context.Background(), server.Client(), chapter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Page{
+		{URL: server.URL + pageDir + "/001.webp", Referer: chapter.ID},
+		{URL: server.URL + pageDir + "/002.webp", Referer: chapter.ID},
+		{URL: server.URL + pageDir + "/003.webp", Referer: chapter.ID},
+	}
+	if !reflect.DeepEqual(pages, want) {
+		t.Fatalf("pages = %+v, want complete page list in ascending order %+v", pages, want)
+	}
+}
+
 func TestMangaDotBookmarkURLIsRecognized(t *testing.T) {
 	bookmark, err := BookmarkFromURL("https://mangadot.net/manga/22331")
 	if err != nil {

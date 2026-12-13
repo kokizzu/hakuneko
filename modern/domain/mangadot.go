@@ -5,7 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/kokizzu/hakuneko-modern/model"
@@ -18,6 +21,8 @@ var (
 	mangaDotChapterPathPattern = regexp.MustCompile(`^/chapter/[1-9][0-9]*/?$`)
 	mangaDotChapterNumber      = regexp.MustCompile(`(?i)\bch(?:apter)?\.?\s*([0-9]+(?:\.[0-9]+)*(?:[a-z])?)\b`)
 	mangaDotEnglishLabel       = regexp.MustCompile(`(?i)(^|[^a-z])english($|[^a-z])`)
+	mangaDotImagePathPattern   = regexp.MustCompile(`(?i)/chapters/[a-z0-9_./%-]+\.(?:webp|png|jpe?g|gif)`)
+	mangaDotImageNumber        = regexp.MustCompile(`^[0-9]+$`)
 )
 
 func mangaDotChapters(ctx context.Context, client *http.Client, base string, bookmark model.Bookmark) ([]Chapter, error) {
@@ -81,16 +86,81 @@ func mangaDotPages(ctx context.Context, client *http.Client, base, chapterURL st
 		return nil, err
 	}
 	chapterURL = chapterURI.String()
-	pages, err := pagesFromHTML(ctx, client, chapterURL, base, func(node *html.Node) bool {
-		return node.Type == html.ElementNode && node.DataAtom == atom.Img && hasClass(node, "reader-fp-img")
-	})
+	doc, err := fetchHTML(ctx, client, chapterURL, base)
 	if err != nil {
 		return nil, err
 	}
+	pages := make([]Page, 0)
+	var scripts strings.Builder
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode {
+			return
+		}
+		if node.DataAtom == atom.Script {
+			for child := node.FirstChild; child != nil; child = child.NextSibling {
+				if child.Type == html.TextNode {
+					scripts.WriteString(child.Data)
+					scripts.WriteByte('\n')
+				}
+			}
+			return
+		}
+		if node.DataAtom != atom.Img || !hasClass(node, "reader-fp-img") {
+			return
+		}
+		if src := firstAttribute(node, "data-src", "data-url", "src", "srcset"); isUsablePageSource(src) {
+			if absolute, err := siteURL(chapterURL, src); err == nil {
+				pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+			}
+		}
+	})
+	for _, imagePath := range mangaDotImagePathPattern.FindAllString(scripts.String(), -1) {
+		if absolute, err := siteURL(chapterURL, imagePath); err == nil {
+			pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+		}
+	}
+	pages = uniquePages(pages)
 	if len(pages) == 0 {
 		return nil, errors.New("MangaDot chapter has no reader images")
 	}
+	sortMangaDotPages(pages)
 	return pages, nil
+}
+
+func sortMangaDotPages(pages []Page) {
+	type pageOrder struct {
+		directory string
+		number    int
+		page      Page
+	}
+	orders := make([]pageOrder, len(pages))
+	if len(pages) == 0 {
+		return
+	}
+	for index, page := range pages {
+		parsed, err := url.Parse(page.URL)
+		if err != nil {
+			return
+		}
+		filename := strings.TrimSuffix(path.Base(parsed.Path), path.Ext(parsed.Path))
+		if !mangaDotImageNumber.MatchString(filename) {
+			return
+		}
+		number, err := strconv.Atoi(filename)
+		if err != nil {
+			return
+		}
+		orders[index] = pageOrder{directory: path.Dir(parsed.Path), number: number, page: page}
+		if index > 0 && orders[index].directory != orders[0].directory {
+			return
+		}
+	}
+	sort.SliceStable(orders, func(left, right int) bool {
+		return orders[left].number < orders[right].number
+	})
+	for index, order := range orders {
+		pages[index] = order.page
+	}
 }
 
 func mangaDotPageURL(base, rawURL string, pathPattern *regexp.Regexp) (*url.URL, error) {
