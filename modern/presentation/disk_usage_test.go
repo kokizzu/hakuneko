@@ -97,6 +97,15 @@ func TestCompletedDownloadUpdatesCachedUsageImmediately(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.updateDownloadedChapterUsage(second)
+	files, err := store.ListDownloadedChapterFiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if file.TitleKey == second.TitleKey && file.FileSizeBytes != int64(len("second archive")) {
+			t.Fatalf("persisted size for completed chapter = %d; want %d", file.FileSizeBytes, len("second archive"))
+		}
+	}
 	usage := server.diskUsage.byTitle[downloadUsageKey("fixture", "alpha")]
 	if usage.Chapters != 2 || usage.Pages != 5 || usage.Bytes != int64(len("first")+len("second archive")) {
 		t.Fatalf("incrementally updated chapter usage = %+v; want both chapters, pages, and byte sizes", usage)
@@ -106,6 +115,67 @@ func TestCompletedDownloadUpdatesCachedUsageImmediately(t *testing.T) {
 	}
 	if time.Since(server.diskUsage.loadedAt) > time.Second || server.diskUsage.report.Refreshing {
 		t.Fatalf("download completion did not refresh the in-memory snapshot: loadedAt=%s report=%+v", server.diskUsage.loadedAt, server.diskUsage.report)
+	}
+}
+
+func TestCompletedDownloadDuringInitialRefreshDoesNotInvalidateRefresh(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(root, "chapter.cbz")
+	if err := os.WriteFile(archivePath, []byte("new chapter"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chapter := model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID,
+		TitleKey: "chapter 1 lang en", Title: "Chapter 1", Path: archivePath, PageCount: 4,
+	}
+	if err := store.RecordDownloadedChapter(ctx, chapter); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{store: store, downloadDir: root}
+	server.diskUsage.refreshing = true
+	server.diskUsage.revision = 7
+
+	server.updateDownloadedChapterUsage(chapter)
+
+	if server.diskUsage.revision != 7 {
+		t.Fatalf("completed download changed refresh revision to %d; want 7", server.diskUsage.revision)
+	}
+	files, err := store.ListDownloadedChapterFiles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0].FileSizeBytes != int64(len("new chapter")) {
+		t.Fatalf("persisted downloaded files = %+v; want the new chapter's file size", files)
+	}
+	key := downloadedChapterKey{chapter.Connector, chapter.MangaID, chapter.TitleKey}
+	pending := server.diskUsage.pendingFiles[key]
+	if pending.FileSizeBytes != int64(len("new chapter")) {
+		t.Fatalf("pending chapter file = %+v; want it retained for the in-flight refresh", pending)
+	}
+	snapshot := make(map[downloadedChapterKey]model.DownloadedChapterFile)
+	mergePendingDownloadedChapterFiles(snapshot, server.diskUsage.pendingFiles)
+	usage, _, _ := aggregateDownloadedUsage(snapshot, diskUsageReport{})
+	if usage.DownloadedBytes != int64(len("new chapter")) {
+		t.Fatalf("refreshed total after merging concurrent completion = %d; want %d", usage.DownloadedBytes, len("new chapter"))
+	}
+	server.diskUsage.loaded = true
+	server.diskUsage.pendingFiles = nil
+	server.diskUsage.chapterFiles = make(map[downloadedChapterKey]model.DownloadedChapterFile)
+	server.diskUsage.report = diskUsageReport{}
+	server.updateDownloadedChapterUsage(chapter)
+	titleUsage := server.diskUsage.byTitle[downloadUsageKey(bookmark.Connector, bookmark.MangaID)]
+	if titleUsage.Chapters != 1 || titleUsage.Pages != 4 || titleUsage.Bytes != int64(len("new chapter")) || !server.diskUsage.report.Refreshing {
+		t.Fatalf("completion during stale refresh did not update cached snapshot: usage=%+v report=%+v", titleUsage, server.diskUsage.report)
 	}
 }
 
@@ -141,6 +211,41 @@ func TestInitialDownloadUsageUsesPersistedArchiveSizes(t *testing.T) {
 	wantBytes := int64(len("persisted size"))
 	if usage.Bytes != wantBytes || server.diskUsage.report.DownloadedBytes != wantBytes {
 		t.Fatalf("initial download usage = title %d bytes, total %d; want cached %d bytes", usage.Bytes, server.diskUsage.report.DownloadedBytes, wantBytes)
+	}
+}
+
+func TestRefreshDownloadUsageUsesPersistedPositiveArchiveSizes(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(root, "chapter.cbz")
+	if err := os.WriteFile(archivePath, []byte("the archive's current size is not remeasured"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	chapter := model.ExistingChapter{Connector: "fixture", MangaID: "alpha", TitleKey: "chapter 1 lang en", Title: "Chapter 1", Path: archivePath, PageCount: 1}
+	if err := store.RecordDownloadedChapter(ctx, chapter); err != nil {
+		t.Fatal(err)
+	}
+	const cachedBytes = int64(123)
+	if err := store.UpdateDownloadedChapterFileSizes(ctx, []model.DownloadedChapterFileSize{{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: chapter.TitleKey, Bytes: cachedBytes,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	server := &Server{store: store, downloadDir: root}
+	server.refreshDownloadUsage()
+	usage := server.diskUsage.byTitle[downloadUsageKey(bookmark.Connector, bookmark.MangaID)]
+	if usage.Bytes != cachedBytes || server.diskUsage.report.DownloadedBytes != cachedBytes {
+		t.Fatalf("refresh remeasured cached archive size: title=%d total=%d; want persisted %d", usage.Bytes, server.diskUsage.report.DownloadedBytes, cachedBytes)
 	}
 }
 

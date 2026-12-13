@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,6 +25,7 @@ type diskUsageCache struct {
 	byTitle      map[string]model.DownloadedUsage
 	byChapter    map[string]map[string]struct{}
 	chapterFiles map[downloadedChapterKey]model.DownloadedChapterFile
+	pendingFiles map[downloadedChapterKey]model.DownloadedChapterFile
 	loaded       bool
 	refreshing   bool
 }
@@ -139,6 +141,9 @@ func (s *Server) loadCachedDownloadUsage(ctx context.Context) (bool, error) {
 	if revision != s.diskUsage.revision {
 		return false, nil
 	}
+	mergePendingDownloadedChapterFiles(chapterFiles, s.diskUsage.pendingFiles)
+	s.diskUsage.pendingFiles = nil
+	report, byTitle, byChapter = aggregateDownloadedUsage(chapterFiles, report)
 	now := report.UpdatedAt
 	report.Refreshing = false
 	report.DownloadedReady = true
@@ -217,10 +222,25 @@ func (s *Server) refreshDownloadUsage() {
 				return
 			}
 		}
+		key := downloadedChapterKey{file.Connector, file.MangaID, file.TitleKey}
+		if file.FileSizeBytes > 0 {
+			// Completed downloads persist their size in SQLite. Re-stat only
+			// uncached rows; walking every archive on the mounted download
+			// volume can otherwise make this refresh time out and repeat.
+			chapterFiles[key] = file
+			continue
+		}
 		info, err := os.Stat(file.Path)
 		if errors.Is(err, os.ErrNotExist) {
 			if file.FileSizeBytes != 0 {
 				updates = append(updates, model.DownloadedChapterFileSize{Connector: file.Connector, MangaID: file.MangaID, TitleKey: file.TitleKey})
+			}
+			if len(updates) >= 128 {
+				if err := s.store.UpdateDownloadedChapterFileSizes(ctx, updates); err != nil {
+					s.failDownloadUsageRefresh(err)
+					return
+				}
+				updates = updates[:0]
 			}
 			continue
 		}
@@ -232,9 +252,16 @@ func (s *Server) refreshDownloadUsage() {
 		}
 		previousSize := file.FileSizeBytes
 		file.FileSizeBytes = info.Size()
-		chapterFiles[downloadedChapterKey{file.Connector, file.MangaID, file.TitleKey}] = file
+		chapterFiles[key] = file
 		if previousSize != file.FileSizeBytes {
 			updates = append(updates, model.DownloadedChapterFileSize{Connector: file.Connector, MangaID: file.MangaID, TitleKey: file.TitleKey, Bytes: file.FileSizeBytes})
+			if len(updates) >= 128 {
+				if err := s.store.UpdateDownloadedChapterFileSizes(ctx, updates); err != nil {
+					s.failDownloadUsageRefresh(err)
+					return
+				}
+				updates = updates[:0]
+			}
 		}
 	}
 	if err := s.store.UpdateDownloadedChapterFileSizes(ctx, updates); err != nil {
@@ -245,12 +272,13 @@ func (s *Server) refreshDownloadUsage() {
 	report.UpdatedAt = time.Now().UTC()
 	s.diskUsage.mu.Lock()
 	if revision != s.diskUsage.revision {
-		s.diskUsage.refreshing = false
-		s.diskUsage.report.Refreshing = false
 		s.diskUsage.mu.Unlock()
 		go s.refreshDownloadUsage()
 		return
 	}
+	mergePendingDownloadedChapterFiles(chapterFiles, s.diskUsage.pendingFiles)
+	s.diskUsage.pendingFiles = nil
+	report, byTitle, byChapter = aggregateDownloadedUsage(chapterFiles, report)
 	s.diskUsage.loadedAt = report.UpdatedAt
 	report.Refreshing = false
 	report.RefreshError = ""
@@ -320,6 +348,12 @@ func aggregateDownloadedUsage(chapterFiles map[downloadedChapterKey]model.Downlo
 	return report, byTitle, byChapter
 }
 
+func mergePendingDownloadedChapterFiles(chapterFiles, pending map[downloadedChapterKey]model.DownloadedChapterFile) {
+	for key, file := range pending {
+		chapterFiles[key] = file
+	}
+}
+
 func (s *Server) updateDownloadedChapterUsage(item model.ExistingChapter) {
 	info, err := os.Stat(item.Path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -334,16 +368,41 @@ func (s *Server) updateDownloadedChapterUsage(item model.ExistingChapter) {
 		PageCount:     item.PageCount,
 		FileSizeBytes: info.Size(),
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err = s.store.UpdateDownloadedChapterFileSizes(ctx, []model.DownloadedChapterFileSize{{
+		Connector: file.Connector,
+		MangaID:   file.MangaID,
+		TitleKey:  file.TitleKey,
+		Bytes:     file.FileSizeBytes,
+	}})
+	cancel()
+	if err != nil {
+		logger := s.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("persist completed chapter file size", "connector", item.Connector, "error", err)
+	}
+	key := downloadedChapterKey{file.Connector, file.MangaID, file.TitleKey}
 	s.diskUsage.mu.Lock()
-	s.diskUsage.revision++
+	if s.diskUsage.refreshing {
+		if s.diskUsage.pendingFiles == nil {
+			s.diskUsage.pendingFiles = make(map[downloadedChapterKey]model.DownloadedChapterFile)
+		}
+		s.diskUsage.pendingFiles[key] = file
+	}
 	if !s.diskUsage.loaded {
+		if s.diskUsage.pendingFiles == nil {
+			s.diskUsage.pendingFiles = make(map[downloadedChapterKey]model.DownloadedChapterFile)
+		}
+		s.diskUsage.pendingFiles[key] = file
 		s.diskUsage.mu.Unlock()
 		return
 	}
 	if s.diskUsage.chapterFiles == nil {
 		s.diskUsage.chapterFiles = make(map[downloadedChapterKey]model.DownloadedChapterFile)
 	}
-	s.diskUsage.chapterFiles[downloadedChapterKey{file.Connector, file.MangaID, file.TitleKey}] = file
+	s.diskUsage.chapterFiles[key] = file
 	report, byTitle, byChapter := aggregateDownloadedUsage(s.diskUsage.chapterFiles, s.diskUsage.report)
 	report.UpdatedAt = time.Now().UTC()
 	report.Refreshing = s.diskUsage.refreshing
@@ -358,6 +417,7 @@ func (s *Server) invalidateDownloadUsage() {
 	s.diskUsage.mu.Lock()
 	s.diskUsage.revision++
 	s.diskUsage.loadedAt = time.Time{}
+	s.diskUsage.pendingFiles = nil
 	s.diskUsage.mu.Unlock()
 }
 
