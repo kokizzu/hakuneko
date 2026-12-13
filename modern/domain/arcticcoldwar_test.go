@@ -112,7 +112,7 @@ func TestArcticColdWarListsOnlyChapterImages(t *testing.T) {
 		}
 		chapterURL = server.URL + r.URL.Path
 		_, _ = fmt.Fprint(w, `<html><body>
-<div class="entry-content">
+<div class="separator" style="clear: both;text-align: center">
   <img src="https://cdn.black-clover.org/file/mookitosh/frozen-frontiers/chapter-63/1.webp" alt="Frozen Frontiers chapter 63" />
   <img data-src="https://cdn.black-clover.org/file/mookitosh/frozen-frontiers/chapter-63/24.webp" alt="Frozen Frontiers chapter 63" />
   <img src="https://cdn.black-clover.org/file/mookitosh/frozen-frontiers/chapter-63/ad.webp" alt="advertisement" />
