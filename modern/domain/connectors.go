@@ -1586,12 +1586,34 @@ type comicKConnector struct {
 	imageBase     string
 }
 
+var comicKHIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{8}$`)
+
 func (comicKConnector) ID() string { return "comick" }
 
 func (c comicKConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
+	comicID := strings.TrimSpace(bookmark.MangaID)
+	if !comicKHIDPattern.MatchString(comicID) {
+		items, err := c.SearchManga(ctx, client, comicID)
+		if err != nil {
+			return nil, fmt.Errorf("resolve ComicK slug %q: %w", comicID, err)
+		}
+		for _, item := range items {
+			parsed, parseErr := url.Parse(item.URL)
+			if parseErr != nil {
+				continue
+			}
+			if slug, ok := comicKMangaSlug(parsed.Path); ok && slug == comicID {
+				comicID = item.ID
+				break
+			}
+		}
+		if !comicKHIDPattern.MatchString(comicID) {
+			return nil, fmt.Errorf("resolve ComicK slug %q: no exact title HID found", bookmark.MangaID)
+		}
+	}
 	result := make([]Chapter, 0)
 	for page := 1; page <= 200; page++ {
-		uri, err := url.Parse(strings.TrimRight(c.apiURL, "/") + "/comic/" + url.PathEscape(bookmark.MangaID) + "/chapters")
+		uri, err := url.Parse(strings.TrimRight(c.apiURL, "/") + "/comic/" + url.PathEscape(comicID) + "/chapters")
 		if err != nil {
 			return nil, err
 		}

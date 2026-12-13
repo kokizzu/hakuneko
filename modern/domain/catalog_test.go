@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kokizzu/hakuneko-modern/model"
 )
 
 func TestMangaDexCatalogSearchReturnsStableTitleResults(t *testing.T) {
@@ -74,8 +76,8 @@ func TestComickCatalogSearchReturnsTitleSlugs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []CatalogManga{
-		{ID: "02-one-piece", Title: "One Piece", URL: "https://comick.dev/comic/02-one-piece"},
-		{ID: "02-one-piece-digital-colored-comics", Title: "One Piece (Official Colored)", URL: "https://comick.dev/comic/02-one-piece-digital-colored-comics"},
+		{ID: "stable-1", Title: "One Piece", URL: "https://comick.dev/comic/02-one-piece?hid=stable-1"},
+		{ID: "stable-2", Title: "One Piece (Official Colored)", URL: "https://comick.dev/comic/02-one-piece-digital-colored-comics?hid=stable-2"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Comick catalog results = %+v, want %+v", got, want)
@@ -85,6 +87,38 @@ func TestComickCatalogSearchReturnsTitleSlugs(t *testing.T) {
 	}
 	if _, err := connector.SearchManga(context.Background(), server.Client(), "  "); err == nil {
 		t.Fatal("empty Comick search query should be rejected")
+	}
+}
+
+func TestComickListChaptersResolvesLegacySlugToHID(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1.0/search":
+			if r.URL.Query().Get("q") != "one-piece" {
+				t.Errorf("slug lookup query = %q, want one-piece", r.URL.Query().Get("q"))
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `[{"hid":"stable01","slug":"one-piece","title":"One Piece"}]`)
+		case "/comic/stable01/chapters":
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("page") == "1" {
+				_, _ = fmt.Fprint(w, `{"chapters":[{"hid":"chapter01","vol":"1","chap":"1","lang":"en"}]}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"chapters":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector := comicKConnector{apiURL: server.URL, catalogAPIURL: server.URL}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), model.Bookmark{MangaID: "one-piece", Title: "One Piece"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].ID != "chapter01" || chapters[0].Language != "en" {
+		t.Fatalf("ListChapters() = %+v, want one English chapter resolved through stable HID", chapters)
 	}
 }
 

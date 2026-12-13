@@ -72,6 +72,7 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://nhentai.net/g/529925/", "nhentai", "nHentai gallery 529925", ""},
 		{"https://comick.dev/comic/underground-colosseum-sen", "comick", "underground colosseum sen", "underground-colosseum-sen"},
 		{"https://comick.io/comic/underground-colosseum-sen", "comick", "underground colosseum sen", "underground-colosseum-sen"},
+		{"https://comick.dev/comic/one-piece?hid=stable-1", "comick", "one piece", "stable-1"},
 		{"https://mangadot.net/manga/22331", "mangadot", "22331", ""},
 		{"https://mangadot.to/manga/22331", "mangadot", "22331", "https://mangadot.net/manga/22331"},
 		{"https://manga.uno/m/loner-life-in-another-world", "mangauno", "loner life in another world", ""},

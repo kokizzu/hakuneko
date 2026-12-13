@@ -135,6 +135,7 @@ func (c comicKConnector) SearchManga(ctx context.Context, client *http.Client, q
 	searchURL.RawQuery = params.Encode()
 
 	var response []struct {
+		HID   string `json:"hid"`
 		Slug  string `json:"slug"`
 		Title string `json:"title"`
 	}
@@ -144,9 +145,10 @@ func (c comicKConnector) SearchManga(ctx context.Context, client *http.Client, q
 	items := make([]CatalogManga, 0, len(response))
 	seen := make(map[string]struct{}, len(response))
 	for _, result := range response {
+		hid := strings.TrimSpace(result.HID)
 		slug := strings.TrimSpace(result.Slug)
 		title := strings.TrimSpace(result.Title)
-		if slug == "" || title == "" {
+		if hid == "" || slug == "" || title == "" {
 			continue
 		}
 		if _, duplicate := seen[slug]; duplicate {
@@ -154,9 +156,9 @@ func (c comicKConnector) SearchManga(ctx context.Context, client *http.Client, q
 		}
 		seen[slug] = struct{}{}
 		items = append(items, CatalogManga{
-			ID:    slug,
+			ID:    hid,
 			Title: title,
-			URL:   "https://comick.dev/comic/" + url.PathEscape(slug),
+			URL:   "https://comick.dev/comic/" + url.PathEscape(slug) + "?hid=" + url.QueryEscape(hid),
 		})
 	}
 	sort.Slice(items, func(i, j int) bool {

@@ -227,6 +227,9 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 			mangaID = canonicalMangaHereID(parsed)
 		} else if source.ID == "comick" {
 			mangaID, _ = comicKMangaSlug(parsed.Path)
+			if hid := strings.TrimSpace(parsed.Query().Get("hid")); hid != "" {
+				mangaID = hid
+			}
 		}
 		return model.Bookmark{
 			Connector:     source.ID,

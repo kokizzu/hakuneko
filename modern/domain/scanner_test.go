@@ -1165,7 +1165,7 @@ func TestComicKFiltersLanguagesAndReturnsImagePages(t *testing.T) {
 			t.Errorf("Comick request headers X-Origin=%q Referer=%q; want official comick.dev origin", r.Header.Get("X-Origin"), r.Header.Get("Referer"))
 		}
 		switch r.URL.Path {
-		case "/api/comic/alpha/chapters":
+		case "/api/comic/alph0001/chapters":
 			if r.URL.Query().Get("page") == "1" {
 				_, _ = fmt.Fprint(w, `{"chapters":[{"hid":"en-1","chap":"1","lang":"en","title":"First"},{"hid":"id-1","chap":"1","lang":"id"},{"hid":"ja-1","chap":"1","lang":"ja"}]}`)
 			} else {
@@ -1179,7 +1179,7 @@ func TestComicKFiltersLanguagesAndReturnsImagePages(t *testing.T) {
 	}))
 	defer server.Close()
 	connector := comicKConnector{apiURL: server.URL + "/api", imageBase: server.URL + "/images"}
-	bookmark := model.Bookmark{Connector: "comick", MangaID: "alpha", Title: "Alpha"}
+	bookmark := model.Bookmark{Connector: "comick", MangaID: "alph0001", Title: "Alpha"}
 	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
 	if err != nil {
 		t.Fatal(err)
