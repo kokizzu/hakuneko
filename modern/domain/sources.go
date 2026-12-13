@@ -56,7 +56,7 @@ func connectorSourceMetadata(connector Connector) (baseURL, language string) {
 		return "https://mangadex.org", "multi"
 	}
 	if _, ok := connector.(comicKConnector); ok {
-		return "https://comick.io", "multi"
+		return "https://comick.dev", "multi"
 	}
 	if _, ok := connector.(mangaHubConnector); ok {
 		return "https://mangahub.io", "multi"
@@ -280,7 +280,7 @@ func sourceHostMatches(sourceID, canonicalHost, requestedHost string) bool {
 	if sourceID == "mangadot" && requestedHost == "mangadot.to" {
 		return true
 	}
-	if sourceID == "comick" && requestedHost == "comick.dev" {
+	if sourceID == "comick" && (requestedHost == "comick.dev" || requestedHost == "comick.io") {
 		return true
 	}
 	switch sourceID {
@@ -324,7 +324,7 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 	case "mangadot":
 		canonicalize = host == "mangadot.to" || strings.HasPrefix(strings.ToLower(requested.Hostname()), "www.")
 	case "comick":
-		canonicalize = host == "comick.dev"
+		canonicalize = host == "comick.io"
 	}
 	if canonicalize {
 		requested.Scheme = base.Scheme

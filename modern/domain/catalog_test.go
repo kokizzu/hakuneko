@@ -88,6 +88,22 @@ func TestComickCatalogSearchReturnsTitleSlugs(t *testing.T) {
 	}
 }
 
+func TestComickUsesOfficialDevDomains(t *testing.T) {
+	connector, ok := NewConnectors()["comick"].(comicKConnector)
+	if !ok {
+		t.Fatal("Comick connector has an unexpected implementation")
+	}
+	if connector.apiURL != "https://api.comick.dev" {
+		t.Errorf("Comick chapter API = %q, want https://api.comick.dev", connector.apiURL)
+	}
+	if connector.catalogAPIURL != "https://api.comick.dev" {
+		t.Errorf("Comick catalog API = %q, want https://api.comick.dev", connector.catalogAPIURL)
+	}
+	if baseURL, _ := connectorSourceMetadata(connector); baseURL != "https://comick.dev" {
+		t.Errorf("Comick source URL = %q, want https://comick.dev", baseURL)
+	}
+}
+
 func TestAsuraCatalogSearchUsesPublicSearchAPI(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query().Get("q")

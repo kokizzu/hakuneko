@@ -133,7 +133,7 @@ func NewConnectors() map[string]Connector {
 		"mangaraw":             siteConnector{id: "mangaraw", base: "https://www.mgeko.cc", kind: "mangaraw"},
 		"nexustoon":            siteConnector{id: "nexustoon", base: "https://nexustoon.com", kind: "nexustoon", defaultLanguage: "en"},
 		"roliascan":            siteConnector{id: "roliascan", base: "https://roliascan.com", kind: "roliascan", defaultLanguage: "en"},
-		"comick":               comicKConnector{apiURL: "https://api.comick.io", catalogAPIURL: "https://api.comick.dev", imageBase: "https://meo.comick.pictures"},
+		"comick":               comicKConnector{apiURL: "https://api.comick.dev", catalogAPIURL: "https://api.comick.dev", imageBase: "https://meo.comick.pictures"},
 		"dynasty":              siteConnector{id: "dynasty", base: "https://dynasty-scans.com", kind: "dynasty", defaultLanguage: "en"},
 	}
 	connectors["batoto"] = newSourceFallbackConnectorWithRoutes("batoto", connectors["batoto"], map[string]Connector{
@@ -1608,7 +1608,7 @@ func (c comicKConnector) ListChapters(ctx context.Context, client *http.Client, 
 				Groups []string `json:"group_name"`
 			} `json:"chapters"`
 		}
-		if err := fetchJSONWithHeaders(ctx, client, uri.String(), "https://comick.io", c.apiURL, &response); err != nil {
+		if err := fetchJSONWithHeaders(ctx, client, uri.String(), "https://comick.dev", "https://comick.dev/", &response); err != nil {
 			return nil, err
 		}
 		if len(response.Chapters) == 0 {
@@ -1650,7 +1650,7 @@ func (c comicKConnector) ListPages(ctx context.Context, client *http.Client, cha
 		} `json:"chapter"`
 	}
 	address := strings.TrimRight(c.apiURL, "/") + "/chapter/" + url.PathEscape(chapter.ID)
-	if err := fetchJSONWithHeaders(ctx, client, address, "https://comick.io", c.apiURL, &response); err != nil {
+	if err := fetchJSONWithHeaders(ctx, client, address, "https://comick.dev", "https://comick.dev/", &response); err != nil {
 		return nil, err
 	}
 	if len(response.Chapter.Images) == 0 {
@@ -1658,7 +1658,7 @@ func (c comicKConnector) ListPages(ctx context.Context, client *http.Client, cha
 	}
 	pages := make([]Page, 0, len(response.Chapter.Images))
 	for _, image := range response.Chapter.Images {
-		pages = append(pages, Page{URL: strings.TrimRight(c.imageBase, "/") + "/" + strings.TrimLeft(image.Key, "/"), Referer: "https://comick.io"})
+		pages = append(pages, Page{URL: strings.TrimRight(c.imageBase, "/") + "/" + strings.TrimLeft(image.Key, "/"), Referer: "https://comick.dev/"})
 	}
 	return pages, nil
 }

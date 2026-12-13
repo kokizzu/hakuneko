@@ -1161,6 +1161,9 @@ func TestAnyACGParsesCommaSeparatedReaderImages(t *testing.T) {
 
 func TestComicKFiltersLanguagesAndReturnsImagePages(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Origin") != "https://comick.dev" || r.Header.Get("Referer") != "https://comick.dev/" {
+			t.Errorf("Comick request headers X-Origin=%q Referer=%q; want official comick.dev origin", r.Header.Get("X-Origin"), r.Header.Get("Referer"))
+		}
 		switch r.URL.Path {
 		case "/api/comic/alpha/chapters":
 			if r.URL.Query().Get("page") == "1" {
@@ -1188,7 +1191,7 @@ func TestComicKFiltersLanguagesAndReturnsImagePages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pages) != 1 || pages[0].URL != server.URL+"/images/page1.jpg" {
+	if len(pages) != 1 || pages[0].URL != server.URL+"/images/page1.jpg" || pages[0].Referer != "https://comick.dev/" {
 		t.Fatalf("pages = %+v", pages)
 	}
 }

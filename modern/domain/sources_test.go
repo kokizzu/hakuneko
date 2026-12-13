@@ -27,7 +27,7 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 		"asurascans":      "https://asurascans.com",
 		"komascans":       "https://komascans.com",
 		"nhentai":         "https://nhentai.net",
-		"comick":          "https://comick.io",
+		"comick":          "https://comick.dev",
 		"webtoon":         "https://www.webtoons.com",
 		"xoxocomic":       "https://xoxocomic.com",
 		"xcomicme":        "https://xcomic.me",
