@@ -21,6 +21,7 @@ fi
 web_dir=$app_dir/svelte/dist
 address=127.0.0.1:4077
 unit=hakuneko-go.service
+readiness_attempt_limit=90
 
 is_hakuneko_unit() {
 	grep -Fqx 'Description=HakuNeko Go manga library' "$1" &&
@@ -135,7 +136,7 @@ activate_service() {
 	attempt=0
 	until curl -fsS "http://$address/api/status" >/dev/null; do
 		attempt=$((attempt + 1))
-		if [ "$attempt" -ge 30 ]; then
+		if [ "$attempt" -ge "$readiness_attempt_limit" ]; then
 			printf '%s\n' 'The user service did not become ready on 127.0.0.1:4077.' >&2
 			systemctl --user --no-pager status "$unit" >&2 || true
 			exit 1
@@ -150,6 +151,10 @@ activate_service() {
 
 case "$mode" in
 	check)
+		if [ "$readiness_attempt_limit" -lt 60 ]; then
+			printf 'Readiness wait is too short for the configured mount pre-start: %s seconds\n' "$readiness_attempt_limit" >&2
+			exit 1
+		fi
 		is_hakuneko_executable '/tmp/modern/build/hakuneko-go' || { printf '%s\n' 'live executable fixture did not match'; exit 1; }
 		is_hakuneko_executable '/tmp/modern/build/hakuneko-go (deleted)' || { printf '%s\n' 'deleted executable fixture did not match'; exit 1; }
 		if is_hakuneko_executable '/tmp/modern/build/hakuneko-go-other'; then
