@@ -879,9 +879,23 @@ func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
 	if err != nil || !found || progress.Status != model.ReadingStatusRead {
 		t.Fatalf("reopening a completed chapter progress = %+v, found %v, error %v", progress, found, err)
 	}
-	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-8", "chapter 8 lang en", "Chapter 8"); err != nil {
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "alpha", "chapter-8", "chapter 8 lang en", "Chapter 8", 7); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", []model.CachedChapter{
+		{ID: "chapter-7", Title: "Chapter 7", Language: "en"},
+		{ID: "chapter-8", Title: "Chapter 8", Language: "en"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	markChapterRead := httptest.NewRequest(http.MethodPut, "/api/manga/chapter-read", strings.NewReader(`{"connector":"fixture","mangaId":"alpha","chapterId":"chapter-8","titleKey":"chapter 8 lang en","title":"Chapter 8","read":true}`))
+	markChapterRead.Header.Set("Content-Type", "application/json")
+	markChapterReadResponse, err := app.Test(markChapterRead)
+	if err != nil || markChapterReadResponse.StatusCode != http.StatusOK {
+		t.Fatalf("mark chapter read response = %v, error = %v; want 200", markChapterReadResponse, err)
+	}
+	_ = markChapterReadResponse.Body.Close()
 
 	chapterResponse, err := app.Test(httptest.NewRequest("GET", "/api/manga/chapters?connector=fixture&mangaId=alpha", nil))
 	if err != nil {
@@ -891,6 +905,7 @@ func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
 		t.Fatalf("manga chapters response = %d", chapterResponse.StatusCode)
 	}
 	var chapterList struct {
+		Chapters []mangaChapterResponse `json:"chapters"`
 		LastRead *model.ReadingProgress `json:"lastRead"`
 	}
 	if err := json.NewDecoder(chapterResponse.Body).Decode(&chapterList); err != nil {
@@ -899,6 +914,19 @@ func TestReaderProgressAPIStoresLastChapterPerBookmark(t *testing.T) {
 	_ = chapterResponse.Body.Close()
 	if chapterList.LastRead == nil || chapterList.LastRead.ChapterTitle != "Chapter 8" || chapterList.LastRead.Status != model.ReadingStatusStarted {
 		t.Fatalf("chapter list lastRead = %+v, want Chapter 8 in started state", chapterList.LastRead)
+	}
+	if chapterList.LastRead.Page != 7 {
+		t.Fatalf("manual chapter read changed the last-read page to %d; want 7", chapterList.LastRead.Page)
+	}
+	var chapterEight mangaChapterResponse
+	for _, chapter := range chapterList.Chapters {
+		if chapter.TitleKey == "chapter 8 lang en" {
+			chapterEight = chapter
+			break
+		}
+	}
+	if !chapterEight.Read {
+		t.Fatalf("chapter 8 read state = %+v; want read while title-level progress remains started", chapterEight)
 	}
 }
 

@@ -241,6 +241,10 @@ func TestReadingProgressKeepsStartedAndReadDistinct(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertStatus(ReadingStatusRead, 12)
+	readChapters, err := store.ListChapterReadTitleKeys(ctx, "fixture", "alpha")
+	if err != nil || !readChapters["chapter 1 lang en"] {
+		t.Fatalf("completed chapter read states = %v, error %v; want Chapter 1 marked read", readChapters, err)
+	}
 	if err := store.RecordReadingProgress(ctx, "fixture", "alpha", "chapter-1", "chapter 1 lang en", "Chapter 1"); err != nil {
 		t.Fatal(err)
 	}
@@ -249,6 +253,40 @@ func TestReadingProgressKeepsStartedAndReadDistinct(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertStatus(ReadingStatusStarted, 1)
+}
+
+func TestManualChapterReadStateDoesNotChangeResumeProgress(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(t.TempDir() + "/library.sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "alpha", "chapter-8", "chapter 8 lang en", "Chapter 8", 7); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetChapterReadState(ctx, "fixture", "alpha", "chapter-3", "chapter 3 lang en", "Chapter 3", true); err != nil {
+		t.Fatal(err)
+	}
+	progress, found, err := store.GetReadingProgress(ctx, "fixture", "alpha")
+	if err != nil || !found || progress.ChapterID != "chapter-8" || progress.Page != 7 || progress.Status != ReadingStatusStarted {
+		t.Fatalf("manual read changed saved resume position: %+v, found %v, error %v", progress, found, err)
+	}
+	readChapters, err := store.ListChapterReadTitleKeys(ctx, "fixture", "alpha")
+	if err != nil || !readChapters["chapter 3 lang en"] || readChapters["chapter 8 lang en"] {
+		t.Fatalf("manual chapter read states = %v, error %v; want only Chapter 3 marked read", readChapters, err)
+	}
+	if err := store.SetChapterReadState(ctx, "fixture", "alpha", "chapter-3", "chapter 3 lang en", "Chapter 3", false); err != nil {
+		t.Fatal(err)
+	}
+	readChapters, err = store.ListChapterReadTitleKeys(ctx, "fixture", "alpha")
+	if err != nil || readChapters["chapter 3 lang en"] {
+		t.Fatalf("cleared chapter read state = %v, error %v", readChapters, err)
+	}
 }
 
 func TestBookmarkScanAttemptsAndRateLimitStatusPersist(t *testing.T) {

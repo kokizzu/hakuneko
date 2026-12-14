@@ -998,10 +998,28 @@ try {
       await browserSession.evaluate(`document.querySelector('.markerButton').click()`);
        const markedChapter = await waitForBody(browserSession, (body) => body.includes('Started'), 'Saved started marker');
        assert.match(markedChapter, /Chapter 5/);
-       assert.doesNotMatch(markedChapter, /Mark read/, 'the chapter list does not mark a chapter read manually');
-       assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.textContent || ""'), /Started · page 1/, 'started progress displays its saved page');
+       assert.match(markedChapter, /Mark as read/, 'chapter rows offer a manual read action');
+       assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.textContent || ""'), /Started Chapter 5 page 1/, 'started progress displays its saved page');
        assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.getAttribute("href") || ""'), /page=1/, 'clicking the Started page marker resumes at that page');
        assert.match(await browserSession.evaluate('Array.from(document.querySelectorAll(".mangaHeadingActions a")).find((link) => link.textContent.includes("Continue reading"))?.textContent || ""'), /Continue reading · Chapter 5/);
+      await browserSession.evaluate(`(async () => {
+        const response = await fetch('/api/reader/progress', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ connector: 'fixture', mangaId: 'alpha', chapterId: 'chapter-5', titleKey: 'chapter 5 lang en', title: 'Chapter 5', status: 'started', page: 7 }),
+        });
+        if (!response.ok) throw new Error('Could not set the saved-page fixture');
+      })()`);
+      await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
+      await waitForBody(browserSession, (body) => body.includes('Started Chapter 5 page 7'), 'Saved later resume page');
+      assert.match(await browserSession.evaluate('document.querySelector(".chapterTitleLink")?.getAttribute("href") || ""'), /page=1/, 'the chapter Read button starts from page one');
+      assert.match(await browserSession.evaluate('Array.from(document.querySelectorAll(".mangaChapterTable tbody tr")).find((row) => row.innerText.includes("Chapter 5"))?.querySelector(".chapterActions a")?.getAttribute("href") || ""'), /chapterId=chapter-5.*page=1/, 'the current chapter preview starts from page one instead of the saved page');
+      assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.getAttribute("href") || ""'), /page=7/, 'the separate Started marker continues from the saved page');
+      assert.match(await browserSession.evaluate('Array.from(document.querySelectorAll(".mangaHeadingActions a")).find((link) => link.textContent.includes("Continue reading"))?.getAttribute("href") || ""'), /page=7/, 'Continue reading retains the saved page');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.mangaChapterTable tbody tr')).find((row) => row.innerText.includes('Chapter 5'))?.querySelector('[data-action="chapter-read"]')?.click()`);
+      const manuallyReadChapter = await waitForBody(browserSession, (body) => body.includes('Finished') && body.includes('Started Chapter 5 page 7'), 'Manual chapter read state without moving the resume marker');
+      assert.match(manuallyReadChapter, /Chapter 5/);
+      assert.match(await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.textContent || ""'), /Started Chapter 5 page 7/, 'marking a chapter read leaves the last-read page unchanged');
       const startedPageURL = await browserSession.evaluate('document.querySelector(".chapterAvailability.lastRead")?.getAttribute("href") || ""');
       await browserSession.command('Page.navigate', { url: `${url}${startedPageURL}` });
       const resumedReader = await waitForBody(browserSession, (body) => body.includes('Page 1 of 1 · live preview'), 'Started page reader link');

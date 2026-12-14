@@ -26,6 +26,8 @@
   let lastReadMarker = null;
   let progressError = '';
   let progressSaving = false;
+  let readStateError = '';
+  let readStateSaving = '';
   let removalPreview = null;
   let removalReason = '';
   let removalBusy = false;
@@ -148,16 +150,21 @@
     }
   }
 
-  function readerURL(chapter) {
+  function readerURL(chapter, page = 1) {
     const query = new URLSearchParams({ connector, mangaId, titleKey: chapter.titleKey });
-    if (isLastRead(chapter) && lastReadMarker.page > 0) query.set('page', String(lastReadMarker.page));
+    query.set('page', String(Math.max(1, page)));
     return `/reader.html?${query}`;
   }
 
-  function previewURL(chapter) {
+  function previewURL(chapter, page = 1) {
     const query = new URLSearchParams({ connector, mangaId, chapterId: chapter.id });
-    if (isLastRead(chapter) && lastReadMarker.page > 0) query.set('page', String(lastReadMarker.page));
+    query.set('page', String(Math.max(1, page)));
     return `/reader.html?${query}`;
+  }
+
+  function resumeChapterURL(chapter) {
+    const page = isLastRead(chapter) && lastReadMarker.page > 0 ? lastReadMarker.page : 1;
+    return chapter.downloaded || !chapter.id ? readerURL(chapter, page) : previewURL(chapter, page);
   }
 
   function isLastRead(chapter) {
@@ -189,6 +196,26 @@
       progressError = cause.message || String(cause);
     } finally {
       progressSaving = false;
+    }
+  }
+
+  async function setChapterReadState(chapter, read) {
+    if (readStateSaving) return;
+    readStateSaving = chapter.titleKey;
+    readStateError = '';
+    try {
+      const response = await fetch('/api/manga/chapter-read', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connector, mangaId, chapterId: chapter.id || '', titleKey: chapter.titleKey, title: chapter.title, read }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.message || `Chapter read state request failed (${response.status})`);
+      chapters = chapters.map((item) => item.titleKey === chapter.titleKey ? { ...item, read: Boolean(result.read) } : item);
+    } catch (cause) {
+      readStateError = cause.message || String(cause);
+    } finally {
+      readStateSaving = '';
     }
   }
 
@@ -269,7 +296,7 @@
 
   function continueReaderURL() {
     const marked = chapters.find(isLastRead);
-    if (marked) return chapterReaderURL(marked);
+    if (marked) return resumeChapterURL(marked);
     if (lastReadMarker?.chapterId || lastReadMarker?.titleKey) {
       const query = new URLSearchParams({ connector, mangaId });
       if (lastReadMarker.chapterId) query.set('chapterId', lastReadMarker.chapterId);
@@ -331,6 +358,7 @@
   {#if removalError}<div class="alert error" role="alert">{removalError}</div>{/if}
   {#if removalNotice}<div class="alert info" role="status">{removalNotice} <a href={libraryHref}>Your library</a></div>{/if}
   {#if progressError}<div class="alert error">Reading progress could not be saved: {progressError}</div>{/if}
+  {#if readStateError}<div class="alert error" role="alert">Chapter read state could not be saved: {readStateError}</div>{/if}
   {#if sourceError}<div class="alert info">Live chapter list unavailable: {sourceError}. {cacheUsed ? 'Showing the last chapter list saved in SQLite; downloads are disabled until the source responds.' : 'Showing downloaded chapters from SQLite.'}</div>{/if}
 
   <section class="card mangaChapterCard">
@@ -375,8 +403,9 @@
                     <span class="chapterAvailability {chapter.downloaded ? 'downloaded' : chapter.queueState || (chapter.downloadable ? 'available' : 'cached')}" title={chapter.queueError || ''}>
                       {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.queueState === 'skipped' ? 'Skipped' : chapter.downloadable ? 'Available' : 'Cached'}
                     </span>
+                    {#if chapter.read}<span class="chapterAvailability chapterRead">Finished</span>{/if}
                     {#if chapter.downloaded && chapter.pageCount}<span class="chapterAvailability pageCount">{chapter.pageCount.toLocaleString()} pages</span>{/if}
-                    {#if isLastRead(chapter)}<a class="chapterAvailability lastRead" class:finished={lastReadMarker.status === 'read'} class:started={lastReadMarker.status !== 'read'} href={chapterReaderURL(chapter)}>{chapterReadingLabel(lastReadMarker)}</a>{/if}
+                    {#if isLastRead(chapter)}<a class="chapterAvailability lastRead" class:finished={lastReadMarker.status === 'read'} class:started={lastReadMarker.status !== 'read'} href={resumeChapterURL(chapter)}>{chapterReadingLabel(lastReadMarker)}</a>{/if}
                     {#if chapter.queueError}<small class="queueInlineError" title={chapter.queueError}>{chapter.queueError}</small>{/if}
                   </div>
                 </td>
@@ -401,6 +430,9 @@
                   {:else}
                     <button class="quietButton markerButton" on:click={() => markChapterStarted(chapter)} disabled={progressSaving}>Mark started</button>
                   {/if}
+                  <button class="quietButton markerButton" data-action="chapter-read" on:click={() => setChapterReadState(chapter, !chapter.read)} disabled={readStateSaving === chapter.titleKey}>
+                    {readStateSaving === chapter.titleKey ? 'Saving…' : chapter.read ? 'Mark unread' : 'Mark as read'}
+                  </button>
                 </td>
               </tr>
             {/each}

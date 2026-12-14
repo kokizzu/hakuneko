@@ -209,6 +209,11 @@ WHERE b.connector=? AND b.manga_id=?`, connector, mangaID).
 	}
 	deleted.LastReadStatus = lastReadStatus.String
 	deleted.WasRead = deleted.LastReadChapter != "" && deleted.LastReadStatus == ReadingStatusRead
+	var readChapterCount int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chapter_read_states WHERE connector=? AND manga_id=?`, connector, mangaID).Scan(&readChapterCount); err != nil {
+		return DeletedTitle{}, nil, err
+	}
+	deleted.WasRead = deleted.WasRead || readChapterCount > 0
 	if lastReadPage.Valid {
 		deleted.LastReadPage = int(lastReadPage.Int64)
 	}

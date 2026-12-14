@@ -104,3 +104,30 @@ func TestRemoveBookmarkDoesNotCallStartedChapterRead(t *testing.T) {
 		t.Fatalf("started chapter deletion state = %+v; warning = %q", deleted, deleted.WarningAt(time.Now().UTC()))
 	}
 }
+
+func TestRemoveBookmarkKeepsManuallyReadChapterHistory(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := Bookmark{Connector: "fixture", MangaID: "manual-read", Title: "Manual Read Manga"}
+	if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetChapterReadState(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", "chapter 1 lang en", "Chapter 1", true); err != nil {
+		t.Fatal(err)
+	}
+	deleted, _, err := store.RemoveBookmark(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !deleted.WasRead || deleted.LastReadChapter != "" {
+		t.Fatalf("deleted manual-read title = %+v; expected a read warning without changing last-read progress", deleted)
+	}
+	readChapters, err := store.ListChapterReadTitleKeys(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil || !readChapters["chapter 1 lang en"] {
+		t.Fatalf("deleted chapter read history = %v, error %v; want Chapter 1 retained", readChapters, err)
+	}
+}
