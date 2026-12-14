@@ -191,6 +191,45 @@ try {
     assert.ok(mounted, `${page.label} page mounted its application view`);
     const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
     assert.deepEqual(pageErrors, [], `${page.label} page has no JavaScript or resource errors`);
+    if (page.label === 'bookmarks') {
+      const thumbnail = await evaluate(`(() => {
+        const button = document.querySelector('.coverThumbnail--row');
+        if (!button) return null;
+        button.scrollIntoView({ block: 'center' });
+        const bounds = button.getBoundingClientRect();
+        return { width: bounds.width, height: bounds.height };
+      })()`);
+      assert.ok(thumbnail, 'bookmark table renders a cover thumbnail');
+      assert.equal(Math.round(thumbnail.width), 40, 'bookmark table cover is 40 CSS pixels wide');
+      assert.equal(Math.round(thumbnail.height), 56, 'bookmark table cover is 56 CSS pixels tall');
+      await waitUntil(
+        () => evaluate(`(() => {
+          const image = document.querySelector('.coverThumbnail--row > img');
+          return Boolean(image?.complete && image.naturalWidth > 0);
+        })()`),
+        Boolean,
+        'bookmark cover image load',
+        95000,
+      );
+      await evaluate(`(() => {
+        const button = document.querySelector('.coverThumbnail--row');
+        button.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, view: window }));
+        button.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, view: window }));
+      })()`);
+      const preview = await waitUntil(
+        () => evaluate(`(() => {
+          const element = document.querySelector('.coverThumbnail--row .coverHoverPreview');
+          if (!element) return null;
+          const bounds = element.getBoundingClientRect();
+          return { position: getComputedStyle(element).position, width: bounds.width, height: bounds.height };
+        })()`),
+        Boolean,
+        'bookmark cover hover preview',
+      );
+      assert.equal(preview.position, 'fixed', 'hover preview is not clipped by the table');
+      assert.ok(preview.width > thumbnail.width && preview.height > thumbnail.height, `hover preview is larger than its row thumbnail: ${JSON.stringify({ thumbnail, preview })}`);
+      process.stdout.write(`bookmarks cover: ${thumbnail.width}×${thumbnail.height} row thumbnail; ${preview.width}×${preview.height} hover preview\n`);
+    }
     if (page.label === 'reader' && readerURL) {
       const readerData = await evaluate(`(async () => {
         const params = new URLSearchParams(window.location.search);
