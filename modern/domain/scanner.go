@@ -583,6 +583,98 @@ func (s *Scanner) FetchPreviewPage(ctx context.Context, connector string, page P
 	return data, contentType, nil
 }
 
+// FetchMangaCoverImage loads the first page of a title's first chapter, or a
+// specific chapter when chapterID is provided. It reads the chapter cache when
+// possible and deliberately avoids ListMangaChapters so rendering a cover
+// cannot rewrite bookmark metadata, chapter caches, or reading progress.
+func (s *Scanner) FetchMangaCoverImage(ctx context.Context, bookmark model.Bookmark, chapterID string) ([]byte, error) {
+	connectorID := strings.ToLower(strings.TrimSpace(bookmark.Connector))
+	if connectorID == "" || strings.TrimSpace(bookmark.MangaID) == "" {
+		return nil, errors.New("connector and manga ID are required to load a cover")
+	}
+	connector := s.connectors[connectorID]
+	if connector == nil {
+		return nil, fmt.Errorf("connector %q is not supported by the Go app", bookmark.Connector)
+	}
+	if s.store == nil {
+		return nil, errors.New("bookmark store is unavailable")
+	}
+
+	cached, err := s.store.ListCachedChapters(ctx, connectorID, bookmark.MangaID)
+	if err != nil {
+		return nil, fmt.Errorf("load cached chapters: %w", err)
+	}
+	chapters := make([]Chapter, 0, len(cached))
+	for _, item := range cached {
+		chapters = append(chapters, Chapter{ID: item.ID, Title: item.Title, Language: item.Language})
+	}
+
+	chapter, found := findCoverChapter(chapters, chapterID, bookmark)
+	if !found {
+		chapters, err = connector.ListChapters(ctx, s.clientFor(connectorID), bookmark)
+		if err != nil {
+			return nil, fmt.Errorf("list chapters for cover: %w", err)
+		}
+		chapter, found = findCoverChapter(chapters, chapterID, bookmark)
+	}
+	if !found {
+		if chapterID != "" {
+			return nil, errors.New("requested chapter is no longer available from the connector")
+		}
+		return nil, errors.New("no chapters are available for this title")
+	}
+
+	pages, err := connector.ListPages(ctx, s.clientFor(connectorID), chapter)
+	if err != nil {
+		return nil, fmt.Errorf("list first page for %s: %w", chapter.Title, err)
+	}
+	if len(pages) == 0 {
+		return nil, fmt.Errorf("chapter %q has no pages", chapter.Title)
+	}
+	data, _, err := s.FetchPreviewPage(ctx, connectorID, pages[0])
+	if err != nil {
+		return nil, fmt.Errorf("fetch first page for %s: %w", chapter.Title, err)
+	}
+	return data, nil
+}
+
+func findCoverChapter(chapters []Chapter, chapterID string, bookmark model.Bookmark) (Chapter, bool) {
+	if chapterID != "" {
+		for _, chapter := range chapters {
+			if chapter.ID == chapterID {
+				return chapter, true
+			}
+		}
+		return Chapter{}, false
+	}
+	if len(chapters) == 0 {
+		return Chapter{}, false
+	}
+	sort.SliceStable(chapters, func(i, j int) bool {
+		if comparison := model.CompareChapterTitles(chapters[i].Title, chapters[j].Title); comparison != 0 {
+			return comparison < 0
+		}
+		leftLanguage := coverLanguagePriority(scannerChapterLanguage(bookmark, chapters[i]))
+		rightLanguage := coverLanguagePriority(scannerChapterLanguage(bookmark, chapters[j]))
+		if leftLanguage != rightLanguage {
+			return leftLanguage < rightLanguage
+		}
+		return chapters[i].ID < chapters[j].ID
+	})
+	return chapters[0], true
+}
+
+func coverLanguagePriority(language string) int {
+	switch strings.ToLower(strings.TrimSpace(language)) {
+	case "en", "english":
+		return 0
+	case "id", "indonesian":
+		return 1
+	default:
+		return 2
+	}
+}
+
 func (s *Scanner) DownloadMangaChapter(ctx context.Context, bookmark model.Bookmark, chapterID string) (model.DownloadedChapter, error) {
 	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
 		return model.DownloadedChapter{}, err

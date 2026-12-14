@@ -122,6 +122,19 @@ func compareChapterNumbers(left, right string) int {
 	return 0
 }
 
+// CompareChapterTitles orders chapter labels using the same natural numeric
+// ordering as the CHAPTERNATURALNOCASE SQLite collation.
+func CompareChapterTitles(left, right string) int {
+	leftNumber, leftFound := extractChapterNumber(left)
+	rightNumber, rightFound := extractChapterNumber(right)
+	if leftFound && rightFound {
+		if comparison := compareChapterNumbers(leftNumber, rightNumber); comparison != 0 {
+			return comparison
+		}
+	}
+	return compareNaturalNoCase(left, right)
+}
+
 func compareDigitStrings(left, right string) int {
 	left = strings.TrimLeft(left, "0")
 	right = strings.TrimLeft(right, "0")

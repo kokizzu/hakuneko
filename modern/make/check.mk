@@ -1,6 +1,9 @@
-.PHONY: test test-faulty-connectors verify-http verify-built-http verify-sources
+.PHONY: test test-cover test-faulty-connectors verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
+
+test-cover:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestCompareChapterTitlesUsesNaturalNumbers|TestFetchMangaCoverImageUsesFirstNaturalChapterWithoutChangingBookmark|TestEncodeCoverJPEGResizesToThumbnailBounds|TestEncodeCoverJPEGRejectsNonImageData|TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest)$$'
 
 test-faulty-connectors:
 	node --test ./scripts/faulty-connectors.test.mjs

@@ -1,7 +1,9 @@
 <script>
   import { onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
+  import CoverThumbnail from '../lib/CoverThumbnail.svelte';
   import { bookmarkViewHref } from '../lib/bookmark-state.js';
+  import { readCoverView, saveCoverView } from '../lib/cover-view-state.js';
   import { sortChapters } from '../lib/reader-state.js';
   import { chapterReadingLabel } from '../lib/reading-progress-label.js';
 
@@ -11,6 +13,7 @@
   const libraryHref = bookmarkViewHref(window.localStorage, window.sessionStorage);
   let bookmark = null;
   let chapters = [];
+  let coverView = readCoverView(window.localStorage, 'chapters');
   let chapterCounts = { total: 0, downloaded: 0, available: 0, pages: 0, pagesReady: false };
   let sourceError = '';
   let cacheUsed = false;
@@ -169,6 +172,11 @@
 
   function isLastRead(chapter) {
     return Boolean(lastReadMarker && ((chapter.id && chapter.id === lastReadMarker.chapterId) || (chapter.titleKey && chapter.titleKey === lastReadMarker.titleKey)));
+  }
+
+  function setCoverView(mode) {
+    coverView = mode;
+    saveCoverView(window.localStorage, 'chapters', mode);
   }
 
   async function markChapterStarted(chapter) {
@@ -379,6 +387,10 @@
           <option value="ascending">Ascending</option>
           <option value="descending">Descending</option>
         </select>
+        <div class="coverViewToggle" role="group" aria-label="Chapter view">
+          <button class="quietButton" class:activeView={coverView === 'table'} aria-pressed={coverView === 'table'} on:click={() => setCoverView('table')}>Table</button>
+          <button class="quietButton" class:activeView={coverView === 'covers'} aria-pressed={coverView === 'covers'} on:click={() => setCoverView('covers')}>Covers</button>
+        </div>
         <button class="primaryButton" on:click={queueMatching} disabled={queueing || loading || !!sourceError || queueableCount === 0}>
           {queueing ? 'Adding…' : `Queue matching (${queueableCount})`}
         </button>
@@ -387,6 +399,7 @@
       {#if queueMessage}<p class="smallMuted queueMessage" role="status">{queueMessage}</p>{/if}
       <p class="smallMuted chapterResultCount">Showing {displayChapters.length.toLocaleString()} of {chapters.length.toLocaleString()} chapters.</p>
       {#if displayChapters.length}
+      {#if coverView === 'table'}
       <div class="tableWrap">
         <table class="mangaChapterTable">
           <thead><tr><th>Chapter</th><th>Language</th><th>Action</th></tr></thead>
@@ -395,6 +408,7 @@
               <tr>
                 <td class="titleCell">
                   <div class="mangaChapterTitle">
+                    <CoverThumbnail connector={connector} mangaId={mangaId} chapterId={chapter.id} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} />
                     {#if chapter.downloaded}
                       <a class="chapterTitleLink" href={readerURL(chapter)}>{chapter.title}</a>
                     {:else}
@@ -439,6 +453,50 @@
           </tbody>
         </table>
       </div>
+      {:else}
+        <div class="chapterCoverGrid">
+          {#each displayChapters as chapter (chapter.id || chapter.titleKey)}
+            <article class="chapterCoverCard">
+              <CoverThumbnail size="card" connector={connector} mangaId={mangaId} chapterId={chapter.id} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} />
+              <div class="chapterCoverInfo">
+                <div class="chapterCoverTitle">{#if chapter.downloaded}<a class="chapterTitleLink" href={readerURL(chapter)}>{chapter.title}</a>{:else}<span class="chapterTitleText">{chapter.title}</span>{/if}</div>
+                <div class="chapterCoverBadges">
+                  <span class="chapterAvailability {chapter.downloaded ? 'downloaded' : chapter.queueState || (chapter.downloadable ? 'available' : 'cached')}" title={chapter.queueError || ''}>
+                    {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.queueState === 'skipped' ? 'Skipped' : chapter.downloadable ? 'Available' : 'Cached'}
+                  </span>
+                  <span class="languagePill">{chapter.language || 'unknown'}</span>
+                  {#if chapter.read}<span class="chapterAvailability chapterRead">Finished</span>{/if}
+                  {#if chapter.downloaded && chapter.pageCount}<span class="chapterAvailability pageCount">{chapter.pageCount.toLocaleString()} pages</span>{/if}
+                  {#if isLastRead(chapter)}<a class="chapterAvailability lastRead" class:finished={lastReadMarker.status === 'read'} class:started={lastReadMarker.status !== 'read'} href={resumeChapterURL(chapter)}>{chapterReadingLabel(lastReadMarker)}</a>{/if}
+                </div>
+                {#if chapter.queueError}<small class="queueInlineError" title={chapter.queueError}>{chapter.queueError}</small>{/if}
+                <div class="chapterCoverActions">
+                  {#if chapter.downloaded}
+                    <a class="quietButton actionLink" href={readerURL(chapter)}>Read</a>
+                  {:else if chapter.queueState === 'queued' || chapter.queueState === 'downloading'}
+                    <span class="mutedLabel">{chapter.queueState === 'queued' ? 'In queue' : 'Downloading'}</span>
+                  {:else if chapter.downloadable}
+                    <a class="quietButton actionLink" href={previewURL(chapter)}>Preview</a>
+                    <button class="quietButton" on:click={() => download(chapter)} disabled={downloading === chapter.id || loading || !!sourceError}>
+                      {downloading === chapter.id ? 'Adding…' : chapter.queueState === 'error' ? 'Retry' : 'Queue download'}
+                    </button>
+                  {:else}
+                    <span class="mutedLabel">Unavailable</span>
+                  {/if}
+                  {#if isLastRead(chapter)}
+                    <button class="quietButton markerButton" on:click={clearLastRead} disabled={progressSaving}>Clear marker</button>
+                  {:else}
+                    <button class="quietButton markerButton" on:click={() => markChapterStarted(chapter)} disabled={progressSaving}>Mark started</button>
+                  {/if}
+                  <button class="quietButton markerButton" on:click={() => setChapterReadState(chapter, !chapter.read)} disabled={readStateSaving === chapter.titleKey}>
+                    {readStateSaving === chapter.titleKey ? 'Saving…' : chapter.read ? 'Mark unread' : 'Mark as read'}
+                  </button>
+                </div>
+              </div>
+            </article>
+          {/each}
+        </div>
+      {/if}
       {:else}<p class="emptyState">No chapters match these filters.</p>{/if}
     {:else}
       <p class="emptyState">No chapters were found for this bookmark.</p>

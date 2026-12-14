@@ -35,6 +35,10 @@ type Server struct {
 	diskUsage        diskUsageCache
 	previewMu        sync.Mutex
 	previewPages     map[string]cachedPreviewPages
+	coverCacheDir    string
+	coverMu          sync.Mutex
+	coverJobs        map[string]*coverCacheJob
+	coverSem         chan struct{}
 	ratingMu         sync.Mutex
 	ratingActive     bool
 	ratingHTTP       *http.Client
@@ -48,7 +52,7 @@ type cachedPreviewPages struct {
 }
 
 func New(store *model.Store, library *domain.Library, scanner *domain.Scanner, webDir, databasePath, downloadDir string) *Server {
-	server := &Server{store: store, library: library, scanner: scanner, webDir: filepath.Clean(webDir), databasePath: databasePath, downloadDir: downloadDir, previewPages: make(map[string]cachedPreviewPages), ratingCatalogURL: model.MALMangaCatalogURL, ratingRankingURL: model.MALMangaRankingURL}
+	server := &Server{store: store, library: library, scanner: scanner, webDir: filepath.Clean(webDir), databasePath: databasePath, downloadDir: downloadDir, previewPages: make(map[string]cachedPreviewPages), coverCacheDir: filepath.Join(filepath.Dir(databasePath), "covers"), coverJobs: make(map[string]*coverCacheJob), coverSem: make(chan struct{}, 4), ratingCatalogURL: model.MALMangaCatalogURL, ratingRankingURL: model.MALMangaRankingURL}
 	if store != nil {
 		if state, err := store.MangaRatingRefreshStatus(context.Background()); err == nil && state.State == "running" {
 			state.State = "failed"
@@ -83,6 +87,7 @@ func (s *Server) App() *fiber.App {
 	app.Delete("/api/bookmarks/downloads", s.deleteBookmarkDownloads)
 	app.Delete("/api/bookmarks/downloaded-chapter-files", s.deleteSelectedBookmarkDownloads)
 	app.Delete("/api/bookmarks", s.removeBookmark)
+	app.Get("/api/manga/cover", s.getMangaCover)
 	app.Get("/api/manga/chapters", s.getMangaChapters)
 	app.Get("/api/manga/queue-status", s.getMangaQueueStatus)
 	app.Put("/api/manga/chapter-read", s.setMangaChapterReadState)

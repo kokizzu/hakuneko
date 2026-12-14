@@ -2,8 +2,10 @@
   import { onDestroy, onMount } from 'svelte';
   import Navigation from './Navigation.svelte';
   import ConnectorHealth from './ConnectorHealth.svelte';
+  import CoverThumbnail from '../lib/CoverThumbnail.svelte';
   import { loadCatalogSourceSelection as loadSavedCatalogSourceSelection, saveCatalogSourceSelection as persistCatalogSourceSelection } from '../lib/catalog-source-state.js';
   import { migrateBookmarkViewState, readBookmarkViewState, saveBookmarkViewState } from '../lib/bookmark-state.js';
+  import { readCoverView, saveCoverView } from '../lib/cover-view-state.js';
   import { normalizeBookmarkPage, normalizeStatusPayload } from '../lib/api-compat.js';
   import { bookmarkReadingLabel } from '../lib/reading-progress-label.js';
 
@@ -41,6 +43,7 @@
   let total = 0;
   let sortKey = initialViewState.sortKey;
   let sortDirection = initialViewState.sortDirection;
+  let coverView = readCoverView(window.localStorage, 'bookmarks');
   let downloadedFilter = initialViewState.downloaded;
   let readingFilter = initialViewState.reading;
   let downloadedReady = false;
@@ -478,6 +481,11 @@
     load();
   }
 
+  function setCoverView(mode) {
+    coverView = mode;
+    saveCoverView(window.localStorage, 'bookmarks', mode);
+  }
+
   function sortIndicator(key, currentKey, currentDirection) {
     return currentKey === key ? (currentDirection === 'asc' ? '▲' : '▼') : '';
   }
@@ -688,6 +696,10 @@
         <option value="not-finished">Not Finished</option>
         <option value="never-started">Never started</option>
       </select>
+      <div class="coverViewToggle" role="group" aria-label="Bookmark view">
+        <button class="quietButton" class:activeView={coverView === 'table'} aria-pressed={coverView === 'table'} on:click={() => setCoverView('table')}>Table</button>
+        <button class="quietButton" class:activeView={coverView === 'covers'} aria-pressed={coverView === 'covers'} on:click={() => setCoverView('covers')}>Covers</button>
+      </div>
       <div class="pager topPager" aria-label="Bookmark pagination">
         <button class="quietButton" on:click={() => movePage(page - 1)} disabled={page <= 1 || loading}>Previous</button>
         <span class="filterMeta">Page {page} of {pageCount}</span>
@@ -704,6 +716,7 @@
     {#if error}<div class="alert error inlineAlert">{error}</div>{/if}
     {#if removalError}<div class="alert error inlineAlert" role="alert">{removalError}</div>{/if}
     {#if removalNotice}<div class="alert removalNotice" role="status">{removalNotice}</div>{/if}
+    {#if coverView === 'table'}
     <div class="tableWrap">
       <table class="bookmarkTable">
         <thead><tr>
@@ -721,8 +734,13 @@
           {#each rows as row}
             <tr>
               <td class="titleCell">
-                <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
-                {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
+                <div class="bookmarkTitleWithCover">
+                  <CoverThumbnail connector={row.connector} mangaId={row.mangaId} title={row.title} />
+                  <div class="bookmarkTitleText">
+                    <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
+                    {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
+                  </div>
+                </div>
               </td>
               <td class="ratingCell">
                 {#if row.rating !== null && row.rating !== undefined}
@@ -755,6 +773,38 @@
         </tbody>
       </table>
     </div>
+    {:else}
+      <div class="bookmarkCoverGrid">
+        {#each rows as row}
+          <article class="bookmarkCoverCard">
+            <CoverThumbnail size="card" connector={row.connector} mangaId={row.mangaId} title={row.title} />
+            <div class="bookmarkCoverInfo">
+              <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
+              {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
+              <div class="bookmarkCoverMeta">
+                <span class="sourcePill">{row.connectorName || row.connector}</span>
+                <ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} />
+                {#if row.rating !== null && row.rating !== undefined}
+                  {#if mangaRatingHref(row)}<a class="mangaRating" href={mangaRatingHref(row)} target="_blank" rel="noreferrer" title={mangaRatingDetails(row)} aria-label={mangaRatingAccessibleLabel(row)}>★ {Number(row.rating).toFixed(2)}</a>
+                  {:else}<span class="mangaRating" title={mangaRatingDetails(row)} aria-label={mangaRatingAccessibleLabel(row)}>★ {Number(row.rating).toFixed(2)}</span>{/if}
+                {:else}<span class="smallMuted" title={mangaRatingDetails(row) || 'No verified community rating'}>—</span>{/if}
+              </div>
+              <small class="bookmarkCoverStats">{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters !== null && row.knownChapters > 0} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters · {formatBytes(row.downloadedBytes)}</small>
+              <small class="bookmarkCoverStats">{formatDateTime(row.lastDownloadedAt) ? `Downloaded ${formatDateTime(row.lastDownloadedAt)}` : 'Not downloaded'}</small>
+              {#if row.lastReadChapter}
+                <a class="bookmarkCoverReadState" href={lastReadURL(row)}>
+                  <span class="readingStatusBadge" class:finished={lastReadClass(row) === 'finished'} class:started={lastReadClass(row) === 'started'} class:newChapter={lastReadClass(row) === 'newChapter'}>{lastReadLabel(row)}</span>
+                  <span>{row.lastReadChapter}</span>
+                </a>
+              {:else}<small class="bookmarkCoverStats">Never started</small>{/if}
+              <button class="quietButton" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button>
+            </div>
+          </article>
+        {:else}
+          <p class="emptyState">{loading ? 'Loading bookmarks…' : error ? 'Bookmarks could not be loaded; see the error above.' : 'No matching bookmarks.'}</p>
+        {/each}
+      </div>
+    {/if}
     <footer class="tableFooter">
       <span>Showing {rows.length ? ((page - 1) * limit + 1).toLocaleString() : 0}–{Math.min(page * limit, total).toLocaleString()} of {total.toLocaleString()}</span>
       <div class="pager">
