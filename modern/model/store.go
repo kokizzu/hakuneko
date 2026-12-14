@@ -735,7 +735,7 @@ LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_i
 			downloadedAt := time.Unix(lastDownloadedAt.Int64, 0).UTC()
 			item.LastDownloadedAt = &downloadedAt
 		}
-		if lastReadAt.Valid {
+		if lastReadAt.Valid && lastReadAt.Int64 > 0 {
 			item.LastReadAt = time.Unix(lastReadAt.Int64, 0).UTC()
 		}
 		items = append(items, item)
@@ -874,7 +874,9 @@ func (s *Store) GetReadingProgress(ctx context.Context, connector, mangaID strin
 	if err != nil {
 		return progress, false, err
 	}
-	progress.UpdatedAt = time.Unix(updatedAt, 0).UTC()
+	if updatedAt > 0 {
+		progress.UpdatedAt = time.Unix(updatedAt, 0).UTC()
+	}
 	return progress, true, nil
 }
 

@@ -5,6 +5,8 @@ cd "$(dirname "$0")/.."
 
 gofmt -w \
 	cmd/hakuneko/main.go \
+	cmd/backfill-reading-history/main.go \
+	cmd/backfill-reading-history/main_test.go \
 	conf/config.go \
 	conf/config_test.go \
 	domain/scanner.go \
@@ -18,6 +20,8 @@ gofmt -w \
 	domain/connector_health_test.go \
 	model/store.go \
 	model/store_test.go \
+	model/reading_history_backfill.go \
+	model/reading_history_backfill_test.go \
 	model/bookmark_write.go \
 	model/bookmark_write_test.go \
 	model/source_catalog.go \

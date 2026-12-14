@@ -74,6 +74,21 @@ import-manga-ratings:
 	test -n "$(RATINGS_CSV)"
 	go run ./cmd/manga-ratings --database "$(RATINGS_DATABASE)" --backup "$(RATINGS_BACKUP)" --csv "$(RATINGS_CSV)"
 
+.PHONY: test-reading-history backfill-reading-history-plan backfill-reading-history-apply
+READING_HISTORY_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
+READING_HISTORY_SOURCE ?= $(HOME)/.config/hakuneko-desktop/hakuneko.chaptermarks
+READING_HISTORY_PLAN ?= $(HOME)/.local/state/codex/hakuneko-reading-history/plan.json
+READING_HISTORY_BACKUP ?= $(HOME)/.local/state/codex/hakuneko-reading-history/pre-backfill.sqlite
+test-reading-history:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./cmd/backfill-reading-history ./model -run '^(TestBuildPlanBackfillsOnlyLaterMappedMarkers|TestBuildPlanSkipsAmbiguousLegacyChapterTitles|TestResolveLegacyChapterPrefersExactIDAndExactTitle|TestScalarStringAcceptsJSONStringAndNumber|TestBackfillReadingProgressIsIdempotentAndOptimistic|TestBackfillReadStatusRequiresExistingChapterCompletion)$$'
+
+backfill-reading-history-plan:
+	go run ./cmd/backfill-reading-history --database "$(READING_HISTORY_DATABASE)" --source "$(READING_HISTORY_SOURCE)" --plan-output "$(READING_HISTORY_PLAN)"
+
+backfill-reading-history-apply:
+	go run ./cmd/manga-ratings --database "$(READING_HISTORY_DATABASE)" --backup "$(READING_HISTORY_BACKUP)" --backup-only
+	go run ./cmd/backfill-reading-history --database "$(READING_HISTORY_DATABASE)" --source "$(READING_HISTORY_SOURCE)" --plan "$(READING_HISTORY_PLAN)" --backup "$(READING_HISTORY_BACKUP)" --apply
+
 .PHONY: detach-bookmarks-plan detach-bookmarks-apply
 BOOKMARK_DETACH_INPUT ?=
 BOOKMARK_DETACH_PLAN ?=
