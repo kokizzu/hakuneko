@@ -117,13 +117,14 @@ verify-readme:
 # Bookmark metadata repair: plan and apply connector-scoped tag-only refreshes separately.
 .PHONY: bookmark-tags-plan bookmark-tags-apply bookmark-tags-verify
 BOOKMARK_TAG_CONNECTOR ?= mangaread
+BOOKMARK_TAG_MANGA_ID ?=
 BOOKMARK_TAG_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
 BOOKMARK_TAG_PLAN ?= $(HOME)/.local/state/codex/hakuneko/$(BOOKMARK_TAG_CONNECTOR)-bookmark-tags-plan.json
 BOOKMARK_TAG_REPORT ?= $(HOME)/.local/state/codex/hakuneko/$(BOOKMARK_TAG_CONNECTOR)-bookmark-tags-report.json
 BOOKMARK_TAG_DELAY_MS ?= 900
 bookmark-tags-plan:
 	test -n "$(BOOKMARK_TAG_CONNECTOR)"
-	go run ./cmd/refresh-bookmark-tags --mode plan --connector "$(BOOKMARK_TAG_CONNECTOR)" --database "$(BOOKMARK_TAG_DATABASE)" --plan "$(BOOKMARK_TAG_PLAN)"
+	go run ./cmd/refresh-bookmark-tags --mode plan --connector "$(BOOKMARK_TAG_CONNECTOR)" --manga-id "$(BOOKMARK_TAG_MANGA_ID)" --database "$(BOOKMARK_TAG_DATABASE)" --plan "$(BOOKMARK_TAG_PLAN)"
 
 bookmark-tags-apply:
 	test -s "$(BOOKMARK_TAG_PLAN)"

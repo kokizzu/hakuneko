@@ -1,6 +1,41 @@
 package main
 
-import "testing"
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+func TestWritePlanCanSelectOneBookmark(t *testing.T) {
+	ctx := context.Background()
+	directory := t.TempDir()
+	store, err := model.Open(filepath.Join(directory, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmarks := []model.Bookmark{
+		{Connector: "mangaread", MangaID: "https://www.mangaread.org/manga/a/", Title: "A", Tags: []string{"Action"}},
+		{Connector: "mangaread", MangaID: "https://www.mangaread.org/manga/b/", Title: "B", Tags: []string{"Drama"}},
+	}
+	if added, err := store.AddBookmarks(ctx, bookmarks); err != nil || added != len(bookmarks) {
+		t.Fatalf("AddBookmarks() = %d, %v; want %d bookmarks", added, err, len(bookmarks))
+	}
+
+	planPath := filepath.Join(directory, "one-bookmark-plan.json")
+	if err := writePlan(ctx, store, "fixture.sqlite", planPath, "mangaread", bookmarks[1].MangaID); err != nil {
+		t.Fatal(err)
+	}
+	_, planned, err := readPlan(planPath, "mangaread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(planned.Items) != 1 || planned.Items[0].MangaID != bookmarks[1].MangaID || planned.Items[0].Title != bookmarks[1].Title {
+		t.Fatalf("plan items = %+v; want only bookmark %q", planned.Items, bookmarks[1].MangaID)
+	}
+}
 
 func TestValidatePlanAcceptsConnectorScopedItems(t *testing.T) {
 	current := plan{

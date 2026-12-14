@@ -64,6 +64,7 @@ func run(args []string) error {
 	flags := flag.NewFlagSet("refresh-bookmark-tags", flag.ContinueOnError)
 	mode := flags.String("mode", "plan", "plan, apply, or verify")
 	connector := flags.String("connector", defaultConnector, "bookmark connector ID")
+	mangaID := flags.String("manga-id", "", "optional exact bookmark ID to include in the plan")
 	databasePath := flags.String("database", filepath.Join(userHome(), ".local", "share", "hakuneko-go", "library.sqlite"), "HakuNeko SQLite database")
 	planPath := flags.String("plan", "", "durable plan JSON path")
 	reportPath := flags.String("report", "", "durable progress report JSON path")
@@ -90,7 +91,7 @@ func run(args []string) error {
 
 	switch *mode {
 	case "plan":
-		return writePlan(ctx, store, *databasePath, *planPath, *connector)
+		return writePlan(ctx, store, *databasePath, *planPath, *connector, *mangaID)
 	case "apply":
 		return applyPlan(ctx, store, *databasePath, *planPath, *reportPath, *connector, time.Duration(*delayMS)*time.Millisecond)
 	case "verify":
@@ -100,7 +101,7 @@ func run(args []string) error {
 	}
 }
 
-func writePlan(ctx context.Context, store *model.Store, databasePath, planPath, connector string) error {
+func writePlan(ctx context.Context, store *model.Store, databasePath, planPath, connector, mangaID string) error {
 	if strings.TrimSpace(connector) == "" {
 		return errors.New("--connector must not be empty")
 	}
@@ -110,30 +111,43 @@ func writePlan(ctx context.Context, store *model.Store, databasePath, planPath, 
 		return fmt.Errorf("inspect plan path: %w", err)
 	}
 	items := make([]planItem, 0)
-	total := 0
-	for offset := 0; offset < total || offset == 0; offset += 500 {
-		batch, count, err := store.ListBookmarks(ctx, "", connector, 500, offset)
+	mangaID = strings.TrimSpace(mangaID)
+	if mangaID != "" {
+		bookmark, err := store.GetBookmark(ctx, connector, mangaID)
 		if err != nil {
-			return fmt.Errorf("list %s bookmarks: %w", connector, err)
+			return fmt.Errorf("read %s bookmark %s: %w", connector, mangaID, err)
 		}
-		if offset == 0 {
-			total = count
+		items = append(items, planItem{Connector: bookmark.Connector, MangaID: bookmark.MangaID, Title: bookmark.Title, OldTags: append([]string(nil), bookmark.Tags...)})
+	} else {
+		total := 0
+		for offset := 0; offset < total || offset == 0; offset += 500 {
+			batch, count, err := store.ListBookmarks(ctx, "", connector, 500, offset)
+			if err != nil {
+				return fmt.Errorf("list %s bookmarks: %w", connector, err)
+			}
+			if offset == 0 {
+				total = count
+			}
+			for _, bookmark := range batch {
+				items = append(items, planItem{Connector: bookmark.Connector, MangaID: bookmark.MangaID, Title: bookmark.Title, OldTags: append([]string(nil), bookmark.Tags...)})
+			}
+			if len(batch) == 0 || offset+len(batch) >= total {
+				break
+			}
 		}
-		for _, bookmark := range batch {
-			items = append(items, planItem{Connector: bookmark.Connector, MangaID: bookmark.MangaID, Title: bookmark.Title, OldTags: append([]string(nil), bookmark.Tags...)})
+		if len(items) != total {
+			return fmt.Errorf("planned %d bookmarks, database reported %d", len(items), total)
 		}
-		if len(batch) == 0 || offset+len(batch) >= total {
-			break
-		}
-	}
-	if len(items) != total {
-		return fmt.Errorf("planned %d bookmarks, database reported %d", len(items), total)
 	}
 	result := plan{Version: 1, Connector: connector, CreatedAt: time.Now().UTC(), Items: items}
 	if err := writeJSONAtomic(planPath, result); err != nil {
 		return err
 	}
-	fmt.Printf("planned %d %s bookmarks from %s\n", len(items), connector, databasePath)
+	if mangaID != "" {
+		fmt.Printf("planned %d %s bookmark(s) matching %s from %s\n", len(items), connector, mangaID, databasePath)
+	} else {
+		fmt.Printf("planned %d %s bookmarks from %s\n", len(items), connector, databasePath)
+	}
 	return nil
 }
 
