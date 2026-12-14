@@ -32,6 +32,13 @@ type Bookmark struct {
 	ReadingState       string     `json:"readingState,omitempty"`
 	LastReadPage       int        `json:"lastReadPage,omitempty"`
 	LastReadAt         time.Time  `json:"lastReadAt,omitempty"`
+	Rating             *float64   `json:"rating,omitempty"`
+	RatingCount        *int64     `json:"ratingCount,omitempty"`
+	RatingMatchedTitle string     `json:"ratingMatchedTitle,omitempty"`
+	RatingMALID        string     `json:"ratingMalId,omitempty"`
+	RatingSourceURL    string     `json:"ratingSourceUrl,omitempty"`
+	RatingMatchStatus  string     `json:"ratingMatchStatus,omitempty"`
+	RatingUpdatedAt    *time.Time `json:"ratingUpdatedAt,omitempty"`
 }
 
 type ReadingProgress struct {

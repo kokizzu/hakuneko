@@ -49,6 +49,10 @@
   let sourceError = '';
   let debounce;
   let readinessTimer;
+  let ratingPollingTimer;
+  let ratingRefreshState = { state: 'idle', total: 0, matched: 0, unmatched: 0, failed: 0 };
+  let ratingRefreshRequest = false;
+  let ratingError = '';
 
   $: searchableCatalogSources = availableSources.filter((source) => source.searchable);
 
@@ -64,6 +68,29 @@
 
   function requestError(cause, label) {
     return cause.name === 'AbortError' ? `${label} request timed out after 10 seconds.` : cause.message || String(cause);
+  }
+
+  function mangaRatingDetails(row) {
+    return [
+      row.ratingMatchedTitle,
+      row.ratingCount === null || row.ratingCount === undefined ? '' : `Rating count: ${Number(row.ratingCount).toLocaleString()}`,
+      row.ratingMalId ? `MAL ID: ${row.ratingMalId}` : '',
+      row.ratingSourceUrl ? `Source: ${row.ratingSourceUrl}` : '',
+      row.ratingMatchStatus ? `Match: ${row.ratingMatchStatus}` : '',
+      formatDateTime(row.ratingUpdatedAt) ? `Updated: ${formatDateTime(row.ratingUpdatedAt)}` : '',
+    ].filter(Boolean).join('\n');
+  }
+
+  function mangaRatingAccessibleLabel(row) {
+    const rating = Number(row.rating).toFixed(2);
+    const details = mangaRatingDetails(row).replaceAll('\n', '; ');
+    return `${row.ratingMalId ? 'MyAnimeList' : 'Community'} rating ${rating}${details ? `; ${details}` : ''}`;
+  }
+
+  function mangaRatingHref(row) {
+    const malID = String(row.ratingMalId || '');
+    if (/^\d+$/.test(malID)) return `https://myanimelist.net/manga/${malID}`;
+    return row.ratingSourceUrl || '';
   }
 
   async function mapConcurrent(items, concurrency, mapper) {
@@ -373,6 +400,47 @@
     }
   }
 
+  async function loadRatingRefreshStatus() {
+    try {
+      const response = await fetchWithTimeout('/api/manga-ratings/status');
+      if (!response.ok) throw new Error(`Rating status request failed (${response.status})`);
+      const payload = await response.json();
+      const wasRunning = ratingRefreshState.state === 'running';
+      ratingRefreshState = payload.refresh || { state: 'idle', total: 0, matched: 0, unmatched: 0, failed: 0 };
+      ratingError = '';
+      clearTimeout(ratingPollingTimer);
+      if (ratingRefreshState.state === 'running') {
+        ratingPollingTimer = setTimeout(loadRatingRefreshStatus, 1200);
+      } else if (wasRunning) {
+        await load();
+      }
+    } catch (cause) {
+      ratingError = requestError(cause, 'Rating status');
+    }
+  }
+
+  async function refreshRatings() {
+    if (ratingRefreshRequest || ratingRefreshState.state === 'running') return;
+    ratingRefreshRequest = true;
+    ratingError = '';
+    try {
+      const response = await fetchWithTimeout('/api/manga-ratings/refresh', 10000, { method: 'POST' });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.message || `Rating refresh failed (${response.status})`);
+      ratingRefreshState = payload.refresh || ratingRefreshState;
+      if (ratingRefreshState.state === 'running') {
+        clearTimeout(ratingPollingTimer);
+        ratingPollingTimer = setTimeout(loadRatingRefreshStatus, 900);
+      } else {
+        await load();
+      }
+    } catch (cause) {
+      ratingError = requestError(cause, 'Rating refresh');
+    } finally {
+      ratingRefreshRequest = false;
+    }
+  }
+
   function filterChanged() {
     page = 1;
     syncBookmarkViewState();
@@ -478,11 +546,14 @@
   });
   onMount(async () => {
     syncBookmarkViewState();
-    const results = await Promise.allSettled([loadSources(), loadAvailableSources(), load()]);
+    const results = await Promise.allSettled([loadSources(), loadAvailableSources(), load(), loadRatingRefreshStatus()]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason?.message || String(result.reason));
     if (failures.length) sourceError = failures.join(' · ');
   });
-  onDestroy(() => clearTimeout(readinessTimer));
+  onDestroy(() => {
+    clearTimeout(readinessTimer);
+    clearTimeout(ratingPollingTimer);
+  });
 </script>
 
 <svelte:head>
@@ -497,10 +568,16 @@
       <h1>Bookmarks</h1>
       <p class="subheading">Search and inspect the imported manga list.</p>
     </div>
-    <div class="resultCount">{total.toLocaleString()} manga</div>
+    <div class="ratingHeadingActions">
+      <div class="resultCount">{total.toLocaleString()} manga</div>
+      <button class="quietButton" on:click={refreshRatings} disabled={ratingRefreshRequest || ratingRefreshState.state === 'running'}>
+        {ratingRefreshState.state === 'running' || ratingRefreshRequest ? 'Refreshing ratings…' : 'Refresh Ratings'}
+      </button>
+    </div>
   </section>
 
   {#if sourceError}<div class="alert error" role="alert">{sourceError}</div>{/if}
+  {#if ratingError}<div class="alert error inlineAlert" role="alert">{ratingError}</div>{/if}
 
   <details class="card sourceDirectory">
     <summary>Browse {availableSources.length.toLocaleString()} supported manga sources</summary>
@@ -618,6 +695,11 @@
       </div>
     </div>
     {#if !downloadedReady}<p class="smallMuted bookmarkUsageStatus" role="status">Checking downloaded files for accurate filters and sizes…</p>{/if}
+    {#if ratingRefreshState.state === 'running'}
+      <p class="smallMuted ratingRefreshStatus" role="status">Resolving ratings: {(ratingRefreshState.matched + ratingRefreshState.unmatched).toLocaleString()} / {ratingRefreshState.total.toLocaleString()} titles · {ratingRefreshState.matched.toLocaleString()} matched · {ratingRefreshState.unmatched.toLocaleString()} unmatched · {ratingRefreshState.failed.toLocaleString()} failed</p>
+    {:else if ratingRefreshState.state === 'complete' || ratingRefreshState.state === 'complete_with_errors' || ratingRefreshState.state === 'failed'}
+      <p class="smallMuted ratingRefreshStatus" role="status">Ratings {ratingRefreshState.state === 'failed' ? 'refresh failed' : ratingRefreshState.total === 0 ? 'up to date' : 'checked'} · {ratingRefreshState.matched.toLocaleString()} matched · {ratingRefreshState.unmatched.toLocaleString()} unmatched · {ratingRefreshState.failed.toLocaleString()} failed{#if ratingRefreshState.lastError} · {ratingRefreshState.lastError}{/if}</p>
+    {/if}
 
     {#if error}<div class="alert error inlineAlert">{error}</div>{/if}
     {#if removalError}<div class="alert error inlineAlert" role="alert">{removalError}</div>{/if}
@@ -626,6 +708,7 @@
       <table class="bookmarkTable">
         <thead><tr>
           <th aria-sort={ariaSort('title', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('title')}>Manga <span>{sortIndicator('title', sortKey, sortDirection)}</span></button></th>
+          <th aria-sort={ariaSort('rating', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('rating')}>Rating <span>{sortIndicator('rating', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('source', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('source')}>Source <span>{sortIndicator('source', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('id', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('id')}>Source ID <span>{sortIndicator('id', sortKey, sortDirection)}</span></button></th>
           <th aria-sort={ariaSort('downloaded', sortKey, sortDirection)}><button class="sortHeader" on:click={() => setSort('downloaded')}>Downloaded <span>{sortIndicator('downloaded', sortKey, sortDirection)}</span></button></th>
@@ -640,6 +723,12 @@
               <td class="titleCell">
                 <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
                 {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
+              </td>
+              <td class="ratingCell">
+                {#if row.rating !== null && row.rating !== undefined}
+                  {#if mangaRatingHref(row)}<a class="mangaRating" href={mangaRatingHref(row)} target="_blank" rel="noreferrer" title={mangaRatingDetails(row)} aria-label={mangaRatingAccessibleLabel(row)}>★ {Number(row.rating).toFixed(2)}</a>
+                  {:else}<span class="mangaRating" title={mangaRatingDetails(row)} aria-label={mangaRatingAccessibleLabel(row)}>★ {Number(row.rating).toFixed(2)}</span>{/if}
+                {:else}<span class="smallMuted" title={mangaRatingDetails(row) || 'No verified community rating'}>—</span>{/if}
               </td>
               <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>
               <td class="sourceIdCell"><code>{row.mangaId}</code></td>
@@ -661,7 +750,7 @@
               <td class="bookmarkActions"><button class="quietButton" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button></td>
             </tr>
           {:else}
-            <tr><td class="emptyCell" colspan="8">{loading ? 'Loading bookmarks…' : error ? 'Bookmarks could not be loaded; see the error above.' : 'No matching bookmarks.'}</td></tr>
+            <tr><td class="emptyCell" colspan="9">{loading ? 'Loading bookmarks…' : error ? 'Bookmarks could not be loaded; see the error above.' : 'No matching bookmarks.'}</td></tr>
           {/each}
         </tbody>
       </table>

@@ -492,6 +492,24 @@ func TestSortBookmarksAndDownloadedFilters(t *testing.T) {
 	}
 }
 
+func TestSortBookmarksByRatingKeepsUnratedTitlesLastInBothDirections(t *testing.T) {
+	low, high := 8.25, 9.50
+	items := []model.Bookmark{
+		{Title: "Z Unrated"},
+		{Title: "High", Rating: &high},
+		{Title: "A Unrated"},
+		{Title: "Low", Rating: &low},
+	}
+	sortBookmarks(items, "rating", "asc")
+	if got := []string{items[0].Title, items[1].Title, items[2].Title, items[3].Title}; strings.Join(got, ",") != "Low,High,A Unrated,Z Unrated" {
+		t.Fatalf("rating ascending order = %v", got)
+	}
+	sortBookmarks(items, "rating", "desc")
+	if got := []string{items[0].Title, items[1].Title, items[2].Title, items[3].Title}; strings.Join(got, ",") != "High,Low,A Unrated,Z Unrated" {
+		t.Fatalf("rating descending order = %v", got)
+	}
+}
+
 func TestBookmarkDownloadFiltersRequireMatchingCachedChapterFiles(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))

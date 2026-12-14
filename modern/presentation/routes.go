@@ -25,16 +25,21 @@ import (
 )
 
 type Server struct {
-	store        *model.Store
-	library      *domain.Library
-	scanner      *domain.Scanner
-	logger       *slog.Logger
-	webDir       string
-	databasePath string
-	downloadDir  string
-	diskUsage    diskUsageCache
-	previewMu    sync.Mutex
-	previewPages map[string]cachedPreviewPages
+	store            *model.Store
+	library          *domain.Library
+	scanner          *domain.Scanner
+	logger           *slog.Logger
+	webDir           string
+	databasePath     string
+	downloadDir      string
+	diskUsage        diskUsageCache
+	previewMu        sync.Mutex
+	previewPages     map[string]cachedPreviewPages
+	ratingMu         sync.Mutex
+	ratingActive     bool
+	ratingHTTP       *http.Client
+	ratingCatalogURL string
+	ratingRankingURL string
 }
 
 type cachedPreviewPages struct {
@@ -43,7 +48,16 @@ type cachedPreviewPages struct {
 }
 
 func New(store *model.Store, library *domain.Library, scanner *domain.Scanner, webDir, databasePath, downloadDir string) *Server {
-	server := &Server{store: store, library: library, scanner: scanner, webDir: filepath.Clean(webDir), databasePath: databasePath, downloadDir: downloadDir, previewPages: make(map[string]cachedPreviewPages)}
+	server := &Server{store: store, library: library, scanner: scanner, webDir: filepath.Clean(webDir), databasePath: databasePath, downloadDir: downloadDir, previewPages: make(map[string]cachedPreviewPages), ratingCatalogURL: model.MALMangaCatalogURL, ratingRankingURL: model.MALMangaRankingURL}
+	if store != nil {
+		if state, err := store.MangaRatingRefreshStatus(context.Background()); err == nil && state.State == "running" {
+			state.State = "failed"
+			state.Failed++
+			state.LastError = appendRatingError(state.LastError, "rating refresh was interrupted by application restart")
+			state.UpdatedAt = time.Now().UTC()
+			_ = store.SetMangaRatingRefreshState(context.Background(), state)
+		}
+	}
 	if scanner != nil {
 		scanner.SetDownloadedChapterHook(server.updateDownloadedChapterUsage)
 	}
@@ -61,6 +75,8 @@ func (s *Server) App() *fiber.App {
 	app.Get("/api/settings", s.getSettings)
 	app.Put("/api/settings", s.updateSettings)
 	app.Get("/api/bookmarks", s.getBookmarks)
+	app.Get("/api/manga-ratings/status", s.getMangaRatingRefreshStatus)
+	app.Post("/api/manga-ratings/refresh", s.startMangaRatingRefresh)
 	app.Get("/api/bookmarks/removal-preview", s.previewBookmarkRemoval)
 	app.Post("/api/bookmarks/restore-deleted", s.restoreDeletedBookmark)
 	app.Post("/api/bookmarks/detach", s.detachBookmark)
@@ -439,13 +455,24 @@ func isFullyDownloaded(knownChapters, matchingDownloadedChapters int, downloaded
 
 func sortBookmarks(items []model.Bookmark, key, direction string) {
 	switch key {
-	case "source", "id", "downloaded", "size", "imported", "lastDownloaded", "lastRead":
+	case "source", "id", "downloaded", "size", "imported", "lastDownloaded", "lastRead", "rating":
 	default:
 		key = "title"
 	}
 	descending := direction == "desc"
 	sort.SliceStable(items, func(i, j int) bool {
 		left, right := items[i], items[j]
+		if key == "rating" {
+			if left.Rating == nil && right.Rating != nil {
+				return false
+			}
+			if left.Rating != nil && right.Rating == nil {
+				return true
+			}
+			if left.Rating == nil && right.Rating == nil {
+				return strings.Compare(strings.ToLower(left.Title), strings.ToLower(right.Title)) < 0
+			}
+		}
 		comparison := 0
 		switch key {
 		case "source":
@@ -463,6 +490,12 @@ func sortBookmarks(items []model.Bookmark, key, direction string) {
 			comparison = compareInts(left.DownloadedChapters, right.DownloadedChapters)
 		case "size":
 			comparison = compareInt64(left.DownloadedBytes, right.DownloadedBytes)
+		case "rating":
+			if *left.Rating < *right.Rating {
+				comparison = -1
+			} else if *left.Rating > *right.Rating {
+				comparison = 1
+			}
 		case "imported":
 			if left.ImportedAt.Before(right.ImportedAt) {
 				comparison = -1

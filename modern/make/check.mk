@@ -58,6 +58,19 @@ QUEUE_CONNECTOR ?=
 import-bookmarks:
 	sh ./scripts/import-bookmarks.sh -file "$(BOOKMARK_FILE)" -queue-connector "$(QUEUE_CONNECTOR)"
 
+.PHONY: backup-rating-library import-manga-ratings
+RATINGS_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
+RATINGS_BACKUP ?=
+RATINGS_CSV ?=
+backup-rating-library:
+	test -n "$(RATINGS_BACKUP)"
+	go run ./cmd/manga-ratings --database "$(RATINGS_DATABASE)" --backup "$(RATINGS_BACKUP)" --backup-only
+
+import-manga-ratings:
+	test -n "$(RATINGS_BACKUP)"
+	test -n "$(RATINGS_CSV)"
+	go run ./cmd/manga-ratings --database "$(RATINGS_DATABASE)" --backup "$(RATINGS_BACKUP)" --csv "$(RATINGS_CSV)"
+
 .PHONY: detach-bookmarks-plan detach-bookmarks-apply
 BOOKMARK_DETACH_INPUT ?=
 BOOKMARK_DETACH_PLAN ?=

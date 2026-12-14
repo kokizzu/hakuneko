@@ -118,6 +118,13 @@ function normalizeBookmarkRow(row) {
     pendingPageCounts: optionalNumber(item.pendingPageCounts),
     downloadedBytes: number(item.downloadedBytes),
     lastReadPage: number(item.lastReadPage),
+    rating: optionalNumber(item.rating),
+    ratingCount: optionalNumber(item.ratingCount),
+    ratingMatchedTitle: text(item.ratingMatchedTitle),
+    ratingMalId: text(item.ratingMalId),
+    ratingSourceUrl: text(item.ratingSourceUrl),
+    ratingMatchStatus: text(item.ratingMatchStatus),
+    ratingUpdatedAt: text(item.ratingUpdatedAt),
   };
 }
 

@@ -179,6 +179,27 @@ func Open(path string) (*Store, error) {
 	return store, nil
 }
 
+// OpenExisting opens a database without running migrations. It is intended for
+// administrative operations that must not change the live schema implicitly.
+func OpenExisting(path string) (*Store, error) {
+	if path == "" {
+		return nil, errors.New("database path is required")
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("database file is unavailable: %w", err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, fmt.Errorf("open existing database: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("configure existing database: %w", err)
+	}
+	return &Store{db: db, path: path}, nil
+}
+
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) DatabaseUsage(ctx context.Context) (DatabaseUsage, error) {
@@ -274,6 +295,42 @@ CREATE TABLE IF NOT EXISTS bookmarks (
 );
 CREATE INDEX IF NOT EXISTS idx_bookmarks_title ON bookmarks(title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_bookmarks_connector ON bookmarks(connector);
+CREATE TABLE IF NOT EXISTS manga_ratings (
+  connector TEXT NOT NULL,
+  manga_id TEXT NOT NULL,
+  rating REAL,
+  rating_count INTEGER,
+  matched_title TEXT NOT NULL DEFAULT '',
+  mal_id TEXT NOT NULL DEFAULT '',
+  source_url TEXT NOT NULL DEFAULT '',
+  match_status TEXT NOT NULL DEFAULT '',
+  catalog_sha256 TEXT NOT NULL DEFAULT '',
+  ranking_sha256 TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (connector, manga_id),
+  FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_manga_ratings_rating ON manga_ratings(rating);
+CREATE TABLE IF NOT EXISTS manga_rating_dataset_cache (
+  dataset TEXT PRIMARY KEY,
+  etag TEXT NOT NULL DEFAULT '',
+  last_modified TEXT NOT NULL DEFAULT '',
+  sha256 TEXT NOT NULL,
+  compressed_csv BLOB NOT NULL,
+  fetched_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS manga_rating_refresh_state (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  state TEXT NOT NULL DEFAULT 'idle',
+  started_at INTEGER,
+  updated_at INTEGER,
+  total INTEGER NOT NULL DEFAULT 0,
+  matched INTEGER NOT NULL DEFAULT 0,
+  unmatched INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT ''
+);
+INSERT OR IGNORE INTO manga_rating_refresh_state(singleton) VALUES (1);
 CREATE TABLE IF NOT EXISTS deleted_titles (
   connector TEXT NOT NULL,
   manga_id TEXT NOT NULL,
@@ -408,6 +465,14 @@ CREATE INDEX IF NOT EXISTS idx_chapters_state_connector_updated ON chapters(stat
 CREATE INDEX IF NOT EXISTS idx_chapters_bookmark_state ON chapters(connector,manga_id,state);`)
 	if err != nil {
 		return fmt.Errorf("migrate database: %w", err)
+	}
+	for _, column := range []struct{ name, definition string }{
+		{"catalog_sha256", "TEXT NOT NULL DEFAULT ''"},
+		{"ranking_sha256", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		if _, err := s.db.ExecContext(ctx, `ALTER TABLE manga_ratings ADD COLUMN `+column.name+` `+column.definition); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			return fmt.Errorf("add manga rating %s: %w", column.name, err)
+		}
 	}
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE deleted_titles ADD COLUMN reason TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("add deleted-title reason: %w", err)
@@ -625,9 +690,11 @@ func (s *Store) ListBookmarks(ctx context.Context, query, connector string, limi
 		return nil, 0, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT b.connector,b.connector_name,b.manga_id,b.title,b.tags_json,b.imported_at,
+r.rating,r.rating_count,r.matched_title,r.mal_id,r.source_url,r.match_status,r.updated_at,
 (SELECT MAX(d.downloaded_at) FROM downloaded_chapters d WHERE d.connector=b.connector AND d.manga_id=b.manga_id),
 COALESCE(p.chapter_title,''),COALESCE(p.chapter_id,''),COALESCE(p.title_key,''),COALESCE(p.status,''),p.updated_at,COALESCE(p.page_number,0)
-FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id `+where+` ORDER BY b.title COLLATE NOCASE,b.connector LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+FROM bookmarks b LEFT JOIN manga_ratings r ON r.connector=b.connector AND r.manga_id=b.manga_id
+LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id `+where+` ORDER BY b.title COLLATE NOCASE,b.connector LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -637,10 +704,28 @@ FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.m
 		var item Bookmark
 		var tagsJSON string
 		var importedAt int64
+		var rating sql.NullFloat64
+		var ratingCount sql.NullInt64
+		var ratingMatchedTitle, ratingMALID, ratingSourceURL, ratingMatchStatus sql.NullString
+		var ratingUpdatedAt sql.NullInt64
 		var lastDownloadedAt sql.NullInt64
 		var lastReadAt sql.NullInt64
-		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &tagsJSON, &importedAt, &lastDownloadedAt, &item.LastReadChapter, &item.LastReadChapterID, &item.LastReadTitleKey, &item.LastReadStatus, &lastReadAt, &item.LastReadPage); err != nil {
+		if err := rows.Scan(&item.Connector, &item.ConnectorName, &item.MangaID, &item.Title, &tagsJSON, &importedAt, &rating, &ratingCount, &ratingMatchedTitle, &ratingMALID, &ratingSourceURL, &ratingMatchStatus, &ratingUpdatedAt, &lastDownloadedAt, &item.LastReadChapter, &item.LastReadChapterID, &item.LastReadTitleKey, &item.LastReadStatus, &lastReadAt, &item.LastReadPage); err != nil {
 			return nil, 0, err
+		}
+		if rating.Valid {
+			item.Rating = &rating.Float64
+		}
+		if ratingCount.Valid {
+			item.RatingCount = &ratingCount.Int64
+		}
+		item.RatingMatchedTitle = ratingMatchedTitle.String
+		item.RatingMALID = ratingMALID.String
+		item.RatingSourceURL = ratingSourceURL.String
+		item.RatingMatchStatus = ratingMatchStatus.String
+		if ratingUpdatedAt.Valid && ratingUpdatedAt.Int64 > 0 {
+			updatedAt := time.Unix(ratingUpdatedAt.Int64, 0).UTC()
+			item.RatingUpdatedAt = &updatedAt
 		}
 		if err := json.Unmarshal([]byte(tagsJSON), &item.Tags); err != nil {
 			return nil, 0, fmt.Errorf("decode tags for bookmark %s/%s: %w", item.Connector, item.MangaID, err)

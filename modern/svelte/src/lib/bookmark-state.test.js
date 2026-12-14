@@ -29,6 +29,12 @@ test('last-read sort is accepted and preserved in the saved library view', () =>
   assert.equal(state.sortDirection, 'desc');
 });
 
+test('rating sort is accepted and preserves its direction', () => {
+  const state = readBookmarkViewState('?sort=rating&direction=desc');
+  assert.equal(state.sortKey, 'rating');
+  assert.equal(state.sortDirection, 'desc');
+});
+
 test('never-started reading filter is accepted and saved', () => {
   const state = readBookmarkViewState('?reading=never-started');
   assert.equal(state.reading, 'never-started');

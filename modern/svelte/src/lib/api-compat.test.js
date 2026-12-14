@@ -42,7 +42,7 @@ test('bookmark pages keep absent counts unknown and enforce the nHentai one-shot
   const result = normalizeBookmarkPage({
     items: [
       { connector: 'nhentai', mangaId: 'https://nhentai.net/g/1/', title: 'Example', downloadedChapters: 1, pageCountsReady: false },
-      { connector: 'mangadex', mangaId: 'other', title: 'Unknown counts' },
+      { connector: 'mangadex', mangaId: 'other', title: 'Unknown counts', rating: '8.75', ratingCount: '1200', ratingMalId: '42', ratingSourceUrl: 'https://myanimelist.net/manga/42' },
     ],
     total: 2,
     page: 1,
@@ -58,6 +58,9 @@ test('bookmark pages keep absent counts unknown and enforce the nHentai one-shot
   assert.deepEqual(result.items[0].tags, []);
   assert.equal(result.items[1].knownChapters, null);
   assert.equal(result.items[1].downloadedPages, null);
+  assert.equal(result.items[1].rating, 8.75);
+  assert.equal(result.items[1].ratingCount, 1200);
+  assert.equal(result.items[1].ratingMalId, '42');
 });
 
 test('queue responses normalize missing counts and connector summaries', () => {
