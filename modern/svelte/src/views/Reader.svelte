@@ -704,7 +704,7 @@
         </label>
         <label class="readerAnimationControl"><input type="checkbox" aria-label="Auto next page" checked={autoNextEnabled} on:change={setAutoNextEnabled} /> Auto next page</label>
         <label class="readerAutoNextDelay">Delay
-          <input type="number" aria-label="Auto-next delay in milliseconds" min="0" max="5000" step="100" value={autoNextDelayMs} disabled={!autoNextEnabled} on:change={setAutoNextDelay} />
+          <input type="number" aria-label="Auto-next delay in milliseconds" min="0" max="5000" step="100" value={autoNextDelayMs} on:change={setAutoNextDelay} />
           <span>ms</span>
         </label>
         <label class="readerAnimationControl"><input type="checkbox" aria-label="Wait for swipe animation" checked={waitForAnimation} on:change={setWaitForAnimation} /> Wait animation</label>

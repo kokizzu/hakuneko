@@ -1245,7 +1245,14 @@ try {
       assert.match(reader, /Previous page/, 'reader exposes page navigation');
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.checked'), false, 'automatic page advance is off by default');
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.value'), '1000', 'the delay starts at one second');
-      assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.disabled'), true, 'the delay control is disabled while auto-next is off');
+      assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.disabled'), false, 'the delay control remains editable while auto-next is off');
+      await browserSession.evaluate(`(() => {
+        const delay = document.querySelector('input[aria-label="Auto-next delay in milliseconds"]');
+        delay.value = '1700';
+        delay.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.value'), '1700', 'the delay can be changed while auto-next is off');
+      assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).autoNextDelayMs'), 1700, 'the delay change persists while auto-next is off');
       const autoNextShortcut = await browserSession.evaluate(`(() => {
         const checkbox = document.querySelector('input[aria-label="Auto next page"]');
         checkbox.focus();
