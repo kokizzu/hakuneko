@@ -139,6 +139,33 @@ try {
   assert.ok(metrics.pageOverflow <= 1, `Reader controls unexpectedly overflow the wide viewport: ${JSON.stringify(metrics)}`);
   console.log(`Live reader toolbar passed at 3199×430: ${JSON.stringify(metrics)}`);
 
+  const delayBefore = await evaluate(`(() => {
+    const enabled = document.querySelector('input[aria-label="Auto next page"]');
+    const delay = document.querySelector('input[aria-label="Auto-next delay in milliseconds"]');
+    return { autoNext: enabled?.checked, disabled: delay?.disabled, value: delay?.value };
+  })()`);
+  assert.equal(delayBefore.autoNext, false, `Auto-next starts off in a fresh browser profile: ${JSON.stringify(delayBefore)}`);
+  assert.equal(delayBefore.disabled, false, `Auto-next delay remains enabled while auto-next is off: ${JSON.stringify(delayBefore)}`);
+  await evaluate(`(() => {
+    const delay = document.querySelector('input[aria-label="Auto-next delay in milliseconds"]');
+    delay.focus();
+    delay.select();
+  })()`);
+  await command('Input.insertText', { text: '1700' });
+  await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+  await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+  const delayAfter = await evaluate(`(() => ({
+    autoNext: document.querySelector('input[aria-label="Auto next page"]')?.checked,
+    disabled: document.querySelector('input[aria-label="Auto-next delay in milliseconds"]')?.disabled,
+    value: document.querySelector('input[aria-label="Auto-next delay in milliseconds"]')?.value,
+    saved: JSON.parse(localStorage.getItem('hakuneko:reader-preferences:v1') || '{}').autoNextDelayMs,
+  }))()`);
+  assert.equal(delayAfter.autoNext, false, `Editing delay does not turn auto-next on: ${JSON.stringify(delayAfter)}`);
+  assert.equal(delayAfter.disabled, false, `Delay remains enabled after editing while auto-next is off: ${JSON.stringify(delayAfter)}`);
+  assert.equal(delayAfter.value, '1700', `Delay accepts normal keyboard input while auto-next is off: ${JSON.stringify(delayAfter)}`);
+  assert.equal(delayAfter.saved, 1700, `Delay persists after editing while auto-next is off: ${JSON.stringify(delayAfter)}`);
+  console.log(`Live auto-next delay editing passed while off: ${JSON.stringify(delayAfter)}`);
+
   const spreadMetrics = await evaluate(`(async () => {
     document.querySelector('#zero-gap-spread')?.remove();
     const host = document.createElement('main');
