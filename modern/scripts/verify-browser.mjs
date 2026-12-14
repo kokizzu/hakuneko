@@ -1245,6 +1245,60 @@ try {
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.checked'), false, 'automatic page advance is off by default');
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.value'), '1000', 'the delay starts at one second');
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto-next delay in milliseconds\\"]")?.disabled'), true, 'the delay control is disabled while auto-next is off');
+      const autoNextShortcut = await browserSession.evaluate(`(() => {
+        const checkbox = document.querySelector('input[aria-label="Auto next page"]');
+        checkbox.focus();
+        const event = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true });
+        checkbox.dispatchEvent(event);
+        return { focused: document.activeElement === checkbox, prevented: event.defaultPrevented };
+      })()`);
+      assert.equal(autoNextShortcut.focused, true, 'the auto-next checkbox keeps focus for keyboard shortcuts');
+      const autoNextDeadline = Date.now() + 2000;
+      let autoNextChecked = false;
+      while (Date.now() < autoNextDeadline) {
+        autoNextChecked = await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.checked === true');
+        if (autoNextChecked) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(autoNextChecked, true, 'A toggles auto-next on while its checkbox is focused');
+      assert.equal(autoNextShortcut.prevented, true, 'A is handled as a reader shortcut instead of a control input');
+      await browserSession.evaluate(`(() => {
+        const delay = document.querySelector('input[aria-label="Auto-next delay in milliseconds"]');
+        delay.value = '5000';
+        delay.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await browserSession.evaluate(`document.querySelector('input[aria-label="Auto next page"]').focus()`);
+      const autoNextArrow = await browserSession.evaluate(`(() => {
+        const checkbox = document.querySelector('input[aria-label="Auto next page"]');
+        const event = new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+        checkbox.dispatchEvent(event);
+        return { focused: document.activeElement === checkbox, prevented: event.defaultPrevented };
+      })()`);
+      assert.equal(autoNextArrow.focused, true, 'page navigation does not steal checkbox focus');
+      assert.equal(autoNextArrow.prevented, true, 'right arrow is handled by the reader while the checkbox is focused');
+      await waitForBody(browserSession, (body) => body.includes('Page 2 of 2'), 'Right arrow works with the auto-next checkbox focused');
+      await waitForReaderIdle(browserSession, 'Right-arrow navigation while auto-next is focused');
+      await browserSession.evaluate(`(() => {
+        const checkbox = document.querySelector('input[aria-label="Auto next page"]');
+        checkbox.focus();
+        const event = new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
+        checkbox.dispatchEvent(event);
+      })()`);
+      await waitForBody(browserSession, (body) => body.includes('Page 1 of 2'), 'Left arrow works with the auto-next checkbox focused');
+      await waitForReaderIdle(browserSession, 'Left-arrow navigation while auto-next is focused');
+      await browserSession.evaluate(`(() => {
+        const checkbox = document.querySelector('input[aria-label="Auto next page"]');
+        checkbox.focus();
+        checkbox.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }));
+      })()`);
+      const autoNextOffDeadline = Date.now() + 2000;
+      let autoNextOff = false;
+      while (Date.now() < autoNextOffDeadline) {
+        autoNextOff = await browserSession.evaluate('document.querySelector("input[aria-label=\\"Auto next page\\"]")?.checked === false');
+        if (autoNextOff) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(autoNextOff, true, 'A toggles auto-next off while its checkbox is focused');
       assert.equal(await browserSession.evaluate('document.querySelector("input[aria-label=\\"Wait for swipe animation\\"]")?.checked'), true, 'swipe animation waits by default');
       await browserSession.evaluate('document.querySelector("input[aria-label=\\"Wait for swipe animation\\"]")?.click()');
       assert.equal(await browserSession.evaluate('JSON.parse(localStorage.getItem("hakuneko:reader-preferences:v1")).waitForAnimation'), false, 'disabling swipe waiting persists');

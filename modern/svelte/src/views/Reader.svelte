@@ -70,6 +70,11 @@
     savePreferences();
   }
 
+  function toggleAutoNext() {
+    autoNextEnabled = !autoNextEnabled;
+    savePreferences();
+  }
+
   function setAutoNextDelay(event) {
     const value = Number(event.currentTarget.value);
     autoNextDelayMs = Number.isFinite(value) ? Math.min(5000, Math.max(0, Math.round(value / 100) * 100)) : 1000;
@@ -570,7 +575,16 @@
 
   function onKey(event) {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
+    const control = event.target instanceof HTMLElement
+      ? event.target.closest('input, textarea, select, [contenteditable="true"]')
+      : null;
+    const autoNextControl = control?.matches('input[type="checkbox"][aria-label="Auto next page"]') === true;
+    if (event.key.toLowerCase() === 'a' && (!control || autoNextControl)) {
+      event.preventDefault();
+      toggleAutoNext();
+      return;
+    }
+    if (control && !autoNextControl) return;
     if (event.key === 'PageDown') {
       if (scrollReaderView(1)) event.preventDefault();
       else {
