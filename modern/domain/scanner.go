@@ -197,7 +197,7 @@ func (s *Scanner) clientFor(connector string) *http.Client {
 	if connector == "mangadex" {
 		client = newMangaDexRateLimitedClient(90*time.Second, jar)
 	} else {
-		client = &http.Client{Timeout: 90 * time.Second, Jar: jar}
+		client = newUpstreamRateLimitedClient(90*time.Second, jar)
 	}
 	s.clients[connector] = client
 	return client

@@ -3,7 +3,6 @@ package domain
 import (
 	"context"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -78,26 +77,7 @@ func (limiter *mangaDexRequestLimiter) observeRateLimit(statusCode int, headers 
 }
 
 func mangaDexRateLimitUntil(headers http.Header, now time.Time) time.Time {
-	if headers == nil {
-		return now.Add(mangaDexRateLimitFallbackCooldown)
-	}
-	if reset := strings.TrimSpace(headers.Get("X-RateLimit-Retry-After")); reset != "" {
-		if unixSeconds, err := strconv.ParseInt(reset, 10, 64); err == nil {
-			until := time.Unix(unixSeconds, 0)
-			if until.After(now) {
-				return until
-			}
-		}
-	}
-	if retryAfter := strings.TrimSpace(headers.Get("Retry-After")); retryAfter != "" {
-		if seconds, err := strconv.Atoi(retryAfter); err == nil && seconds > 0 {
-			return now.Add(time.Duration(seconds) * time.Second)
-		}
-		if until, err := http.ParseTime(retryAfter); err == nil && until.After(now) {
-			return until
-		}
-	}
-	return now.Add(mangaDexRateLimitFallbackCooldown)
+	return upstreamRateLimitUntil(headers, now, mangaDexRateLimitFallbackCooldown)
 }
 
 type mangaDexRateLimitTransport struct {
@@ -134,9 +114,9 @@ func newMangaDexRateLimitedClient(timeout time.Duration, jar http.CookieJar) *ht
 	return &http.Client{
 		Timeout: timeout,
 		Jar:     jar,
-		Transport: newMangaDexRateLimitTransport(
-			http.DefaultTransport,
-			sharedMangaDexRequestLimiter,
+		Transport: newUpstreamRateLimitTransport(
+			newMangaDexRateLimitTransport(http.DefaultTransport, sharedMangaDexRequestLimiter),
+			sharedUpstreamRateLimitRegistry,
 		),
 	}
 }
