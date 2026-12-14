@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,6 +92,32 @@ func (s *Store) UpdateBookmarkMetadata(ctx context.Context, connector, mangaID, 
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE bookmarks SET title=?,tags_json=? WHERE connector=? AND manga_id=?`, title, string(tagsJSON), connector, mangaID)
 	return err
+}
+
+// UpdateBookmarkTags replaces only the source tags and leaves bookmark title,
+// reading progress, queue state, and deletion history untouched.
+func (s *Store) UpdateBookmarkTags(ctx context.Context, connector, mangaID string, tags []string) error {
+	connector = strings.ToLower(strings.TrimSpace(connector))
+	mangaID = strings.TrimSpace(mangaID)
+	if connector == "" || mangaID == "" {
+		return errors.New("connector and manga ID are required to update bookmark tags")
+	}
+	tagsJSON, err := json.Marshal(normalizeBookmarkTags(tags))
+	if err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE bookmarks SET tags_json=? WHERE connector=? AND manga_id=?`, string(tagsJSON), connector, mangaID)
+	if err != nil {
+		return err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func normalizeBookmarkTags(tags []string) []string {

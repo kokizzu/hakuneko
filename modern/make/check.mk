@@ -113,3 +113,21 @@ release-push:
 	sh ./scripts/release-modern.sh push
 verify-readme:
 	node ./scripts/verify-readme-assets.mjs
+
+# Bookmark metadata repair: plan and apply title-tag-only refreshes separately.
+.PHONY: mangakatana-tags-plan mangakatana-tags-apply mangakatana-tags-verify
+MANGAKATANA_TAG_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
+MANGAKATANA_TAG_PLAN ?= $(HOME)/.local/state/codex/hakuneko/mangakatana-tags-plan-20261214.json
+MANGAKATANA_TAG_REPORT ?= $(HOME)/.local/state/codex/hakuneko/mangakatana-tags-report-20261214.json
+MANGAKATANA_TAG_DELAY_MS ?= 900
+mangakatana-tags-plan:
+	go run ./cmd/refresh-mangakatana-tags --mode plan --database "$(MANGAKATANA_TAG_DATABASE)" --plan "$(MANGAKATANA_TAG_PLAN)"
+
+mangakatana-tags-apply:
+	test -s "$(MANGAKATANA_TAG_PLAN)"
+	go run ./cmd/refresh-mangakatana-tags --mode apply --database "$(MANGAKATANA_TAG_DATABASE)" --plan "$(MANGAKATANA_TAG_PLAN)" --report "$(MANGAKATANA_TAG_REPORT)" --delay-ms "$(MANGAKATANA_TAG_DELAY_MS)"
+
+mangakatana-tags-verify:
+	test -s "$(MANGAKATANA_TAG_PLAN)"
+	test -s "$(MANGAKATANA_TAG_REPORT)"
+	go run ./cmd/refresh-mangakatana-tags --mode verify --database "$(MANGAKATANA_TAG_DATABASE)" --plan "$(MANGAKATANA_TAG_PLAN)" --report "$(MANGAKATANA_TAG_REPORT)"

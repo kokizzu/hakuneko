@@ -302,6 +302,38 @@ func (s *Scanner) ListMangaChapters(ctx context.Context, bookmark model.Bookmark
 	return chapters, nil
 }
 
+// RefreshBookmarkTags re-reads connector metadata and replaces only the
+// bookmark's tags. It deliberately does not alter the saved title, chapter
+// cache, download queue, or reading progress.
+func (s *Scanner) RefreshBookmarkTags(ctx context.Context, bookmark model.Bookmark) ([]string, error) {
+	connectorID := strings.ToLower(strings.TrimSpace(bookmark.Connector))
+	if connectorID == "" || strings.TrimSpace(bookmark.MangaID) == "" {
+		return nil, errors.New("connector and manga ID are required to refresh bookmark tags")
+	}
+	connector := s.connectors[connectorID]
+	if connector == nil {
+		return nil, fmt.Errorf("connector %q is not supported by the Go app", bookmark.Connector)
+	}
+	chapters, err := connector.ListChapters(ctx, s.clientFor(connectorID), bookmark)
+	if err != nil {
+		return nil, err
+	}
+	if len(chapters) == 0 {
+		return nil, errors.New("source returned no chapters; bookmark tags were left unchanged")
+	}
+	tags := []string{}
+	for _, chapter := range chapters {
+		if len(chapter.MangaTags) > 0 {
+			tags = append(tags, chapter.MangaTags...)
+			break
+		}
+	}
+	if err := s.store.UpdateBookmarkTags(ctx, connectorID, bookmark.MangaID, tags); err != nil {
+		return nil, fmt.Errorf("update bookmark tags: %w", err)
+	}
+	return tags, nil
+}
+
 func (s *Scanner) updateMangaMetadata(ctx context.Context, bookmark model.Bookmark, chapters []Chapter) error {
 	for _, chapter := range chapters {
 		if chapter.MangaTitle == "" && len(chapter.MangaTags) == 0 {
