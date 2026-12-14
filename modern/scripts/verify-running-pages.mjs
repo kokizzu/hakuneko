@@ -192,11 +192,22 @@ try {
     const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
     assert.deepEqual(pageErrors, [], `${page.label} page has no JavaScript or resource errors`);
     if (page.label === 'bookmarks') {
+      const bookmarkLink = await evaluate(`(() => {
+        const row = document.querySelector('.bookmarkTable tbody tr');
+        const cover = row?.querySelector('.coverThumbnail');
+        const title = row?.querySelector('.mangaLink');
+        const coverURL = cover?.getAttribute('data-cover-src');
+        return { tag: cover?.tagName, href: cover?.getAttribute('href'), titleHref: title?.getAttribute('href'), cacheVersion: coverURL ? new URL(coverURL, location.href).searchParams.get('v') : null };
+      })()`);
+      assert.ok(bookmarkLink, 'bookmark table renders a row for cover-link verification');
+      assert.equal(bookmarkLink.tag, 'A', 'bookmark table cover is a normal navigation link');
+      assert.equal(bookmarkLink.href, bookmarkLink.titleHref, 'bookmark cover opens the same chapter list as its title link');
+      assert.equal(bookmarkLink.cacheVersion, '2', 'bookmark cover bypasses the old immutable browser cache');
       const thumbnail = await evaluate(`(() => {
-        const button = document.querySelector('.coverThumbnail--row');
-        if (!button) return null;
-        button.scrollIntoView({ block: 'center' });
-        const bounds = button.getBoundingClientRect();
+        const cover = document.querySelector('.coverThumbnail--row');
+        if (!cover) return null;
+        cover.scrollIntoView({ block: 'center' });
+        const bounds = cover.getBoundingClientRect();
         return { width: bounds.width, height: bounds.height };
       })()`);
       assert.ok(thumbnail, 'bookmark table renders a cover thumbnail');
@@ -212,22 +223,25 @@ try {
         95000,
       );
       await evaluate(`(() => {
-        const button = document.querySelector('.coverThumbnail--row');
-        button.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, view: window }));
-        button.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, view: window }));
+        const cover = document.querySelector('.coverThumbnail--row');
+        cover.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, view: window }));
+        cover.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, view: window }));
       })()`);
       const preview = await waitUntil(
         () => evaluate(`(() => {
           const element = document.querySelector('.coverThumbnail--row .coverHoverPreview');
           if (!element) return null;
           const bounds = element.getBoundingClientRect();
-          return { position: getComputedStyle(element).position, width: bounds.width, height: bounds.height };
+          const image = element.querySelector('img');
+          return { position: getComputedStyle(element).position, width: bounds.width, height: bounds.height, maxImageHeight: Number.parseFloat(getComputedStyle(image).maxHeight), viewportHeight: window.innerHeight };
         })()`),
         Boolean,
         'bookmark cover hover preview',
       );
       assert.equal(preview.position, 'fixed', 'hover preview is not clipped by the table');
       assert.ok(preview.width > thumbnail.width && preview.height > thumbnail.height, `hover preview is larger than its row thumbnail: ${JSON.stringify({ thumbnail, preview })}`);
+      assert.ok(preview.maxImageHeight <= preview.viewportHeight * 0.8 + 1, `hover preview respects the 80vh height cap: ${JSON.stringify(preview)}`);
+      assert.ok(preview.maxImageHeight >= preview.viewportHeight * 0.79, `hover preview uses approximately 80vh: ${JSON.stringify(preview)}`);
       process.stdout.write(`bookmarks cover: ${thumbnail.width}×${thumbnail.height} row thumbnail; ${preview.width}×${preview.height} hover preview\n`);
     }
     if (page.label === 'reader' && readerURL) {

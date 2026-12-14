@@ -584,9 +584,11 @@ func (s *Scanner) FetchPreviewPage(ctx context.Context, connector string, page P
 }
 
 // FetchMangaCoverImage loads the first page of a title's first chapter, or a
-// specific chapter when chapterID is provided. It reads the chapter cache when
-// possible and deliberately avoids ListMangaChapters so rendering a cover
-// cannot rewrite bookmark metadata, chapter caches, or reading progress.
+// specific chapter when chapterID is provided. Bookmark covers resolve their
+// first chapter from the live connector so a removed title cannot keep an old
+// first-chapter cover; specific chapter covers may use cached chapter metadata.
+// It deliberately avoids ListMangaChapters so rendering a cover cannot rewrite
+// bookmark metadata, chapter caches, or reading progress.
 func (s *Scanner) FetchMangaCoverImage(ctx context.Context, bookmark model.Bookmark, chapterID string) ([]byte, error) {
 	connectorID := strings.ToLower(strings.TrimSpace(bookmark.Connector))
 	if connectorID == "" || strings.TrimSpace(bookmark.MangaID) == "" {
@@ -600,22 +602,25 @@ func (s *Scanner) FetchMangaCoverImage(ctx context.Context, bookmark model.Bookm
 		return nil, errors.New("bookmark store is unavailable")
 	}
 
-	cached, err := s.store.ListCachedChapters(ctx, connectorID, bookmark.MangaID)
-	if err != nil {
-		return nil, fmt.Errorf("load cached chapters: %w", err)
-	}
-	chapters := make([]Chapter, 0, len(cached))
-	for _, item := range cached {
-		chapters = append(chapters, Chapter{ID: item.ID, Title: item.Title, Language: item.Language})
+	var chapters []Chapter
+	if chapterID != "" {
+		cached, err := s.store.ListCachedChapters(ctx, connectorID, bookmark.MangaID)
+		if err != nil {
+			return nil, fmt.Errorf("load cached chapters: %w", err)
+		}
+		chapters = make([]Chapter, 0, len(cached))
+		for _, item := range cached {
+			chapters = append(chapters, Chapter{ID: item.ID, Title: item.Title, Language: item.Language})
+		}
 	}
 
 	chapter, found := findCoverChapter(chapters, chapterID, bookmark)
 	if !found {
-		chapters, err = connector.ListChapters(ctx, s.clientFor(connectorID), bookmark)
+		liveChapters, err := connector.ListChapters(ctx, s.clientFor(connectorID), bookmark)
 		if err != nil {
 			return nil, fmt.Errorf("list chapters for cover: %w", err)
 		}
-		chapter, found = findCoverChapter(chapters, chapterID, bookmark)
+		chapter, found = findCoverChapter(liveChapters, chapterID, bookmark)
 	}
 	if !found {
 		if chapterID != "" {

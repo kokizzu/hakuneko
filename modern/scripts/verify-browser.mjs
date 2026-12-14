@@ -793,6 +793,30 @@ try {
       const bookmarks = await waitForBody(browserSession, (body) => body.includes('Manga Alpha') && body.includes('2 pages'), 'Bookmarks with downloaded page total');
       assert.match(bookmarks, /Manga Alpha/, 'bookmark title is rendered as a manga link');
       assert.match(bookmarks, /2 pages/, 'bookmark rows show the total downloaded pages');
+      const bookmarkCoverLink = await browserSession.evaluate(`(() => {
+        const row = document.querySelector('.bookmarkTable tbody tr');
+        const cover = row?.querySelector('.coverThumbnail');
+        const title = row?.querySelector('.mangaLink');
+        const coverURL = cover?.getAttribute('data-cover-src');
+        return { tag: cover?.tagName, href: cover?.getAttribute('href'), titleHref: title?.getAttribute('href'), cacheVersion: coverURL ? new URL(coverURL, location.href).searchParams.get('v') : null };
+      })()`);
+      assert.equal(bookmarkCoverLink.tag, 'A', 'bookmark cover is a normal navigation link');
+      assert.equal(bookmarkCoverLink.href, bookmarkCoverLink.titleHref, 'bookmark cover opens the same chapter list as the title link');
+      assert.equal(bookmarkCoverLink.cacheVersion, '2', 'cover URL bypasses browser cache from the old immutable cover endpoint');
+      await browserSession.evaluate(`document.querySelector('.coverViewToggle button:last-child')?.click()`);
+      await browserSession.evaluate('new Promise((resolve) => requestAnimationFrame(resolve))');
+      const bookmarkCardCoverLink = await browserSession.evaluate(`(() => {
+        const card = document.querySelector('.bookmarkCoverCard');
+        const cover = card?.querySelector('.coverThumbnail');
+        const bounds = cover?.getBoundingClientRect();
+        return { tag: cover?.tagName, href: cover?.getAttribute('href'), titleHref: card?.querySelector('.mangaLink')?.getAttribute('href'), width: bounds?.width, height: bounds?.height };
+      })()`);
+      assert.equal(bookmarkCardCoverLink.tag, 'A', 'cover-mode bookmark cover is a normal navigation link');
+      assert.equal(bookmarkCardCoverLink.href, bookmarkCardCoverLink.titleHref, 'cover-mode bookmark image opens the same chapter list');
+      assert.equal(Math.round(bookmarkCardCoverLink.width), 128, 'cover-mode bookmark thumbnail is at least 128 CSS pixels wide');
+      assert.equal(Math.round(bookmarkCardCoverLink.height), 192, 'cover-mode bookmark thumbnail is at least 128 CSS pixels tall');
+      await browserSession.evaluate(`document.querySelector('.coverViewToggle button:first-child')?.click()`);
+      await browserSession.evaluate('new Promise((resolve) => requestAnimationFrame(resolve))');
       assert.equal(await browserSession.evaluate('Array.from(document.querySelectorAll("[aria-label=\\"Filter by download status\\"] option")).some((option) => option.value === "none" && option.textContent.trim() === "Not downloaded")'), true, 'bookmarks offer a Not downloaded filter');
       assert.deepEqual(await browserSession.evaluate('Array.from(document.querySelectorAll("[aria-label=\\"Filter by reading status\\"] option")).map((option) => [option.value, option.textContent.trim()])'), [
         ['all', 'All reading states'], ['finished', 'Finished'], ['started', 'Started'], ['not-finished', 'Not Finished'], ['never-started', 'Never started'],
@@ -825,7 +849,8 @@ try {
       })()`);
       await new Promise((resolve) => setTimeout(resolve, 350));
       await browserSession.evaluate(`(() => {
-        const sourceSort = document.querySelector('thead th:nth-child(2) .sortHeader');
+        const sourceSort = Array.from(document.querySelectorAll('thead th .sortHeader')).find((button) => button.firstChild?.textContent.trim() === 'Source');
+        if (!sourceSort) throw new Error('Source sort header is missing');
         sourceSort.click();
         sourceSort.click();
       })()`);
@@ -853,12 +878,13 @@ try {
       const sourceIDLayout = await browserSession.evaluate(`(() => {
         const shell = document.querySelector('.pageShell');
         shell.style.width = '860px';
-        const code = document.querySelector('table:not(.databaseTable) tbody tr td:nth-child(3) code');
+        const code = document.querySelector('table:not(.databaseTable) tbody tr .sourceIdCell code');
         if (code) code.textContent = 'source-id-segment-'.repeat(7);
         const wrap = document.querySelector('.tableWrap');
-        return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth, overflowWrap: code ? getComputedStyle(code).overflowWrap : '' };
+        const row = wrap.querySelector('tbody tr');
+        return { scrollWidth: wrap.scrollWidth, clientWidth: wrap.clientWidth, tableWidth: wrap.querySelector('table')?.getBoundingClientRect().width, overflowWrap: code ? getComputedStyle(code).overflowWrap : '', cells: Array.from(row?.cells || []).map((cell) => ({ name: cell.className || cell.tagName, width: cell.getBoundingClientRect().width, contentWidth: cell.scrollWidth })) };
       })()`);
-      assert.ok(sourceIDLayout.scrollWidth <= sourceIDLayout.clientWidth + 1, `long source IDs wrap without widening the bookmarks table (${sourceIDLayout.scrollWidth}px > ${sourceIDLayout.clientWidth}px)`);
+      assert.ok(sourceIDLayout.scrollWidth <= sourceIDLayout.clientWidth + 1, `long source IDs wrap without widening the bookmarks table: ${JSON.stringify(sourceIDLayout)}`);
       assert.equal(sourceIDLayout.overflowWrap, 'anywhere', 'source IDs break at arbitrary boundaries');
       const bookmarkRowMetrics = await browserSession.evaluate(`(() => {
         const row = document.querySelector('table:not(.databaseTable) tbody tr');
@@ -986,6 +1012,34 @@ try {
        assert.match(manga, /Continue reading · Chapter 1/, 'continue falls back to the first chapter before reading progress exists');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".mangaChapterTable thead th").length'), 3, 'manga chapter table fits in three columns');
       assert.match(await browserSession.evaluate('document.querySelector(".chapterTitleLink")?.getAttribute("href") || ""'), /reader\.html/, 'downloaded chapter title opens the reader');
+      const chapterCoverActions = await browserSession.evaluate(`(() => Array.from(document.querySelectorAll('.mangaChapterTable tbody tr')).map((row) => {
+        const action = row.querySelector('.chapterActionCell .actionLink');
+        return { action: action?.textContent.trim(), coverTag: row.querySelector('.coverThumbnail')?.tagName, coverHref: row.querySelector('.coverThumbnail')?.getAttribute('href'), actionHref: action?.getAttribute('href') };
+      }).filter((item) => item.action))()`);
+      for (const actionName of ['Read', 'Preview']) {
+        const item = chapterCoverActions.find((candidate) => candidate.action === actionName);
+        assert.ok(item, `fixture includes a chapter ${actionName.toLowerCase()} action`);
+        assert.equal(item.coverTag, 'A', `${actionName} chapter cover is a normal navigation link`);
+        assert.equal(item.coverHref, item.actionHref, `chapter cover follows the same ${actionName.toLowerCase()} link`);
+      }
+      await browserSession.evaluate(`document.querySelector('.coverViewToggle button:last-child')?.click()`);
+      await browserSession.evaluate('new Promise((resolve) => requestAnimationFrame(resolve))');
+      const chapterCardActions = await browserSession.evaluate(`(() => Array.from(document.querySelectorAll('.chapterCoverCard')).map((card) => {
+        const action = card.querySelector('.chapterCoverActions .actionLink');
+        const cover = card.querySelector('.coverThumbnail');
+        const bounds = cover?.getBoundingClientRect();
+        return { action: action?.textContent.trim(), coverTag: cover?.tagName, coverHref: cover?.getAttribute('href'), actionHref: action?.getAttribute('href'), width: bounds?.width, height: bounds?.height };
+      }).filter((item) => item.action))()`);
+      for (const actionName of ['Read', 'Preview']) {
+        const item = chapterCardActions.find((candidate) => candidate.action === actionName);
+        assert.ok(item, `cover-mode fixture includes a chapter ${actionName.toLowerCase()} action`);
+        assert.equal(item.coverTag, 'A', `cover-mode ${actionName.toLowerCase()} chapter cover is a normal navigation link`);
+        assert.equal(item.coverHref, item.actionHref, `cover-mode chapter cover follows the same ${actionName.toLowerCase()} link`);
+        assert.equal(Math.round(item.width), 128, `cover-mode chapter ${actionName.toLowerCase()} thumbnail is at least 128 CSS pixels wide`);
+        assert.equal(Math.round(item.height), 192, `cover-mode chapter ${actionName.toLowerCase()} thumbnail is at least 128 CSS pixels tall`);
+      }
+      await browserSession.evaluate(`document.querySelector('.coverViewToggle button:first-child')?.click()`);
+      await browserSession.evaluate('new Promise((resolve) => requestAnimationFrame(resolve))');
       assert.equal(await browserSession.evaluate('document.querySelector(".tableWrap").scrollWidth <= document.querySelector(".tableWrap").clientWidth + 1'), true, 'manga chapter actions fit without horizontal scrolling');
       await browserSession.evaluate(`(() => {
         const input = document.querySelector('[aria-label="Search chapters"]');
@@ -1095,13 +1149,13 @@ try {
         })()`);
         await waitForBody(browserSession, (body) => body.includes('Finished') && body.includes('Chapter 2 live preview'), 'All reading states filter');
         assert.match(savedLibraryProgress, /Fully downloaded/);
-        assert.ok(await browserSession.evaluate('document.querySelectorAll(".sortHeader").length === 7'), 'bookmark columns expose sortable headers');
-        await browserSession.evaluate(`document.querySelector('thead th:nth-child(2) .sortHeader').click()`);
+        assert.ok(await browserSession.evaluate('document.querySelectorAll(".sortHeader").length === 8'), 'bookmark columns expose sortable headers');
+        await browserSession.evaluate(`Array.from(document.querySelectorAll('thead th .sortHeader')).find((button) => button.firstChild?.textContent.trim() === 'Source')?.click()`);
         await new Promise((resolve) => setTimeout(resolve, 80));
-        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'ascending', 'first source-header click sorts ascending');
-        await browserSession.evaluate(`document.querySelector('thead th:nth-child(2) .sortHeader').click()`);
+        assert.equal(await browserSession.evaluate(`Array.from(document.querySelectorAll('thead th')).find((cell) => cell.querySelector('.sortHeader')?.firstChild?.textContent.trim() === 'Source')?.getAttribute('aria-sort')`), 'ascending', 'first source-header click sorts ascending');
+        await browserSession.evaluate(`Array.from(document.querySelectorAll('thead th .sortHeader')).find((button) => button.firstChild?.textContent.trim() === 'Source')?.click()`);
         await new Promise((resolve) => setTimeout(resolve, 80));
-        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'descending', 'second source-header click reverses sort direction');
+        assert.equal(await browserSession.evaluate(`Array.from(document.querySelectorAll('thead th')).find((cell) => cell.querySelector('.sortHeader')?.firstChild?.textContent.trim() === 'Source')?.getAttribute('aria-sort')`), 'descending', 'second source-header click reverses sort direction');
         await browserSession.evaluate(`(() => {
           const filter = document.querySelector('[aria-label="Filter by download status"]');
           filter.value = 'full';
@@ -1157,7 +1211,7 @@ try {
         assert.equal(await browserSession.evaluate('document.querySelector("[placeholder=\\"Search title or ID\\"]").value'), 'Manga Alpha', 'Your Library restores the saved search from local storage');
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by source\\"]").value'), 'fixture', 'Your Library restores the saved connector from local storage');
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by download status\\"]").value'), 'some', 'Your Library restores the saved download filter from local storage');
-        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'descending', 'Your Library restores the saved sort direction from local storage');
+        assert.equal(await browserSession.evaluate(`Array.from(document.querySelectorAll('thead th')).find((cell) => cell.querySelector('.sortHeader')?.firstChild?.textContent.trim() === 'Source')?.getAttribute('aria-sort')`), 'descending', 'Your Library restores the saved sort direction from local storage');
 
         await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&titleKey=chapter%201%20lang%20en` });
         await waitForBody(browserSession, (body) => body.includes('Page 1 of 2'), 'Reader return-navigation fixture');
@@ -1168,7 +1222,7 @@ try {
         assert.equal(await browserSession.evaluate('document.querySelector("[placeholder=\\"Search title or ID\\"]").value'), 'Manga Alpha', 'search survives Reader → Chapters → Bookmarks');
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by source\\"]").value'), 'fixture', 'source filter survives Reader → Chapters → Bookmarks');
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by download status\\"]").value'), 'some', 'download filter survives Reader → Chapters → Bookmarks');
-        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'descending', 'sort order survives Reader → Chapters → Bookmarks');
+        assert.equal(await browserSession.evaluate(`Array.from(document.querySelectorAll('thead th')).find((cell) => cell.querySelector('.sortHeader')?.firstChild?.textContent.trim() === 'Source')?.getAttribute('aria-sort')`), 'descending', 'sort order survives Reader → Chapters → Bookmarks');
 
         await browserSession.evaluate(`localStorage.removeItem('hakuneko:bookmark-view:v1')`);
         await browserSession.command('Page.navigate', { url: `${url}/bookmarks.html?connector=fixture&sort=source&direction=desc` });
@@ -1189,7 +1243,7 @@ try {
         await browserSession.evaluate(`document.querySelector('.eyebrow .textLink').click()`);
         await waitForBody(browserSession, (body) => body.includes('Manga Alpha'), 'Source shortcut library return');
         assert.equal(await browserSession.evaluate('document.querySelector("[aria-label=\\"Filter by source\\"]").value'), 'fixture', 'source shortcut return restores its connector');
-        assert.equal(await browserSession.evaluate('document.querySelector("thead th:nth-child(2)").getAttribute("aria-sort")'), 'descending', 'source shortcut return restores its sort direction');
+        assert.equal(await browserSession.evaluate(`Array.from(document.querySelectorAll('thead th')).find((cell) => cell.querySelector('.sortHeader')?.firstChild?.textContent.trim() === 'Source')?.getAttribute('aria-sort')`), 'descending', 'source shortcut return restores its sort direction');
 
       await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
       await waitForBody(browserSession, (body) => body.includes('Queue matching'), 'Manga queue controls');

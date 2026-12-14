@@ -4,20 +4,27 @@
   export let chapterId = '';
   export let title = '';
   export let size = 'row';
+  export let href = '';
 
   let failed = false;
   let loaded = false;
   let hovering = false;
   let previewStyle = '';
 
-  $: query = new URLSearchParams({ connector, mangaId });
+  $: query = new URLSearchParams({ connector, mangaId, v: '2' });
   $: if (chapterId) query.set('chapterId', chapterId);
   $: imageURL = `/api/manga/cover?${query}`;
+  $: if (imageURL) {
+    failed = false;
+    loaded = false;
+    hovering = false;
+    previewStyle = '';
+  }
 
   function placePreview(event) {
     const rect = event.currentTarget.getBoundingClientRect();
-    const width = Math.min(260, window.innerWidth - 24);
-    const height = Math.min(380, window.innerHeight - 24);
+    const width = Math.min(window.innerWidth * 0.8, window.innerWidth - 24);
+    const height = Math.min(window.innerHeight * 0.8, window.innerHeight - 24);
     let left = rect.right + 10;
     if (left + width > window.innerWidth - 8) left = rect.left - width - 10;
     let top = rect.top;
@@ -36,10 +43,15 @@
   }
 </script>
 
-<button
-  type="button"
+<svelte:element
+  this={href ? 'a' : 'button'}
+  href={href || undefined}
+  type={href ? undefined : 'button'}
+  role={href ? 'link' : 'button'}
+  class:coverLink={Boolean(href)}
   class="coverThumbnail coverThumbnail--{size}"
-  aria-label={title ? `Cover preview: ${title}` : 'Cover preview'}
+  data-cover-src={imageURL}
+  aria-label={title ? `${href ? 'Open' : 'Cover preview'}: ${title}` : href ? 'Open manga' : 'Cover preview'}
   title={title}
   on:mouseenter={showPreview}
   on:mousemove={placePreview}
@@ -55,4 +67,4 @@
   {#if loaded && hovering && !failed}
     <span class="coverHoverPreview" style={previewStyle} aria-hidden="true"><img src={imageURL} alt="" /></span>
   {/if}
-</button>
+</svelte:element>

@@ -77,3 +77,30 @@ func TestFetchMangaCoverImageUsesFirstNaturalChapterWithoutChangingBookmark(t *t
 		t.Fatalf("reading progress after cover fetch = %+v, found=%v, err=%v", progress, found, err)
 	}
 }
+
+func TestFetchMangaCoverImageIgnoresStaleCachedChaptersWhenLiveTitleIsMissing(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha Original Title"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", []model.CachedChapter{{ID: "old-chapter", Title: "Chapter 1", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	connector := &coverFixtureConnector{}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.connectors["fixture"] = connector
+
+	_, err = scanner.FetchMangaCoverImage(ctx, bookmark, "")
+	if err == nil || err.Error() != "no chapters are available for this title" {
+		t.Fatalf("FetchMangaCoverImage() error = %v; want live missing-title result", err)
+	}
+	if connector.seen != "" {
+		t.Fatalf("cover fetch used stale cached chapter %q after live title disappeared", connector.seen)
+	}
+}

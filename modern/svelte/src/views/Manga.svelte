@@ -165,6 +165,12 @@
     return `/reader.html?${query}`;
   }
 
+  function chapterCoverURL(chapter) {
+    if (chapter.downloaded) return readerURL(chapter);
+    if (chapter.downloadable && !['queued', 'downloading'].includes(chapter.queueState)) return previewURL(chapter);
+    return '';
+  }
+
   function resumeChapterURL(chapter) {
     const page = isLastRead(chapter) && lastReadMarker.page > 0 ? lastReadMarker.page : 1;
     return chapter.downloaded || !chapter.id ? readerURL(chapter, page) : previewURL(chapter, page);
@@ -408,7 +414,7 @@
               <tr>
                 <td class="titleCell">
                   <div class="mangaChapterTitle">
-                    <CoverThumbnail connector={connector} mangaId={mangaId} chapterId={chapter.id} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} />
+                    <CoverThumbnail connector={connector} mangaId={mangaId} chapterId={chapter.id} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} href={chapterCoverURL(chapter)} />
                     {#if chapter.downloaded}
                       <a class="chapterTitleLink" href={readerURL(chapter)}>{chapter.title}</a>
                     {:else}
@@ -457,7 +463,7 @@
         <div class="chapterCoverGrid">
           {#each displayChapters as chapter (chapter.id || chapter.titleKey)}
             <article class="chapterCoverCard">
-              <CoverThumbnail size="card" connector={connector} mangaId={mangaId} chapterId={chapter.id} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} />
+              <CoverThumbnail size="card" connector={connector} mangaId={mangaId} chapterId={chapter.id} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} href={chapterCoverURL(chapter)} />
               <div class="chapterCoverInfo">
                 <div class="chapterCoverTitle">{#if chapter.downloaded}<a class="chapterTitleLink" href={readerURL(chapter)}>{chapter.title}</a>{:else}<span class="chapterTitleText">{chapter.title}</span>{/if}</div>
                 <div class="chapterCoverBadges">

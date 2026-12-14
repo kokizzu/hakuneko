@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/draw"
@@ -13,7 +14,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
 	"github.com/kokizzu/hakuneko-modern/model"
@@ -85,6 +88,9 @@ func TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest(t *testing.T) {
 	if contentType := response.Header.Get("Content-Type"); contentType != "image/jpeg" {
 		t.Fatalf("cover content type = %q; want image/jpeg", contentType)
 	}
+	if cacheControl := response.Header.Get("Cache-Control"); !strings.Contains(cacheControl, "no-cache") {
+		t.Fatalf("cover cache-control = %q; want browser revalidation", cacheControl)
+	}
 	body, err := os.ReadFile(cachePath)
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +101,40 @@ func TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest(t *testing.T) {
 	}
 	if !bytes.Equal(served.Bytes(), body) {
 		t.Fatal("cover endpoint did not serve the cached cover.jpg")
+	}
+}
+
+func TestCoverCacheExpiresAndMissingSourcesAreRecognized(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cover.jpg")
+	if err := os.WriteFile(path, []byte("cached"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if !coverCacheFresh(info, now) {
+		t.Fatal("new cover cache should be fresh")
+	}
+	old := now.Add(-coverCacheTTL - time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	info, err = os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if coverCacheFresh(info, now) {
+		t.Fatal("expired cover cache should be refreshed")
+	}
+	for _, message := range []string{"no chapters are available for this title", "preview page returned HTTP 404", "title not found"} {
+		if !coverSourceMissing(errors.New(message)) {
+			t.Errorf("coverSourceMissing(%q) = false", message)
+		}
+	}
+	if coverSourceMissing(errors.New("upstream connection timed out")) {
+		t.Fatal("transient upstream error was classified as a missing title")
 	}
 }
 

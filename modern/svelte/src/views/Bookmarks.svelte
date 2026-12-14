@@ -735,7 +735,7 @@
             <tr>
               <td class="titleCell">
                 <div class="bookmarkTitleWithCover">
-                  <CoverThumbnail connector={row.connector} mangaId={row.mangaId} title={row.title} />
+                  <CoverThumbnail connector={row.connector} mangaId={row.mangaId} title={row.title} href={mangaURL(row)} />
                   <div class="bookmarkTitleText">
                     <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
                     {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
@@ -777,7 +777,7 @@
       <div class="bookmarkCoverGrid">
         {#each rows as row}
           <article class="bookmarkCoverCard">
-            <CoverThumbnail size="card" connector={row.connector} mangaId={row.mangaId} title={row.title} />
+            <CoverThumbnail size="card" connector={row.connector} mangaId={row.mangaId} title={row.title} href={mangaURL(row)} />
             <div class="bookmarkCoverInfo">
               <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
               {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}

@@ -24,10 +24,12 @@ import (
 )
 
 const (
+	coverCacheVersion    = "cover-v2"
 	maxCoverWidth        = 320
 	maxCoverHeight       = 480
 	maxCoverSourcePixels = 32_000_000
 	coverJPEGQuality     = 78
+	coverCacheTTL        = 24 * time.Hour
 	coverFailureCacheTTL = 2 * time.Minute
 )
 
@@ -56,25 +58,42 @@ func (s *Server) getMangaCover(c *fiber.Ctx) error {
 	}
 	cachePath, cacheKey := s.mangaCoverCachePath(connector, mangaID, chapterID)
 	if err := s.ensureMangaCoverCached(c.Context(), cacheKey, cachePath, bookmark, chapterID); err != nil {
-		if strings.Contains(err.Error(), "not supported by the Go app") || strings.Contains(err.Error(), "no chapters are available") || strings.Contains(err.Error(), "no longer available") {
+		if coverSourceMissing(err) {
+			if removeErr := os.Remove(cachePath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("remove stale cover: %v", removeErr))
+			}
 			return fiber.NewError(fiber.StatusNotFound, err.Error())
 		}
 		return fiber.NewError(fiber.StatusBadGateway, err.Error())
 	}
 	c.Set(fiber.HeaderContentType, "image/jpeg")
-	c.Set(fiber.HeaderCacheControl, "private, max-age=31536000, immutable")
+	c.Set(fiber.HeaderCacheControl, "private, no-cache, must-revalidate")
 	return c.SendFile(cachePath)
 }
 
+func coverSourceMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "not supported by the go app") ||
+		strings.Contains(message, "no chapters are available") ||
+		strings.Contains(message, "no longer available") ||
+		strings.Contains(message, "not found") ||
+		strings.Contains(message, "http 404") ||
+		strings.Contains(message, "status code 404") ||
+		strings.Contains(message, "status 404")
+}
+
 func (s *Server) mangaCoverCachePath(connector, mangaID, chapterID string) (string, string) {
-	key := strings.Join([]string{connector, mangaID, chapterID}, "\x00")
+	key := strings.Join([]string{coverCacheVersion, connector, mangaID, chapterID}, "\x00")
 	digest := sha256.Sum256([]byte(key))
 	name := hex.EncodeToString(digest[:])
 	return filepath.Join(s.coverCacheDir, name[:2], name, "cover.jpg"), name
 }
 
 func (s *Server) ensureMangaCoverCached(ctx context.Context, key, cachePath string, bookmark model.Bookmark, chapterID string) error {
-	if info, err := os.Stat(cachePath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+	if info, err := os.Stat(cachePath); err == nil && coverCacheFresh(info, time.Now()) {
 		return nil
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect cover cache: %w", err)
@@ -97,11 +116,11 @@ func (s *Server) ensureMangaCoverCached(ctx context.Context, key, cachePath stri
 			return ctx.Err()
 		case <-done:
 		}
-		if info, err := os.Stat(cachePath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
-			return nil
-		}
 		if current.err != nil {
 			return current.err
+		}
+		if info, err := os.Stat(cachePath); err == nil && coverCacheFresh(info, time.Now()) {
+			return nil
 		}
 		return errors.New("cover generation completed without a cached image")
 	}
@@ -134,6 +153,14 @@ func (s *Server) ensureMangaCoverCached(ctx context.Context, key, cachePath stri
 	}
 	s.finishCoverJob(key, job, err)
 	return err
+}
+
+func coverCacheFresh(info os.FileInfo, now time.Time) bool {
+	if info == nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return false
+	}
+	age := now.Sub(info.ModTime())
+	return age >= 0 && age < coverCacheTTL
 }
 
 func (s *Server) finishCoverJob(key string, job *coverCacheJob, err error) {

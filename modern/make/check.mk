@@ -3,7 +3,7 @@ test:
 	sh ./scripts/test.sh
 
 test-cover:
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestCompareChapterTitlesUsesNaturalNumbers|TestFetchMangaCoverImageUsesFirstNaturalChapterWithoutChangingBookmark|TestEncodeCoverJPEGResizesToThumbnailBounds|TestEncodeCoverJPEGRejectsNonImageData|TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest)$$'
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestCompareChapterTitlesUsesNaturalNumbers|TestFetchMangaCoverImageUsesFirstNaturalChapterWithoutChangingBookmark|TestFetchMangaCoverImageIgnoresStaleCachedChaptersWhenLiveTitleIsMissing|TestEncodeCoverJPEGResizesToThumbnailBounds|TestEncodeCoverJPEGRejectsNonImageData|TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest|TestCoverCacheExpiresAndMissingSourcesAreRecognized)$$'
 
 test-faulty-connectors:
 	node --test ./scripts/faulty-connectors.test.mjs

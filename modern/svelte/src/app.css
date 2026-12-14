@@ -114,15 +114,15 @@ select { height: 38px; min-width: 180px; border: 1px solid #333b47; border-radiu
 table { border-collapse: collapse; width: 100%; min-width: 700px; text-align: left; }
 table.bookmarkTable { table-layout: fixed; }
 table.bookmarkTable td.titleCell { min-width: 0; max-width: none; }
-table.bookmarkTable th:nth-child(1), table.bookmarkTable td:nth-child(1) { width: 21%; }
+table.bookmarkTable th:nth-child(1), table.bookmarkTable td:nth-child(1) { width: 16%; }
 table.bookmarkTable th:nth-child(2), table.bookmarkTable td:nth-child(2) { width: 7%; }
 table.bookmarkTable th:nth-child(3), table.bookmarkTable td:nth-child(3) { width: 8%; }
-table.bookmarkTable th:nth-child(4), table.bookmarkTable td:nth-child(4) { width: 14%; }
+table.bookmarkTable th:nth-child(4), table.bookmarkTable td:nth-child(4) { width: 16%; }
 table.bookmarkTable th:nth-child(5), table.bookmarkTable td:nth-child(5) { width: 13%; }
 table.bookmarkTable th:nth-child(6), table.bookmarkTable td:nth-child(6) { width: 7%; }
 table.bookmarkTable th:nth-child(7), table.bookmarkTable td:nth-child(7) { width: 11%; }
 table.bookmarkTable th:nth-child(8), table.bookmarkTable td:nth-child(8) { width: 11%; }
-table.bookmarkTable th:nth-child(9), table.bookmarkTable td:nth-child(9) { width: 8%; }
+table.bookmarkTable th:nth-child(9), table.bookmarkTable td:nth-child(9) { width: 11%; }
 th { color: #7e8999; font-size: 9px; text-transform: uppercase; letter-spacing: .1em; font-weight: 700; padding: 6px 8px; background: #171b21; }
 button.sortHeader { display: inline-flex; align-items: center; gap: 5px; padding: 0; border: 0; color: inherit; background: transparent; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; }
 button.sortHeader:hover, button.sortHeader:focus-visible { color: #dce7f4; }
@@ -135,7 +135,7 @@ button.sortHeader span { color: var(--accent); font-size: 9px; }
 .mangaRating:hover, .mangaRating:focus-visible { color: #fff0a8; text-decoration: underline; }
 td { padding: 4px 8px; border-top: 1px solid #252a33; color: #b3bdcb; font-size: 11px; vertical-align: middle; }
 .sourceIdCell { max-width: 170px; width: 170px; }
-.sourceIdCell code { display: block; max-width: 100%; overflow-wrap: anywhere; white-space: normal; word-break: break-word; }
+.sourceIdCell code { display: block; line-height: 1; max-width: 100%; overflow-wrap: anywhere; white-space: normal; word-break: break-word; }
 table tbody tr:nth-child(odd) { background: #202a36; }
 table tbody tr:nth-child(even) { background: #181d24; }
 table tbody tr:hover { background: #273443; }
@@ -310,10 +310,8 @@ td code { color: #8391a2; font-size: 10px; }
 
 @media (max-width: 520px) {
   .bookmarkCoverGrid, .chapterCoverGrid { grid-template-columns: 1fr; padding: 6px; }
-  .bookmarkCoverCard { grid-template-columns: 92px minmax(0, 1fr); }
-  .bookmarkCoverCard .coverThumbnail--card { height: 130px; width: 92px; }
-  .chapterCoverCard { grid-template-columns: 78px minmax(0, 1fr); }
-  .chapterCoverCard .coverThumbnail--card { height: 112px; width: 78px; }
+  .bookmarkCoverCard, .chapterCoverCard { grid-template-columns: 128px minmax(0, 1fr); }
+  .bookmarkCoverCard .coverThumbnail--card, .chapterCoverCard .coverThumbnail--card { height: 192px; width: 128px; }
 }
 
 @media (max-width: 700px) {
@@ -430,22 +428,23 @@ td code { color: #8391a2; font-size: 10px; }
 .bookmarkTitleWithCover { align-items: center; display: flex; gap: 7px; min-width: 0; }
 .bookmarkTitleText { min-width: 0; }
 .coverThumbnail { align-items: center; background: transparent; border: 0; border-radius: 5px; cursor: zoom-in; display: inline-flex; flex: 0 0 auto; justify-content: center; line-height: 0; overflow: visible; padding: 0; position: relative; vertical-align: middle; }
+.coverThumbnail.coverLink { cursor: pointer; }
 .coverThumbnail--row { height: 56px; width: 40px; }
-.coverThumbnail--card { height: 164px; width: 116px; }
+.coverThumbnail--card { height: 192px; width: 128px; }
 .coverThumbnail > img { background: #131a23; border: 1px solid #394656; border-radius: 4px; display: block; height: 100%; object-fit: cover; width: 100%; }
 .coverThumbnail:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .coverMissing { align-items: center; background: #202a36; border: 1px solid #394656; border-radius: 4px; color: #8d9caf; display: flex; font-size: 17px; height: 100%; justify-content: center; line-height: 1; width: 100%; }
-.coverHoverPreview { background: #111720; border: 1px solid #60728a; border-radius: 7px; box-shadow: 0 12px 36px #000b; display: block; line-height: 0; max-height: min(380px, calc(100vh - 24px)); max-width: min(260px, calc(100vw - 24px)); padding: 3px; pointer-events: none; position: fixed; z-index: 10000; }
-.coverHoverPreview img { border-radius: 4px; display: block; height: auto; max-height: min(360px, calc(100vh - 40px)); max-width: min(240px, calc(100vw - 40px)); object-fit: contain; width: auto; }
-.bookmarkCoverGrid, .chapterCoverGrid { display: grid; gap: 7px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); padding: 8px; }
-.bookmarkCoverCard, .chapterCoverCard { align-items: start; background: var(--panel2); border: 1px solid #344154; border-radius: 8px; display: grid; gap: 9px; grid-template-columns: 116px minmax(0, 1fr); min-width: 0; padding: 7px; }
+.coverHoverPreview { background: #111720; border: 1px solid #60728a; border-radius: 7px; box-shadow: 0 12px 36px #000b; display: block; line-height: 0; max-height: min(80vh, calc(100vh - 24px)); max-width: min(80vw, calc(100vw - 24px)); padding: 3px; pointer-events: none; position: fixed; z-index: 10000; }
+.coverHoverPreview img { border-radius: 4px; display: block; height: auto; max-height: min(80vh, calc(100vh - 40px)); max-width: min(80vw, calc(100vw - 40px)); object-fit: contain; width: auto; }
+.bookmarkCoverGrid, .chapterCoverGrid { display: grid; gap: 7px; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); padding: 8px; }
+.bookmarkCoverCard, .chapterCoverCard { align-items: start; background: var(--panel2); border: 1px solid #344154; border-radius: 8px; display: grid; gap: 9px; grid-template-columns: 128px minmax(0, 1fr); min-width: 0; padding: 7px; }
 .bookmarkCoverInfo, .chapterCoverInfo { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .bookmarkCoverInfo > .mangaLink, .chapterCoverTitle { font-size: 12px; font-weight: 620; line-height: 1.35; overflow-wrap: anywhere; }
 .bookmarkCoverMeta, .chapterCoverBadges { align-items: center; display: flex; flex-wrap: wrap; gap: 5px; }
 .bookmarkCoverStats { color: var(--muted); font-size: 10px; line-height: 1.35; overflow-wrap: anywhere; }
 .bookmarkCoverReadState { align-items: start; display: flex; flex-direction: column; gap: 3px; font-size: 10px; overflow-wrap: anywhere; }
-.chapterCoverCard { grid-template-columns: 100px minmax(0, 1fr); }
-.chapterCoverCard .coverThumbnail--card { height: 142px; width: 100px; }
+.chapterCoverCard { grid-template-columns: 128px minmax(0, 1fr); }
+.chapterCoverCard .coverThumbnail--card { height: 192px; width: 128px; }
 .chapterCoverActions { align-items: center; display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .chapterCoverActions .quietButton { font-size: 9px; padding: 4px 6px; }
 .removalBackdrop { align-items: center; background: #070a0fbb; display: grid; inset: 0; overflow: auto; padding: 1rem; position: fixed; z-index: 20; }
