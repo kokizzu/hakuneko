@@ -5,6 +5,7 @@
   import { loadCatalogSourceSelection as loadSavedCatalogSourceSelection, saveCatalogSourceSelection as persistCatalogSourceSelection } from '../lib/catalog-source-state.js';
   import { migrateBookmarkViewState, readBookmarkViewState, saveBookmarkViewState } from '../lib/bookmark-state.js';
   import { normalizeBookmarkPage, normalizeStatusPayload } from '../lib/api-compat.js';
+  import { bookmarkReadingLabel } from '../lib/reading-progress-label.js';
 
   let rows = [];
   let sources = [];
@@ -437,9 +438,7 @@
   }
 
   function lastReadLabel(row) {
-    if (row.readingState === 'finished' || (!row.readingState && row.lastReadStatus === 'read')) return 'Finished';
-    if (row.readingState === 'started' && row.lastReadStatus === 'read') return 'New chapter';
-    return row.lastReadPage > 0 ? `Started · page ${row.lastReadPage}` : 'Started';
+    return bookmarkReadingLabel(row);
   }
 
   function lastReadClass(row) {
