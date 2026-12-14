@@ -11,13 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
 	"github.com/kokizzu/hakuneko-modern/model"
 )
 
-const targetConnector = "mangakatana"
+const defaultConnector = "mangakatana"
 
 type plan struct {
 	Version   int        `json:"version"`
@@ -60,8 +61,9 @@ func main() {
 }
 
 func run(args []string) error {
-	flags := flag.NewFlagSet("refresh-mangakatana-tags", flag.ContinueOnError)
+	flags := flag.NewFlagSet("refresh-bookmark-tags", flag.ContinueOnError)
 	mode := flags.String("mode", "plan", "plan, apply, or verify")
+	connector := flags.String("connector", defaultConnector, "bookmark connector ID")
 	databasePath := flags.String("database", filepath.Join(userHome(), ".local", "share", "hakuneko-go", "library.sqlite"), "HakuNeko SQLite database")
 	planPath := flags.String("plan", "", "durable plan JSON path")
 	reportPath := flags.String("report", "", "durable progress report JSON path")
@@ -88,17 +90,20 @@ func run(args []string) error {
 
 	switch *mode {
 	case "plan":
-		return writePlan(ctx, store, *databasePath, *planPath)
+		return writePlan(ctx, store, *databasePath, *planPath, *connector)
 	case "apply":
-		return applyPlan(ctx, store, *databasePath, *planPath, *reportPath, time.Duration(*delayMS)*time.Millisecond)
+		return applyPlan(ctx, store, *databasePath, *planPath, *reportPath, *connector, time.Duration(*delayMS)*time.Millisecond)
 	case "verify":
-		return verifyReport(ctx, store, *planPath, *reportPath)
+		return verifyReport(ctx, store, *planPath, *reportPath, *connector)
 	default:
 		return fmt.Errorf("unsupported mode %q", *mode)
 	}
 }
 
-func writePlan(ctx context.Context, store *model.Store, databasePath, planPath string) error {
+func writePlan(ctx context.Context, store *model.Store, databasePath, planPath, connector string) error {
+	if strings.TrimSpace(connector) == "" {
+		return errors.New("--connector must not be empty")
+	}
 	if _, err := os.Stat(planPath); err == nil {
 		return fmt.Errorf("plan already exists at %s; choose a new path to preserve it", planPath)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -107,9 +112,9 @@ func writePlan(ctx context.Context, store *model.Store, databasePath, planPath s
 	items := make([]planItem, 0)
 	total := 0
 	for offset := 0; offset < total || offset == 0; offset += 500 {
-		batch, count, err := store.ListBookmarks(ctx, "", targetConnector, 500, offset)
+		batch, count, err := store.ListBookmarks(ctx, "", connector, 500, offset)
 		if err != nil {
-			return fmt.Errorf("list MangaKatana bookmarks: %w", err)
+			return fmt.Errorf("list %s bookmarks: %w", connector, err)
 		}
 		if offset == 0 {
 			total = count
@@ -124,16 +129,16 @@ func writePlan(ctx context.Context, store *model.Store, databasePath, planPath s
 	if len(items) != total {
 		return fmt.Errorf("planned %d bookmarks, database reported %d", len(items), total)
 	}
-	result := plan{Version: 1, Connector: targetConnector, CreatedAt: time.Now().UTC(), Items: items}
+	result := plan{Version: 1, Connector: connector, CreatedAt: time.Now().UTC(), Items: items}
 	if err := writeJSONAtomic(planPath, result); err != nil {
 		return err
 	}
-	fmt.Printf("planned %d %s bookmarks from %s\n", len(items), targetConnector, databasePath)
+	fmt.Printf("planned %d %s bookmarks from %s\n", len(items), connector, databasePath)
 	return nil
 }
 
-func applyPlan(ctx context.Context, store *model.Store, databasePath, planPath, reportPath string, delay time.Duration) error {
-	planBytes, currentPlan, err := readPlan(planPath)
+func applyPlan(ctx context.Context, store *model.Store, databasePath, planPath, reportPath, expectedConnector string, delay time.Duration) error {
+	planBytes, currentPlan, err := readPlan(planPath, expectedConnector)
 	if err != nil {
 		return err
 	}
@@ -202,13 +207,13 @@ func applyPlan(ctx context.Context, store *model.Store, databasePath, planPath, 
 	}
 	fmt.Printf("tag refresh complete: %d updated, %d failed, %d skipped; database %s\n", updated, failed, skipped, databasePath)
 	if failed > 0 {
-		return fmt.Errorf("%d MangaKatana tag refreshes failed; see %s and rerun apply to retry failures", failed, reportPath)
+		return fmt.Errorf("%d %s tag refreshes failed; see %s and rerun apply to retry failures", failed, currentPlan.Connector, reportPath)
 	}
 	return nil
 }
 
-func verifyReport(ctx context.Context, store *model.Store, planPath, reportPath string) error {
-	planBytes, currentPlan, err := readPlan(planPath)
+func verifyReport(ctx context.Context, store *model.Store, planPath, reportPath, expectedConnector string) error {
+	planBytes, currentPlan, err := readPlan(planPath, expectedConnector)
 	if err != nil {
 		return err
 	}
@@ -248,11 +253,11 @@ func verifyReport(ctx context.Context, store *model.Store, planPath, reportPath 
 	if verified != len(currentPlan.Items) {
 		return fmt.Errorf("verified %d of %d planned bookmarks; inspect failed or stale rows in %s", verified, len(currentPlan.Items), reportPath)
 	}
-	fmt.Printf("verified %d MangaKatana bookmark tag records; titles unchanged\n", verified)
+	fmt.Printf("verified %d %s bookmark tag records; titles unchanged\n", verified, currentPlan.Connector)
 	return nil
 }
 
-func readPlan(path string) ([]byte, plan, error) {
+func readPlan(path, expectedConnector string) ([]byte, plan, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, plan{}, fmt.Errorf("read plan: %w", err)
@@ -261,15 +266,27 @@ func readPlan(path string) ([]byte, plan, error) {
 	if err := json.Unmarshal(data, &current); err != nil {
 		return nil, plan{}, fmt.Errorf("decode plan: %w", err)
 	}
-	if current.Version != 1 || current.Connector != targetConnector {
-		return nil, plan{}, errors.New("plan version or connector is not supported")
-	}
-	for _, item := range current.Items {
-		if item.Connector != targetConnector || item.MangaID == "" || item.Title == "" {
-			return nil, plan{}, errors.New("plan contains an invalid bookmark identity")
-		}
+	if err := validatePlan(current, expectedConnector); err != nil {
+		return nil, plan{}, err
 	}
 	return data, current, nil
+}
+
+func validatePlan(current plan, expectedConnector string) error {
+	if current.Version != 1 || strings.TrimSpace(current.Connector) == "" || (expectedConnector != "" && current.Connector != expectedConnector) {
+		return errors.New("plan version or connector is not supported")
+	}
+	seen := make(map[string]struct{}, len(current.Items))
+	for _, item := range current.Items {
+		if item.Connector != current.Connector || strings.TrimSpace(item.MangaID) == "" || strings.TrimSpace(item.Title) == "" {
+			return errors.New("plan contains an invalid bookmark identity")
+		}
+		if _, ok := seen[item.MangaID]; ok {
+			return fmt.Errorf("plan contains duplicate bookmark %s", item.MangaID)
+		}
+		seen[item.MangaID] = struct{}{}
+	}
+	return nil
 }
 
 func loadOrCreateReport(path string, currentPlan plan, planHash string) (report, error) {
@@ -310,7 +327,7 @@ func writeJSONAtomic(path string, value any) error {
 	if err != nil {
 		return fmt.Errorf("encode JSON: %w", err)
 	}
-	file, err := os.CreateTemp(directory, ".refresh-mangakatana-tags-*.tmp")
+	file, err := os.CreateTemp(directory, ".refresh-bookmark-tags-*.tmp")
 	if err != nil {
 		return fmt.Errorf("create temporary output: %w", err)
 	}

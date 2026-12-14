@@ -114,20 +114,39 @@ release-push:
 verify-readme:
 	node ./scripts/verify-readme-assets.mjs
 
-# Bookmark metadata repair: plan and apply title-tag-only refreshes separately.
+# Bookmark metadata repair: plan and apply connector-scoped tag-only refreshes separately.
+.PHONY: bookmark-tags-plan bookmark-tags-apply bookmark-tags-verify
+BOOKMARK_TAG_CONNECTOR ?= mangaread
+BOOKMARK_TAG_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
+BOOKMARK_TAG_PLAN ?= $(HOME)/.local/state/codex/hakuneko/$(BOOKMARK_TAG_CONNECTOR)-bookmark-tags-plan.json
+BOOKMARK_TAG_REPORT ?= $(HOME)/.local/state/codex/hakuneko/$(BOOKMARK_TAG_CONNECTOR)-bookmark-tags-report.json
+BOOKMARK_TAG_DELAY_MS ?= 900
+bookmark-tags-plan:
+	test -n "$(BOOKMARK_TAG_CONNECTOR)"
+	go run ./cmd/refresh-bookmark-tags --mode plan --connector "$(BOOKMARK_TAG_CONNECTOR)" --database "$(BOOKMARK_TAG_DATABASE)" --plan "$(BOOKMARK_TAG_PLAN)"
+
+bookmark-tags-apply:
+	test -s "$(BOOKMARK_TAG_PLAN)"
+	go run ./cmd/refresh-bookmark-tags --mode apply --connector "$(BOOKMARK_TAG_CONNECTOR)" --database "$(BOOKMARK_TAG_DATABASE)" --plan "$(BOOKMARK_TAG_PLAN)" --report "$(BOOKMARK_TAG_REPORT)" --delay-ms "$(BOOKMARK_TAG_DELAY_MS)"
+
+bookmark-tags-verify:
+	test -s "$(BOOKMARK_TAG_PLAN)"
+	test -s "$(BOOKMARK_TAG_REPORT)"
+	go run ./cmd/refresh-bookmark-tags --mode verify --connector "$(BOOKMARK_TAG_CONNECTOR)" --database "$(BOOKMARK_TAG_DATABASE)" --plan "$(BOOKMARK_TAG_PLAN)" --report "$(BOOKMARK_TAG_REPORT)"
+
 .PHONY: mangakatana-tags-plan mangakatana-tags-apply mangakatana-tags-verify
 MANGAKATANA_TAG_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
 MANGAKATANA_TAG_PLAN ?= $(HOME)/.local/state/codex/hakuneko/mangakatana-tags-plan-20261214.json
 MANGAKATANA_TAG_REPORT ?= $(HOME)/.local/state/codex/hakuneko/mangakatana-tags-report-20261214.json
 MANGAKATANA_TAG_DELAY_MS ?= 900
 mangakatana-tags-plan:
-	go run ./cmd/refresh-mangakatana-tags --mode plan --database "$(MANGAKATANA_TAG_DATABASE)" --plan "$(MANGAKATANA_TAG_PLAN)"
+	go run ./cmd/refresh-bookmark-tags --mode plan --connector mangakatana --database "$(MANGAKATANA_TAG_DATABASE)" --plan "$(MANGAKATANA_TAG_PLAN)"
 
 mangakatana-tags-apply:
 	test -s "$(MANGAKATANA_TAG_PLAN)"
-	go run ./cmd/refresh-mangakatana-tags --mode apply --database "$(MANGAKATANA_TAG_DATABASE)" --plan "$(MANGAKATANA_TAG_PLAN)" --report "$(MANGAKATANA_TAG_REPORT)" --delay-ms "$(MANGAKATANA_TAG_DELAY_MS)"
+	go run ./cmd/refresh-bookmark-tags --mode apply --connector mangakatana --database "$(MANGAKATANA_TAG_DATABASE)" --plan "$(MANGAKATANA_TAG_PLAN)" --report "$(MANGAKATANA_TAG_REPORT)" --delay-ms "$(MANGAKATANA_TAG_DELAY_MS)"
 
 mangakatana-tags-verify:
 	test -s "$(MANGAKATANA_TAG_PLAN)"
 	test -s "$(MANGAKATANA_TAG_REPORT)"
-	go run ./cmd/refresh-mangakatana-tags --mode verify --database "$(MANGAKATANA_TAG_DATABASE)" --plan "$(MANGAKATANA_TAG_PLAN)" --report "$(MANGAKATANA_TAG_REPORT)"
+	go run ./cmd/refresh-bookmark-tags --mode verify --connector mangakatana --database "$(MANGAKATANA_TAG_DATABASE)" --plan "$(MANGAKATANA_TAG_PLAN)" --report "$(MANGAKATANA_TAG_REPORT)"

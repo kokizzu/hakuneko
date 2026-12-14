@@ -11,6 +11,12 @@ import (
 func mangaMetadataFromHTML(doc *html.Node, fallbackTitle string) (string, []string) {
 	var headingTitle, metaTitle string
 	tags := make(map[string]string)
+	explicitTagBlock := false
+	walk(doc, func(node *html.Node) {
+		if isMangaTagContainer(node) {
+			explicitTagBlock = true
+		}
+	})
 	walk(doc, func(node *html.Node) {
 		if node.Type != html.ElementNode {
 			return
@@ -51,8 +57,8 @@ func mangaMetadataFromHTML(doc *html.Node, fallbackTitle string) (string, []stri
 				}
 			}
 		}
-		inTagBlock := hasAnyAncestorClass(node, "genres-content", "manga-genres", "genres", "genre", "manga-tags", "tags-content", "tag-list", "post-tags", "post-meta")
-		if pathHasTagType || inTagBlock {
+		inTagBlock := hasMangaTagContainerAncestor(node)
+		if inTagBlock || (!explicitTagBlock && pathHasTagType && !insideMangaNavigation(node)) {
 			key := strings.ToLower(value)
 			tags[key] = value
 		}
@@ -70,6 +76,32 @@ func mangaMetadataFromHTML(doc *html.Node, fallbackTitle string) (string, []stri
 	}
 	sort.Slice(values, func(i, j int) bool { return strings.ToLower(values[i]) < strings.ToLower(values[j]) })
 	return title, values
+}
+
+func isMangaTagContainer(node *html.Node) bool {
+	if node.Type != html.ElementNode || insideMangaNavigation(node) {
+		return false
+	}
+	for _, class := range []string{"genres-content", "manga-genres", "genres", "genre", "manga-tags", "tags-content", "tag-list", "post-tags", "post-meta"} {
+		if hasClass(node, class) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasMangaTagContainerAncestor(node *html.Node) bool {
+	for parent := node.Parent; parent != nil; parent = parent.Parent {
+		if isMangaTagContainer(parent) {
+			return true
+		}
+	}
+	return false
+}
+
+func insideMangaNavigation(node *html.Node) bool {
+	return hasAncestorName(node, "nav") || hasAncestorName(node, "header") || hasAncestorName(node, "footer") ||
+		hasAnyAncestorClass(node, "menu", "menu-item", "menu-item-has-children", "navbar", "navigation", "nav-menu", "main-menu", "sub-menu")
 }
 
 func attachMangaMetadata(chapters []Chapter, title string, tags []string) {
