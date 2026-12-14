@@ -31,7 +31,7 @@ type Bookmark struct {
 	LastReadStatus     string     `json:"lastReadStatus,omitempty"`
 	ReadingState       string     `json:"readingState,omitempty"`
 	LastReadPage       int        `json:"lastReadPage,omitempty"`
-	LastReadAt         time.Time  `json:"lastReadAt,omitempty"`
+	LastReadAt         *time.Time `json:"lastReadAt,omitempty"`
 	Rating             *float64   `json:"rating,omitempty"`
 	RatingCount        *int64     `json:"ratingCount,omitempty"`
 	RatingMatchedTitle string     `json:"ratingMatchedTitle,omitempty"`

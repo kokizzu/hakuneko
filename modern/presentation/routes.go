@@ -518,13 +518,13 @@ func sortBookmarks(items []model.Bookmark, key, direction string) {
 				comparison = 1
 			}
 		case "lastRead":
-			if left.LastReadAt.IsZero() && !right.LastReadAt.IsZero() {
+			if left.LastReadAt == nil && right.LastReadAt != nil {
 				comparison = -1
-			} else if !left.LastReadAt.IsZero() && right.LastReadAt.IsZero() {
+			} else if left.LastReadAt != nil && right.LastReadAt == nil {
 				comparison = 1
-			} else if left.LastReadAt.Before(right.LastReadAt) {
+			} else if left.LastReadAt != nil && right.LastReadAt != nil && left.LastReadAt.Before(*right.LastReadAt) {
 				comparison = -1
-			} else if left.LastReadAt.After(right.LastReadAt) {
+			} else if left.LastReadAt != nil && right.LastReadAt != nil && left.LastReadAt.After(*right.LastReadAt) {
 				comparison = 1
 			}
 		default:

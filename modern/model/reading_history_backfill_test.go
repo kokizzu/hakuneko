@@ -2,7 +2,9 @@ package model
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -37,8 +39,15 @@ func TestBackfillReadingProgressIsIdempotentAndOptimistic(t *testing.T) {
 	if err != nil || len(bookmarks) != 1 {
 		t.Fatalf("list backfilled bookmark = (%d, %v), want one bookmark", len(bookmarks), err)
 	}
-	if !bookmarks[0].LastReadAt.IsZero() {
+	if bookmarks[0].LastReadAt != nil {
 		t.Fatalf("bookmark last-read timestamp = %v, want unknown", bookmarks[0].LastReadAt)
+	}
+	bookmarkJSON, err := json.Marshal(bookmarks[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(bookmarkJSON), `"lastReadAt"`) {
+		t.Fatalf("bookmark JSON reports an unknown last-read timestamp: %s", bookmarkJSON)
 	}
 	intermediate := next
 	intermediate.ChapterID = "ch-3.5"

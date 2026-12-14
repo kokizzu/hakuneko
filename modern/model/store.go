@@ -736,7 +736,8 @@ LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_i
 			item.LastDownloadedAt = &downloadedAt
 		}
 		if lastReadAt.Valid && lastReadAt.Int64 > 0 {
-			item.LastReadAt = time.Unix(lastReadAt.Int64, 0).UTC()
+			readAt := time.Unix(lastReadAt.Int64, 0).UTC()
+			item.LastReadAt = &readAt
 		}
 		items = append(items, item)
 	}

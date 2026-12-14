@@ -523,11 +523,11 @@ func TestReadingProgressPersistsPerBookmark(t *testing.T) {
 	for _, item := range items {
 		switch item.MangaID {
 		case "alpha":
-			if item.LastReadChapter != "Chapter 4" || item.LastReadChapterID != "chapter-4" || item.LastReadTitleKey != "chapter 4 lang en" || item.LastReadAt.IsZero() {
+			if item.LastReadChapter != "Chapter 4" || item.LastReadChapterID != "chapter-4" || item.LastReadTitleKey != "chapter 4 lang en" || item.LastReadAt == nil {
 				t.Errorf("Alpha bookmark reading progress = %+v", item)
 			}
 		case "beta":
-			if item.LastReadChapter != "" || !item.LastReadAt.IsZero() {
+			if item.LastReadChapter != "" || item.LastReadAt != nil {
 				t.Errorf("Beta unexpectedly has reading progress: %+v", item)
 			}
 		}

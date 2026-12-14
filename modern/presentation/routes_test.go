@@ -462,8 +462,8 @@ func TestSortBookmarksAndDownloadedFilters(t *testing.T) {
 	alphaLastReadAt := time.Date(2026, 2, 20, 0, 0, 0, 0, time.UTC)
 	betaLastReadAt := time.Date(2026, 3, 10, 0, 0, 0, 0, time.UTC)
 	items := []model.Bookmark{
-		{Title: "Alpha", Connector: "fixture", MangaID: "a", DownloadedChapters: 1, DownloadedBytes: 10, ImportedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), LastDownloadedAt: &alphaDownloadedAt, LastReadAt: alphaLastReadAt, KnownChapters: 2},
-		{Title: "Beta", Connector: "fixture", MangaID: "b", DownloadedChapters: 3, DownloadedBytes: 30, ImportedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), LastDownloadedAt: &betaDownloadedAt, LastReadAt: betaLastReadAt, KnownChapters: 3, FullyDownloaded: true},
+		{Title: "Alpha", Connector: "fixture", MangaID: "a", DownloadedChapters: 1, DownloadedBytes: 10, ImportedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), LastDownloadedAt: &alphaDownloadedAt, LastReadAt: &alphaLastReadAt, KnownChapters: 2},
+		{Title: "Beta", Connector: "fixture", MangaID: "b", DownloadedChapters: 3, DownloadedBytes: 30, ImportedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC), LastDownloadedAt: &betaDownloadedAt, LastReadAt: &betaLastReadAt, KnownChapters: 3, FullyDownloaded: true},
 		{Title: "Gamma", Connector: "other", MangaID: "c", DownloadedChapters: 0, DownloadedBytes: 0, ImportedAt: time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)},
 	}
 	sortBookmarks(items, "downloaded", "desc")
