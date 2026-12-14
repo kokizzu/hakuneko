@@ -9,6 +9,8 @@ gofmt -w \
 	conf/config_test.go \
 	domain/scanner.go \
 	domain/scanner_test.go \
+	domain/mangadex_rate_limit.go \
+	domain/mangadex_rate_limit_test.go \
 	domain/catalog.go \
 	domain/catalog_test.go \
 	domain/sources.go \

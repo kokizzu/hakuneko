@@ -55,6 +55,9 @@ func SearchMangaCatalog(ctx context.Context, connectorID, query string) ([]Catal
 		return nil, fmt.Errorf("%s does not support catalog search in the Go app", connectorID)
 	}
 	client := &http.Client{Timeout: 45 * time.Second}
+	if strings.EqualFold(strings.TrimSpace(connectorID), "mangadex") {
+		client = newMangaDexRateLimitedClient(45*time.Second, nil)
+	}
 	return searcher.SearchManga(ctx, client, query)
 }
 

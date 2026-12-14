@@ -193,7 +193,12 @@ func (s *Scanner) clientFor(connector string) *http.Client {
 		return client
 	}
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{Timeout: 90 * time.Second, Jar: jar}
+	var client *http.Client
+	if connector == "mangadex" {
+		client = newMangaDexRateLimitedClient(90*time.Second, jar)
+	} else {
+		client = &http.Client{Timeout: 90 * time.Second, Jar: jar}
+	}
 	s.clients[connector] = client
 	return client
 }
