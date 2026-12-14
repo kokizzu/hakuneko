@@ -85,7 +85,7 @@ func TestAsuraWornAndTornFallsBackToKomaScansWhenAsuraBlocks(t *testing.T) {
 		case r.URL.Path == "/comics/worn-and-torn-newbie":
 			http.Error(w, "blocked", http.StatusForbidden)
 		case r.URL.Path == "/en/series/worn-and-torn-newbie" && r.URL.Query().Get("chapters") == "":
-			_, _ = fmt.Fprint(w, `<a data-koma-chapter-navigation="document" href="/en/read/worn-and-torn-newbie/chapter-3">Chapter 3</a><a href="/en/series/worn-and-torn-newbie?chapters=2">2</a>`)
+			_, _ = fmt.Fprint(w, `<a data-koma-chapter-navigation="document" href="/en/read/worn-and-torn-newbie/chapter-3">Chapter 3</a><a data-koma-chapter-navigation="document" href="/en/read/unrelated-series/chapter-99">Unrelated Chapter 99</a><a href="/en/series/unrelated-series?chapters=9">9</a><a href="/en/series/worn-and-torn-newbie?chapters=2">2</a>`)
 		case r.URL.Path == "/en/series/worn-and-torn-newbie" && r.URL.Query().Get("chapters") == "2":
 			_, _ = fmt.Fprint(w, `<a data-koma-chapter-navigation="document" href="/en/read/worn-and-torn-newbie/chapter-2">Chapter 2</a><a href="/en/series/worn-and-torn-newbie?chapters=3">3</a>`)
 		case r.URL.Path == "/en/series/worn-and-torn-newbie" && r.URL.Query().Get("chapters") == "3":

@@ -25,6 +25,9 @@ func komaScansChapters(ctx context.Context, client *http.Client, base string, bo
 	if err != nil {
 		return nil, err
 	}
+	if komaScansSeriesSlug(mangaURL) == "" {
+		return nil, errors.New("KOMA Scans manga URL does not contain a series slug")
+	}
 	firstDoc, err := fetchHTML(ctx, client, mangaURL, mangaURL)
 	if err != nil {
 		return nil, err
@@ -64,13 +67,13 @@ func komaScansChapters(ctx context.Context, client *http.Client, base string, bo
 			if parseErr != nil {
 				return
 			}
-			if strings.EqualFold(attribute(node, "data-koma-chapter-navigation"), "document") && strings.Contains(parsedChapterURL.Path, "/read/") {
+			if strings.EqualFold(attribute(node, "data-koma-chapter-navigation"), "document") && komaScansResourceBelongsToSeries(mangaURL, chapterURL, "read") {
 				chapters = append(chapters, Chapter{
 					ID: chapterURL, Title: komaScansChapterTitle(chapterURL), Language: "en",
 				})
 				return
 			}
-			if !strings.Contains(parsedChapterURL.Path, "/series/") {
+			if !komaScansResourceBelongsToSeries(mangaURL, chapterURL, "series") {
 				return
 			}
 			if nextPage, parseErr := strconv.Atoi(parsedChapterURL.Query().Get("chapters")); parseErr == nil && nextPage > 1 && nextPage <= 20 {
@@ -88,6 +91,46 @@ func komaScansChapters(ctx context.Context, client *http.Client, base string, bo
 	title, tags := mangaMetadataFromHTML(firstDoc, bookmark.Title)
 	attachMangaMetadata(chapters, title, tags)
 	return chapters, nil
+}
+
+func komaScansSeriesSlug(mangaURL string) string {
+	parsed, err := url.Parse(mangaURL)
+	if err != nil {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	for index := 0; index+1 < len(parts); index++ {
+		if parts[index] == "series" {
+			return parts[index+1]
+		}
+	}
+	return ""
+}
+
+func komaScansResourceBelongsToSeries(mangaURL, resourceURL, section string) bool {
+	manga, err := url.Parse(mangaURL)
+	if err != nil {
+		return false
+	}
+	resource, err := url.Parse(resourceURL)
+	if err != nil || normalizeSourceHost(resource.Hostname()) != normalizeSourceHost(manga.Hostname()) {
+		return false
+	}
+	seriesSlug := komaScansSeriesSlug(mangaURL)
+	if seriesSlug == "" {
+		return false
+	}
+	parts := strings.Split(strings.Trim(resource.Path, "/"), "/")
+	for index := 0; index+1 < len(parts); index++ {
+		if parts[index] != section || !strings.EqualFold(parts[index+1], seriesSlug) {
+			continue
+		}
+		if section == "read" && index+2 >= len(parts) {
+			return false
+		}
+		return true
+	}
+	return false
 }
 
 func komaScansChapterListURL(mangaURL string, page int) string {
