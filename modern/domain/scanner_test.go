@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 )
@@ -44,6 +46,98 @@ type parallelQueueFixtureConnector struct {
 	imageURL string
 	started  chan<- string
 	release  <-chan struct{}
+}
+
+func TestChapterArchiveFilenameTruncatesLongTitlesWithoutCollisions(t *testing.T) {
+	longTitle := "Vol.12 Ch.0049 Sindrom Refeeding (id) [17a80ef5-b4f1-4db3-96bf-50f5c3c41911, 2ca8ffef-5401-40f2-acca-88ec09338973, 65f5cfb2-4809-42a5-941b-b16ec1b01416, 6e8f0800-5c10-4be1-b949-53b4edc93e24, 70dbd7c8-c70c-4ef0-a49d-96025f2e4ba7, 719f9844-0471-4f66-800a-6dfd5501cd05]"
+	if len(longTitle)+len(".cbz") <= 255 {
+		t.Fatalf("fixture title is %d bytes; want to reproduce a filesystem component over 255 bytes", len(longTitle)+len(".cbz"))
+	}
+
+	filename, err := chapterArchiveFilename(longTitle, ".cbz")
+	if err != nil {
+		t.Fatalf("chapterArchiveFilename() error = %v", err)
+	}
+	if len(filename) > maxChapterArchiveFilenameBytes {
+		t.Fatalf("filename is %d bytes, want at most %d", len(filename), maxChapterArchiveFilenameBytes)
+	}
+	if filepath.Ext(filename) != ".cbz" {
+		t.Fatalf("filename extension = %q, want .cbz", filepath.Ext(filename))
+	}
+	if !strings.HasPrefix(filename, "Vol.12 Ch.0049 Sindrom Refeeding (id)") {
+		t.Fatalf("filename lost its readable title prefix: %q", filename)
+	}
+	if !utf8.ValidString(filename) {
+		t.Fatalf("filename is not valid UTF-8: %q", filename)
+	}
+	if repeated, err := chapterArchiveFilename(longTitle, ".cbz"); err != nil || repeated != filename {
+		t.Fatalf("filename is not stable: %q, %v; first was %q", repeated, err, filename)
+	}
+	otherTitle := strings.Replace(longTitle, "Sindrom Refeeding", "Sindrom Refeeding Extra", 1)
+	other, err := chapterArchiveFilename(otherTitle, ".cbz")
+	if err != nil || other == filename {
+		t.Fatalf("different long titles collide: %q, %v", other, err)
+	}
+	unicodeFilename, err := chapterArchiveFilename(strings.Repeat("章", 100), ".cbz")
+	if err != nil || !utf8.ValidString(unicodeFilename) || len(unicodeFilename) > maxChapterArchiveFilenameBytes {
+		t.Fatalf("Unicode filename = %q, %v; want valid UTF-8 within %d bytes", unicodeFilename, err, maxChapterArchiveFilenameBytes)
+	}
+	short, err := chapterArchiveFilename("Chapter 1", ".cbz")
+	if err != nil || short != "Chapter 1.cbz" {
+		t.Fatalf("short filename = %q, %v; want original title plus extension", short, err)
+	}
+}
+
+func TestScannerDownloadsChapterWithLongTitleUsingBoundedFilename(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "long-chapter-title", Title: "Koudo ni Hattatsu Shita Igaku wa Mahou to Kubetsu ga Tsukanai"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	chapter := Chapter{
+		ID:       "953511f3-4a4c-4369-95dd-76997bc9fa1f",
+		Title:    "Vol.12 Ch.0049 Sindrom Refeeding (id) [17a80ef5-b4f1-4db3-96bf-50f5c3c41911, 2ca8ffef-5401-40f2-acca-88ec09338973, 65f5cfb2-4809-42a5-941b-b16ec1b01416, 6e8f0800-5c10-4be1-b949-53b4edc93e24, 70dbd7c8-c70c-4ef0-a49d-96025f2e4ba7, 719f9844-0471-4f66-800a-6dfd5501cd05]",
+		Language: "id",
+	}
+	pageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("fixture page"))
+	}))
+	defer pageServer.Close()
+
+	downloadDir := filepath.Join(root, "downloads")
+	scanner := NewScanner(store, downloadDir, false, ".cbz")
+	connector := fixtureConnector{pageURL: pageServer.URL}
+	titleKey := ChapterTitleKey(chapter.Title, chapter.Language)
+	if err := scanner.downloadChapter(ctx, connector, bookmark, chapter, titleKey); err != nil {
+		t.Fatalf("downloadChapter() = %v; want the long title archived successfully", err)
+	}
+
+	directory := filepath.Join(downloadDir, bookmark.Title)
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("archive directory has %d entries, want one: %+v", len(entries), entries)
+	}
+	if len(entries[0].Name()) > maxChapterArchiveFilenameBytes {
+		t.Fatalf("archive filename is %d bytes, want at most %d", len(entries[0].Name()), maxChapterArchiveFilenameBytes)
+	}
+	archivePath := filepath.Join(directory, entries[0].Name())
+	if pageCount, err := CountCBZPages(archivePath); err != nil || pageCount != 1 {
+		t.Fatalf("CountCBZPages() = %d, %v; want one archived page", pageCount, err)
+	}
+	downloaded, err := store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+	if err != nil || downloaded.Path != archivePath || downloaded.PageCount != 1 {
+		t.Fatalf("downloaded chapter = %+v, %v; want the bounded archive path with one page", downloaded, err)
+	}
 }
 
 func (c parallelQueueFixtureConnector) ID() string { return c.id }

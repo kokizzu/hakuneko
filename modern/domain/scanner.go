@@ -5,7 +5,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +23,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 )
@@ -1280,7 +1283,10 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 	if chapterName == "" {
 		chapterName = "Chapter " + chapter.ID
 	}
-	fileName := chapterName + s.chapterFormat
+	fileName, err := chapterArchiveFilename(chapterName, s.chapterFormat)
+	if err != nil {
+		return fmt.Errorf("build chapter archive filename: %w", err)
+	}
 	output := filepath.Join(directory, fileName)
 	absoluteOutput, err := filepath.Abs(output)
 	if err != nil {
@@ -1450,6 +1456,47 @@ func safeComponent(value string) string {
 		output.WriteRune(char)
 	}
 	return strings.TrimRight(strings.TrimSpace(output.String()), ". ")
+}
+
+const maxChapterArchiveFilenameBytes = 240
+
+func chapterArchiveFilename(chapterTitle, chapterFormat string) (string, error) {
+	name := safeComponent(chapterTitle)
+	if name == "" {
+		name = "Chapter"
+	}
+	if len(chapterFormat) >= maxChapterArchiveFilenameBytes {
+		return "", fmt.Errorf("archive extension is %d bytes; filename budget is %d", len(chapterFormat), maxChapterArchiveFilenameBytes)
+	}
+	nameBudget := maxChapterArchiveFilenameBytes - len(chapterFormat)
+	if len(name) > nameBudget {
+		checksum := sha256.Sum256([]byte(name))
+		suffix := " [" + hex.EncodeToString(checksum[:8]) + "]"
+		prefixBudget := nameBudget - len(suffix)
+		if prefixBudget <= 0 {
+			return "", fmt.Errorf("archive extension leaves no room for a chapter title")
+		}
+		prefix := strings.TrimRight(truncateUTF8Bytes(name, prefixBudget), ". ")
+		if prefix == "" {
+			prefix = "C"
+		}
+		name = prefix + suffix
+	}
+	return name + chapterFormat, nil
+}
+
+func truncateUTF8Bytes(value string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(value) <= maxBytes {
+		return value
+	}
+	end := maxBytes
+	for end > 0 && !utf8.ValidString(value[:end]) {
+		end--
+	}
+	return value[:end]
 }
 
 func pathExists(path string) bool {
