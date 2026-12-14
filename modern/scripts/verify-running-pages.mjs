@@ -243,6 +243,35 @@ try {
       assert.ok(preview.maxImageHeight <= preview.viewportHeight * 0.8 + 1, `hover preview respects the 80vh height cap: ${JSON.stringify(preview)}`);
       assert.ok(preview.maxImageHeight >= preview.viewportHeight * 0.79, `hover preview uses approximately 80vh: ${JSON.stringify(preview)}`);
       process.stdout.write(`bookmarks cover: ${thumbnail.width}×${thumbnail.height} row thumbnail; ${preview.width}×${preview.height} hover preview\n`);
+
+      const replacementBookmark = await evaluate(`fetch('/api/bookmarks?page=1&limit=2&sort=title&direction=asc').then((response) => response.json()).then((result) => result.items?.[1] ? { connector: result.items[1].connector, mangaId: result.items[1].mangaId } : null)`);
+      if (replacementBookmark) {
+        await evaluate(`(() => {
+          const input = document.querySelector('input[placeholder="Search title or ID"]');
+          input.value = ${JSON.stringify(replacementBookmark.mangaId)};
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        const replacementCover = await waitUntil(
+          () => evaluate(`(() => {
+            const cover = document.querySelector('.bookmarkTable tbody tr .coverThumbnail');
+            if (!cover) return null;
+            const coverURL = new URL(cover.getAttribute('data-cover-src'), location.href);
+            const image = cover.querySelector('img');
+            return {
+              connector: coverURL.searchParams.get('connector'),
+              mangaId: coverURL.searchParams.get('mangaId'),
+              imageSource: image?.getAttribute('src') || '',
+              imageKey: image?.dataset.coverSrc || '',
+              missing: Boolean(cover.querySelector('.coverMissing')),
+            };
+          })()`),
+          (value) => value?.connector === replacementBookmark.connector && value?.mangaId === replacementBookmark.mangaId,
+          'cover identity after bookmark search changes',
+        );
+        const expectedCoverURL = `/api/manga/cover?${new URLSearchParams({ connector: replacementBookmark.connector, mangaId: replacementBookmark.mangaId, v: '2' })}`;
+        assert.equal(replacementCover.imageSource, replacementCover.missing ? '' : expectedCoverURL, 'a replacement bookmark never retains the previous row image URL');
+        assert.equal(replacementCover.imageKey, replacementCover.missing ? '' : expectedCoverURL, 'load/error events are scoped to the replacement cover URL');
+      }
     }
     if (page.label === 'reader' && readerURL) {
       const readerData = await evaluate(`(async () => {

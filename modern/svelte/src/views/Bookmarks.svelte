@@ -73,6 +73,10 @@
     return cause.name === 'AbortError' ? `${label} request timed out after 10 seconds.` : cause.message || String(cause);
   }
 
+  function bookmarkKey(row) {
+    return `${row.connector}\u0000${row.mangaId}`;
+  }
+
   function mangaRatingDetails(row) {
     return [
       row.ratingMatchedTitle,
@@ -731,7 +735,7 @@
           <th>Actions</th>
         </tr></thead>
         <tbody>
-          {#each rows as row}
+          {#each rows as row (bookmarkKey(row))}
             <tr>
               <td class="titleCell">
                 <div class="bookmarkTitleWithCover">
@@ -775,7 +779,7 @@
     </div>
     {:else}
       <div class="bookmarkCoverGrid">
-        {#each rows as row}
+        {#each rows as row (bookmarkKey(row))}
           <article class="bookmarkCoverCard">
             <CoverThumbnail size="card" connector={row.connector} mangaId={row.mangaId} title={row.title} href={mangaURL(row)} />
             <div class="bookmarkCoverInfo">

@@ -41,6 +41,17 @@
   function hidePreview() {
     hovering = false;
   }
+
+  function handleImageLoad(event) {
+    if (event.currentTarget.dataset.coverSrc !== imageURL) return;
+    loaded = true;
+  }
+
+  function handleImageError(event) {
+    if (event.currentTarget.dataset.coverSrc !== imageURL) return;
+    failed = true;
+    hovering = false;
+  }
 </script>
 
 <svelte:element
@@ -62,7 +73,9 @@
   {#if failed}
     <span class="coverMissing" aria-hidden="true">▧</span>
   {:else}
-    <img src={imageURL} alt="" loading="lazy" decoding="async" on:load={() => { loaded = true; }} on:error={() => { failed = true; hovering = false; }} />
+    {#key imageURL}
+      <img data-cover-src={imageURL} src={imageURL} alt="" loading="lazy" decoding="async" on:load={handleImageLoad} on:error={handleImageError} />
+    {/key}
   {/if}
   {#if loaded && hovering && !failed}
     <span class="coverHoverPreview" style={previewStyle} aria-hidden="true"><img src={imageURL} alt="" /></span>
