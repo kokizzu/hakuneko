@@ -1,6 +1,6 @@
 <script>
   import { onMount, tick } from 'svelte';
-  import { chapterNeighborsDescending, loadReaderPreferences, nextReaderPageGroup, readerChapterBoundaryTarget, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
+  import { chapterNeighborsDescending, chapterPositionDescending, loadReaderPreferences, nextReaderPageGroup, readerChapterBoundaryTarget, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
 
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
@@ -28,6 +28,7 @@
   let viewportHeight = window.innerHeight;
   let previousChapter = null;
   let nextChapter = null;
+  let chapterPosition = null;
   let error = '';
   let progressError = '';
   let pageError = '';
@@ -398,9 +399,11 @@
       const response = await fetch(`/api/manga/chapters?${query}`);
       if (!response.ok) return;
       const result = await response.json();
-      const neighbors = chapterNeighborsDescending(result.chapters || [], chapterId, titleKey);
+      const chapters = result.chapters || [];
+      const neighbors = chapterNeighborsDescending(chapters, chapterId, titleKey);
       previousChapter = neighbors.previousChapter;
       nextChapter = neighbors.nextChapter;
+      chapterPosition = chapterPositionDescending(chapters, chapterId, titleKey);
     } catch {
       // The chapter remains readable even if the source list is temporarily unavailable.
     }
@@ -665,9 +668,11 @@
       <div class="readerControls readerChapterControls">
         {#if isRightToLeft}
           <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter, 1))} disabled={!nextChapter}>Next chapter</button>
+          {#if chapterPosition}<span class="readerChapterPosition" aria-label={`Chapter ${chapterPosition.position} of ${chapterPosition.total}`} title={`Chapter ${chapterPosition.position} of ${chapterPosition.total}`}>{chapterPosition.position}/{chapterPosition.total}</span>{/if}
           <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter, 'last'))} disabled={!previousChapter}>Previous chapter</button>
         {:else}
           <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter, 'last'))} disabled={!previousChapter}>Previous chapter</button>
+          {#if chapterPosition}<span class="readerChapterPosition" aria-label={`Chapter ${chapterPosition.position} of ${chapterPosition.total}`} title={`Chapter ${chapterPosition.position} of ${chapterPosition.total}`}>{chapterPosition.position}/{chapterPosition.total}</span>{/if}
           <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter, 1))} disabled={!nextChapter}>Next chapter</button>
         {/if}
       </div>

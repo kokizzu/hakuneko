@@ -347,6 +347,7 @@ td code { color: #8391a2; font-size: 10px; }
 .readerShell .readerControls .quietButton { flex: 0 0 auto; font-size: 0.78rem; padding: 0.2rem 0.48rem; }
 .readerShell .readerToolbar .quietButton, .readerShell .readerLayoutControl select { box-sizing: border-box; height: 28px; line-height: 1; min-height: 28px; }
 .readerShell .readerChapterControls { flex: 0 0 auto; }
+.readerShell .readerChapterPosition { align-items: center; color: var(--muted); display: inline-flex; flex: 0 0 auto; font-size: 0.76rem; justify-content: center; min-width: 2.4rem; }
 .readerShell .readerPageControls { justify-content: flex-start; min-width: 100%; }
 .readerShell .readerControlValue { color: var(--muted); font-size: 0.78rem; min-width: 2.5rem; text-align: center; }
 .readerShell .readerPagePosition { align-items: center; color: var(--muted); display: inline-flex; font-size: 0.76rem; min-width: 8.5rem; }

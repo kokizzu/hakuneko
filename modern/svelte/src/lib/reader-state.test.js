@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadReaderPreferences, nextReaderPageGroup, normalizeReaderPreferences, readerChapterBoundaryTarget, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from './reader-state.js';
+import { chapterPositionDescending, loadReaderPreferences, nextReaderPageGroup, normalizeReaderPreferences, readerChapterBoundaryTarget, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from './reader-state.js';
 
 test('reader headings put the manga title before the chapter title', () => {
   assert.equal(readerHeading('Manga Alpha', 'Oneshot'), 'Manga Alpha | Oneshot');
@@ -76,4 +76,12 @@ test('page-boundary navigation selects the adjacent chapter and correct landing 
   assert.deepEqual(readerChapterBoundaryTarget(neighbors, -1), { chapter: chapters[0], page: 'last' }, 'previous at page 1 opens the previous chapter at its last page');
   assert.equal(readerChapterBoundaryTarget({ previousChapter: null, nextChapter: chapters[2] }, -1), null, 'previous at the first chapter stays in place');
   assert.equal(readerChapterBoundaryTarget({ previousChapter: chapters[0], nextChapter: null }, 1), null, 'next at the last chapter stays in place');
+});
+
+test('reader chapter position follows the numerically sorted descending chapter list', () => {
+  const chapters = ['Chapter 0', 'Chapter 1', 'Chapter 10', 'Chapter 11', 'Chapter 2', 'Chapter 20']
+    .map((title) => ({ id: title, title, titleKey: `${title.toLowerCase()} lang en` }));
+  assert.deepEqual(chapterPositionDescending(chapters, 'Chapter 2'), { position: 4, total: 6 });
+  assert.deepEqual(chapterPositionDescending(chapters, '', 'chapter 10 lang en'), { position: 3, total: 6 });
+  assert.equal(chapterPositionDescending(chapters, 'missing'), null);
 });

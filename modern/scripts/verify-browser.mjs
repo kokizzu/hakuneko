@@ -7,10 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readBookmarkViewState, saveBookmarkViewState } from '../svelte/src/lib/bookmark-state.js';
-import { chapterNeighborsDescending, loadReaderPreferences, resolveReaderLayout, saveReaderPreferences, sortChapters } from '../svelte/src/lib/reader-state.js';
+import { chapterNeighborsDescending, chapterPositionDescending, loadReaderPreferences, resolveReaderLayout, saveReaderPreferences, sortChapters } from '../svelte/src/lib/reader-state.js';
 
 const numericChapters = ['Chapter 0', 'Chapter 1', 'Chapter 10', 'Chapter 11', 'Chapter 2', 'Chapter 20'].map((title) => ({ id: title, title }));
 assert.deepEqual(sortChapters(numericChapters, 'ascending').map((chapter) => chapter.title), ['Chapter 0', 'Chapter 1', 'Chapter 2', 'Chapter 10', 'Chapter 11', 'Chapter 20']);
+assert.deepEqual(chapterPositionDescending(numericChapters, 'Chapter 2'), { position: 4, total: 6 }, 'the chapter index follows numeric descending order');
 assert.deepEqual(chapterNeighborsDescending(numericChapters, 'Chapter 10').previousChapter?.title, 'Chapter 2', 'previous chapter moves older from descending order');
 assert.deepEqual(chapterNeighborsDescending(numericChapters, 'Chapter 10').nextChapter?.title, 'Chapter 11', 'next chapter moves newer from descending order');
 const readerPreferenceStorage = { value: null, getItem() { return this.value; }, setItem(_key, value) { this.value = value; } };
@@ -1847,9 +1848,15 @@ try {
       await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'double-rtl', waitForAnimation: false }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=navigation-fixture-2&page=3` });
       await waitForBody(browserSession, (body) => body.includes('Navigation Fixture Chapter 2') && body.includes('Page 3 of 3'), 'RTL chapter-boundary fixture at final page');
-      await waitForBrowserValue(browserSession, 'document.querySelectorAll(".readerChapterControls button").length === 2 && !document.querySelector(".readerPageControls button:first-child")?.disabled', (ready) => ready, 'RTL chapter neighbors');
-      const rtlChapterPositions = await browserSession.evaluate(`(() => Object.fromEntries([...document.querySelectorAll('.readerChapterControls button')].map((button) => [button.textContent.trim(), button.getBoundingClientRect().left])))()`);
-      assert.ok(rtlChapterPositions['Next chapter'] < rtlChapterPositions['Previous chapter'], `RTL chapter controls mirror the page controls (${JSON.stringify(rtlChapterPositions)})`);
+      await waitForBrowserValue(browserSession, 'document.querySelectorAll(".readerChapterControls button").length === 2 && document.querySelector(".readerChapterPosition")?.textContent.trim() === "2/7" && !document.querySelector(".readerPageControls button:first-child")?.disabled', (ready) => ready, 'RTL chapter neighbors and position');
+      const rtlChapterPositions = await browserSession.evaluate(`(() => ({
+        buttons: Object.fromEntries([...document.querySelectorAll('.readerChapterControls button')].map((button) => [button.textContent.trim(), button.getBoundingClientRect().left])),
+        index: document.querySelector('.readerChapterPosition')?.getBoundingClientRect().toJSON(),
+        label: document.querySelector('.readerChapterPosition')?.getAttribute('aria-label'),
+      }))()`);
+      assert.ok(rtlChapterPositions.buttons['Next chapter'] < rtlChapterPositions.buttons['Previous chapter'], `RTL chapter controls mirror the page controls (${JSON.stringify(rtlChapterPositions)})`);
+      assert.equal(rtlChapterPositions.label, 'Chapter 2 of 7', 'RTL chapter index exposes a descriptive accessible label');
+      assert.ok(rtlChapterPositions.buttons['Next chapter'] < rtlChapterPositions.index.left && rtlChapterPositions.index.right < rtlChapterPositions.buttons['Previous chapter'], `RTL chapter index sits between the chapter buttons (${JSON.stringify(rtlChapterPositions)})`);
       await browserSession.command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37 });
       await browserSession.command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37 });
       await waitForBody(browserSession, (body) => body.includes('Navigation Fixture Chapter 3') && body.includes('Pages 1–2 of 3'), 'RTL next-page shortcut crosses to the next chapter first page');
@@ -1857,9 +1864,13 @@ try {
       await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'double-ltr', waitForAnimation: false }))`);
       await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=navigation-fixture-3&page=1` });
       await waitForBody(browserSession, (body) => body.includes('Navigation Fixture Chapter 3') && body.includes('Pages 1–2 of 3'), 'LTR chapter-boundary fixture at first page');
-      await waitForBrowserValue(browserSession, 'document.querySelectorAll(".readerChapterControls button").length === 2', (ready) => ready, 'LTR chapter neighbors');
-      const ltrChapterPositions = await browserSession.evaluate(`(() => Object.fromEntries([...document.querySelectorAll('.readerChapterControls button')].map((button) => [button.textContent.trim(), button.getBoundingClientRect().left])))()`);
-      assert.ok(ltrChapterPositions['Previous chapter'] < ltrChapterPositions['Next chapter'], `LTR chapter controls keep previous then next positions (${JSON.stringify(ltrChapterPositions)})`);
+      await waitForBrowserValue(browserSession, 'document.querySelectorAll(".readerChapterControls button").length === 2 && document.querySelector(".readerChapterPosition")?.textContent.trim() === "1/7"', (ready) => ready, 'LTR chapter neighbors and position');
+      const ltrChapterPositions = await browserSession.evaluate(`(() => ({
+        buttons: Object.fromEntries([...document.querySelectorAll('.readerChapterControls button')].map((button) => [button.textContent.trim(), button.getBoundingClientRect().left])),
+        index: document.querySelector('.readerChapterPosition')?.getBoundingClientRect().toJSON(),
+      }))()`);
+      assert.ok(ltrChapterPositions.buttons['Previous chapter'] < ltrChapterPositions.buttons['Next chapter'], `LTR chapter controls keep previous then next positions (${JSON.stringify(ltrChapterPositions)})`);
+      assert.ok(ltrChapterPositions.buttons['Previous chapter'] < ltrChapterPositions.index.left && ltrChapterPositions.index.right < ltrChapterPositions.buttons['Next chapter'], `LTR chapter index sits between the chapter buttons (${JSON.stringify(ltrChapterPositions)})`);
       await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Previous page')).click()`);
       await waitForBody(browserSession, (body) => body.includes('Navigation Fixture Chapter 2') && body.includes('Page 3 of 3'), 'previous-page button crosses to the previous chapter last page');
 

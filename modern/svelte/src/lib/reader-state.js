@@ -19,9 +19,20 @@ export function sortChapters(chapters, order = 'descending') {
   return order === 'descending' ? sorted.reverse() : sorted;
 }
 
-export function chapterNeighborsDescending(chapters, chapterId, titleKey) {
+function orderedChapterPosition(chapters, chapterId, titleKey) {
   const ordered = sortChapters(chapters, 'descending');
   const current = ordered.findIndex((chapter) => (chapterId && chapter.id === chapterId) || (titleKey && chapter.titleKey === titleKey));
+  return { ordered, current };
+}
+
+export function chapterPositionDescending(chapters, chapterId, titleKey) {
+  const { ordered, current } = orderedChapterPosition(chapters, chapterId, titleKey);
+  if (current < 0) return null;
+  return { position: current + 1, total: ordered.length };
+}
+
+export function chapterNeighborsDescending(chapters, chapterId, titleKey) {
+  const { ordered, current } = orderedChapterPosition(chapters, chapterId, titleKey);
   if (current < 0) return { previousChapter: null, nextChapter: null };
   return {
     previousChapter: ordered[current + 1] || null,
