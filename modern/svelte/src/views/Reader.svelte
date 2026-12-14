@@ -1,6 +1,6 @@
 <script>
   import { onMount, tick } from 'svelte';
-  import { chapterNeighborsDescending, loadReaderPreferences, nextReaderPageGroup, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
+  import { chapterNeighborsDescending, loadReaderPreferences, nextReaderPageGroup, readerChapterBoundaryTarget, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
 
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
@@ -336,8 +336,11 @@
       pages = result.pages || [];
       livePreview = Boolean(result.live);
       pageAspectRatios = Array(pages.length).fill(0);
-      const requestedPage = Number(params.get('page') || 0);
-      if (requestedPage > 0) {
+      const requestedPageValue = params.get('page') || '';
+      const requestedPage = Number(requestedPageValue);
+      if (requestedPageValue === 'last') {
+        index = Math.max(0, pages.length - 1);
+      } else if (requestedPage > 0) {
         index = Math.min(requestedPage - 1, Math.max(0, pages.length - 1));
       } else {
         const progressQuery = new URLSearchParams({ connector, mangaId });
@@ -398,10 +401,12 @@
     }
   }
 
-  function chapterURL(chapter) {
+  function chapterURL(chapter, page = 0) {
     const query = new URLSearchParams({ connector, mangaId });
     if (chapter.downloaded && chapter.titleKey) query.set('titleKey', chapter.titleKey);
     else if (chapter.id) query.set('chapterId', chapter.id);
+    if (page === 'last') query.set('page', 'last');
+    else if (Number.isInteger(page) && page > 0) query.set('page', String(page));
     return `/reader.html?${query}`;
   }
 
@@ -412,7 +417,30 @@
     const currentUsesScroll = resolvedLayout === 'scroll';
     let target = nextReaderPageGroup(pageGroups, index, delta);
     if (target < 0 || target >= pages.length) return;
-    if (target === index) return;
+    if (target === index) {
+      const boundary = readerChapterBoundaryTarget({ previousChapter, nextChapter }, delta);
+      if (!boundary) return;
+      pageNavigationLoading = true;
+      pageError = '';
+      try {
+        clearTimeout(pageProgressTimer);
+        await progressSaveChain.catch(() => null);
+        const finalPage = delta > 0;
+        const progressPage = finalPage ? pages.length : index + 1;
+        if (finalPage ? !completionSaved : progressPage !== lastSavedPageNumber) {
+          const progress = await persistReadingProgress(progressPage, finalPage ? 'read' : 'started');
+          if (!progress) throw new Error(progressError || 'Could not save the current reading position.');
+          if (finalPage) completionSaved = progress.status === 'read';
+        }
+        lastQueuedPageNumber = progressPage;
+        window.location.assign(chapterURL(boundary.chapter, boundary.page));
+      } catch (cause) {
+        pageError = cause.message || String(cause);
+      } finally {
+        pageNavigationLoading = false;
+      }
+      return;
+    }
     let targetUsesScroll = false;
     pageNavigationLoading = true;
     pageError = '';
@@ -621,18 +649,23 @@
       <a class="quietButton actionLink" href={`/manga.html?${new URLSearchParams({ connector, mangaId })}`}>← Chapters</a>
       <div class="readerTitle"><strong title={fullDisplayTitle}>{displayTitle}</strong></div>
       <div class="readerControls readerChapterControls">
-        <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter))} disabled={!previousChapter}>Previous chapter</button>
-        <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter))} disabled={!nextChapter}>Next chapter</button>
+        {#if isRightToLeft}
+          <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter, 1))} disabled={!nextChapter}>Next chapter</button>
+          <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter, 'last'))} disabled={!previousChapter}>Previous chapter</button>
+        {:else}
+          <button class="quietButton" on:click={() => window.location.assign(chapterURL(previousChapter, 'last'))} disabled={!previousChapter}>Previous chapter</button>
+          <button class="quietButton" on:click={() => window.location.assign(chapterURL(nextChapter, 1))} disabled={!nextChapter}>Next chapter</button>
+        {/if}
       </div>
     </div>
     <div class="readerToolbarSecondary">
       <div class="readerControls readerPageControls">
         {#if isRightToLeft}
-          <button class="quietButton" on:click={() => step(1)} disabled={pageNavigationLoading || nextPageIndex === index}>Next page</button>
-          <button class="quietButton" on:click={() => step(-1)} disabled={pageNavigationLoading || previousPageIndex === index}>Previous page</button>
+          <button class="quietButton" on:click={() => step(1)} disabled={pageNavigationLoading || (nextPageIndex === index && !nextChapter)}>Next page</button>
+          <button class="quietButton" on:click={() => step(-1)} disabled={pageNavigationLoading || (previousPageIndex === index && !previousChapter)}>Previous page</button>
         {:else}
-          <button class="quietButton" on:click={() => step(-1)} disabled={pageNavigationLoading || previousPageIndex === index}>Previous page</button>
-          <button class="quietButton" on:click={() => step(1)} disabled={pageNavigationLoading || nextPageIndex === index}>Next page</button>
+          <button class="quietButton" on:click={() => step(-1)} disabled={pageNavigationLoading || (previousPageIndex === index && !previousChapter)}>Previous page</button>
+          <button class="quietButton" on:click={() => step(1)} disabled={pageNavigationLoading || (nextPageIndex === index && !nextChapter)}>Next page</button>
         {/if}
         <span class="readerPagePosition">{pages.length ? `${isDouble && visiblePageEnd - activeGroup[0] > 1 ? `Pages ${activeGroup[0] + 1}–${visiblePageEnd}` : `Page ${activeGroup[0] + 1}`} of ${pages.length}${livePreview ? ' · live preview' : ''}` : 'Downloaded CBZ'}</span>
         <button class="quietButton" aria-label="Decrease page size" on:click={() => adjustPageWidth(-10)}>−</button>

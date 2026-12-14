@@ -29,6 +29,12 @@ export function chapterNeighborsDescending(chapters, chapterId, titleKey) {
   };
 }
 
+export function readerChapterBoundaryTarget(neighbors, direction) {
+  const chapter = direction > 0 ? neighbors?.nextChapter : neighbors?.previousChapter;
+  if (!chapter) return null;
+  return { chapter, page: direction > 0 ? 1 : 'last' };
+}
+
 export function normalizeReaderPreferences(value = {}) {
   const width = Number(value.pageWidth);
   const gap = Number(value.pageGap);

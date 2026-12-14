@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadReaderPreferences, nextReaderPageGroup, normalizeReaderPreferences, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from './reader-state.js';
+import { loadReaderPreferences, nextReaderPageGroup, normalizeReaderPreferences, readerChapterBoundaryTarget, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from './reader-state.js';
 
 test('reader headings put the manga title before the chapter title', () => {
   assert.equal(readerHeading('Manga Alpha', 'Oneshot'), 'Manga Alpha | Oneshot');
@@ -67,4 +67,13 @@ test('double-page groups do not start from an arbitrary resumed page', () => {
   assert.deepEqual(readerPageGroup(groups, 5), [4, 5]);
   assert.equal(nextReaderPageGroup(groups, 5, 1), 5);
   assert.equal(nextReaderPageGroup(groups, 5, -1), 2);
+});
+
+test('page-boundary navigation selects the adjacent chapter and correct landing page', () => {
+  const chapters = ['Chapter 1', 'Chapter 2', 'Chapter 3'].map((title) => ({ id: title, title }));
+  const neighbors = { previousChapter: chapters[0], nextChapter: chapters[2] };
+  assert.deepEqual(readerChapterBoundaryTarget(neighbors, 1), { chapter: chapters[2], page: 1 }, 'next at the final page opens the next chapter at page 1');
+  assert.deepEqual(readerChapterBoundaryTarget(neighbors, -1), { chapter: chapters[0], page: 'last' }, 'previous at page 1 opens the previous chapter at its last page');
+  assert.equal(readerChapterBoundaryTarget({ previousChapter: null, nextChapter: chapters[2] }, -1), null, 'previous at the first chapter stays in place');
+  assert.equal(readerChapterBoundaryTarget({ previousChapter: chapters[0], nextChapter: null }, 1), null, 'next at the last chapter stays in place');
 });

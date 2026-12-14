@@ -565,6 +565,16 @@ try {
           const response = await originalFetch(...args);
           if (requestURL.includes('/api/manga/chapters')) {
             const result = await response.clone().json();
+            const navigationFixtureChapters = location.search.includes('navigation-fixture-') ? [{
+              id: 'navigation-fixture-1', title: 'Navigation Fixture Chapter 1', language: 'en', titleKey: 'navigation fixture chapter 1 lang en',
+              downloaded: false, downloadable: true, queueState: '',
+            }, {
+              id: 'navigation-fixture-2', title: 'Navigation Fixture Chapter 2', language: 'en', titleKey: 'navigation fixture chapter 2 lang en',
+              downloaded: false, downloadable: true, queueState: '',
+            }, {
+              id: 'navigation-fixture-3', title: 'Navigation Fixture Chapter 3', language: 'en', titleKey: 'navigation fixture chapter 3 lang en',
+              downloaded: false, downloadable: true, queueState: '',
+            }] : [];
             const chapters = [...(result.chapters || []).map((chapter) => ({ ...chapter, pageCount: chapter.downloaded ? 42 : chapter.pageCount })), {
               id: 'chapter-2', title: 'Chapter 2', language: 'en', titleKey: 'chapter 2 lang en',
               downloaded: false, downloadable: false, queueState: 'queued',
@@ -574,7 +584,7 @@ try {
             }, {
               id: 'chapter-6', title: 'Chapter 6', language: 'id', titleKey: 'chapter 6 lang id',
               downloaded: false, downloadable: true, queueState: '',
-            }];
+            }, ...navigationFixtureChapters];
             const bookmark = {
               ...result.bookmark,
               title: 'The Adventurer Returns to Fulfill the Promise He Made to the Kingdom Years Ago',
@@ -584,6 +594,12 @@ try {
           }
           if (requestURL.includes('/api/reader/pages') && new URL(requestURL, location.origin).searchParams.get('chapterId')) {
             const chapterId = new URL(requestURL, location.origin).searchParams.get('chapterId');
+            if (chapterId.startsWith('navigation-fixture-')) {
+              const chapterNumber = chapterId.slice('navigation-fixture-'.length);
+              const svg = (index) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="720"><rect width="100%" height="100%" fill="hsl(' + (Number(chapterNumber) * 75 + index * 31) % 360 + ' 55% 45%)"/></svg>');
+              const pages = Array.from({ length: 3 }, (_, index) => ({ index, url: svg(index) }));
+              return new Response(JSON.stringify({ title: 'Navigation Fixture Chapter ' + chapterNumber, mangaTitle: 'Manga Alpha', titleKey: 'navigation fixture chapter ' + chapterNumber + ' lang en', live: true, pages }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+            }
             if (chapterId === 'spread-loop-fixture') {
               const svg = (index) => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="500" height="720"><rect width="100%" height="100%" fill="hsl(' + (index * 31 % 360) + ' 55% 45%)"/></svg>');
               const pages = Array.from({ length: 60 }, (_, pageIndex) => ({ index: pageIndex + (pageIndex >= 40 ? 7 : 0), pageIndex, url: svg(pageIndex) }));
@@ -1754,6 +1770,27 @@ try {
       assert.ok(shortSpreadFit.stageBottom <= shortSpreadFit.viewportHeight + 1, `short landscape spread stays in the viewport (${JSON.stringify(shortSpreadFit)})`);
       assert.ok(shortSpreadFit.stageScrollHeight <= shortSpreadFit.stageClientHeight + 1, `short landscape spread does not require vertical scrolling (${JSON.stringify(shortSpreadFit)})`);
       assert.ok(shortSpreadFit.imageBottoms.every((bottom) => bottom <= shortSpreadFit.stageBottom + 1), `short landscape pages fit below the toolbar (${JSON.stringify(shortSpreadFit)})`);
+
+      await browserSession.command('Emulation.setDeviceMetricsOverride', { width: 1880, height: 1080, deviceScaleFactor: 1, mobile: false });
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'double-rtl', waitForAnimation: false }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=navigation-fixture-2&page=3` });
+      await waitForBody(browserSession, (body) => body.includes('Navigation Fixture Chapter 2') && body.includes('Page 3 of 3'), 'RTL chapter-boundary fixture at final page');
+      await waitForBrowserValue(browserSession, 'document.querySelectorAll(".readerChapterControls button").length === 2 && !document.querySelector(".readerPageControls button:first-child")?.disabled', (ready) => ready, 'RTL chapter neighbors');
+      const rtlChapterPositions = await browserSession.evaluate(`(() => Object.fromEntries([...document.querySelectorAll('.readerChapterControls button')].map((button) => [button.textContent.trim(), button.getBoundingClientRect().left])))()`);
+      assert.ok(rtlChapterPositions['Next chapter'] < rtlChapterPositions['Previous chapter'], `RTL chapter controls mirror the page controls (${JSON.stringify(rtlChapterPositions)})`);
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37 });
+      await browserSession.command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowLeft', code: 'ArrowLeft', windowsVirtualKeyCode: 37, nativeVirtualKeyCode: 37 });
+      await waitForBody(browserSession, (body) => body.includes('Navigation Fixture Chapter 3') && body.includes('Pages 1–2 of 3'), 'RTL next-page shortcut crosses to the next chapter first page');
+
+      await browserSession.evaluate(`localStorage.setItem('hakuneko:reader-preferences:v1', JSON.stringify({ pageWidth: 92, pageGap: 8, layout: 'double-ltr', waitForAnimation: false }))`);
+      await browserSession.command('Page.navigate', { url: `${url}/reader.html?connector=fixture&mangaId=alpha&chapterId=navigation-fixture-3&page=1` });
+      await waitForBody(browserSession, (body) => body.includes('Navigation Fixture Chapter 3') && body.includes('Pages 1–2 of 3'), 'LTR chapter-boundary fixture at first page');
+      await waitForBrowserValue(browserSession, 'document.querySelectorAll(".readerChapterControls button").length === 2', (ready) => ready, 'LTR chapter neighbors');
+      const ltrChapterPositions = await browserSession.evaluate(`(() => Object.fromEntries([...document.querySelectorAll('.readerChapterControls button')].map((button) => [button.textContent.trim(), button.getBoundingClientRect().left])))()`);
+      assert.ok(ltrChapterPositions['Previous chapter'] < ltrChapterPositions['Next chapter'], `LTR chapter controls keep previous then next positions (${JSON.stringify(ltrChapterPositions)})`);
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.readerPageControls button')).find((button) => button.textContent.includes('Previous page')).click()`);
+      await waitForBody(browserSession, (body) => body.includes('Navigation Fixture Chapter 2') && body.includes('Page 3 of 3'), 'previous-page button crosses to the previous chapter last page');
+
       process.stdout.write(`${browser.name} headless overview, settings, queue search/retry, manga filters/batch queue, live preview, reader controls, and disk usage checks passed.\n`);
     } finally {
       browserSession.socket.close();
