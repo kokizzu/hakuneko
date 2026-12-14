@@ -65,6 +65,57 @@ func TestImportLegacyIsNormalizedAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestListBookmarksSearchesMultiwordTermsAcrossTags(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	bookmarks := []Bookmark{
+		{Connector: "fixture", MangaID: "title-match", Title: "A B title"},
+		{Connector: "fixture", MangaID: "tag-match", Title: "Tagged result", Tags: []string{"A", "B"}},
+		{Connector: "fixture", MangaID: "tag-substring-match", Title: "Tag substring result", Tags: []string{"Tag A", "B C"}},
+		{Connector: "fixture", MangaID: "long-title-match", Title: "A B C title"},
+		{Connector: "fixture", MangaID: "only-a", Title: "Only A tag", Tags: []string{"A"}},
+		{Connector: "fixture", MangaID: "only-b", Title: "Only B tag", Tags: []string{"B"}},
+	}
+	if added, err := store.AddBookmarks(ctx, bookmarks); err != nil || added != len(bookmarks) {
+		t.Fatalf("AddBookmarks() = %d, %v; want %d bookmarks", added, err, len(bookmarks))
+	}
+
+	items, total, err := store.ListBookmarks(ctx, "A B", "", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 4 || len(items) != 4 {
+		t.Fatalf("multiword search returned total=%d items=%+v; want title phrase and all query terms matched across tags", total, items)
+	}
+	got := map[string]bool{}
+	for _, item := range items {
+		got[item.MangaID] = true
+	}
+	if !got["title-match"] || !got["tag-match"] || !got["tag-substring-match"] || !got["long-title-match"] || got["only-a"] || got["only-b"] {
+		t.Fatalf("multiword search matches = %v; want the title substring, both tags, and matching tag substrings", got)
+	}
+
+	items, total, err = store.ListBookmarks(ctx, "A B C", "", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 2 || len(items) != 2 {
+		t.Fatalf("three-word search returned total=%d items=%+v; want title phrase and split tag substring matches", total, items)
+	}
+	got = map[string]bool{}
+	for _, item := range items {
+		got[item.MangaID] = true
+	}
+	if !got["long-title-match"] || !got["tag-substring-match"] {
+		t.Fatalf("three-word search matches = %v; want long-title-match and tag-substring-match", got)
+	}
+}
+
 func TestBookmarkLastDownloadedAtUsesNewestChapterFileTime(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))

@@ -151,6 +151,57 @@ func TestStatusBookmarkSearchAndScanRequest(t *testing.T) {
 	t.Fatal("background scan did not reach complete state")
 }
 
+func TestBookmarkSearchMatchesQueryWordsAcrossTagsAndTitlePhrases(t *testing.T) {
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmarks := []model.Bookmark{
+		{Connector: "fixture", MangaID: "title", Title: "A B title"},
+		{Connector: "fixture", MangaID: "tags", Title: "Tagged result", Tags: []string{"Tag A", "B C"}},
+		{Connector: "fixture", MangaID: "partial", Title: "Partial tag result", Tags: []string{"A"}},
+	}
+	if added, err := store.AddBookmarks(ctx, bookmarks); err != nil || added != len(bookmarks) {
+		t.Fatalf("AddBookmarks() = %d, %v; want %d bookmarks", added, err, len(bookmarks))
+	}
+	root := t.TempDir()
+	app := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, root, false, ".cbz"), root, filepath.Join(root, "library.sqlite"), root).App()
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/bookmarks?q=A%20B%20C", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("bookmark search status = %d", response.StatusCode)
+	}
+	defer response.Body.Close()
+	var result struct {
+		Items []model.Bookmark `json:"items"`
+		Total int              `json:"total"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 1 || len(result.Items) != 1 || result.Items[0].MangaID != "tags" {
+		t.Fatalf("three-word bookmark search = total %d, items %+v; want only the matching tag substrings", result.Total, result.Items)
+	}
+	response, err = app.Test(httptest.NewRequest(http.MethodGet, "/api/bookmarks?q=A%20B", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("title phrase search status = %d", response.StatusCode)
+	}
+	defer response.Body.Close()
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 2 {
+		t.Fatalf("two-word bookmark search total = %d, want title phrase and tag match", result.Total)
+	}
+}
+
 func TestDeletedTitleImportAndQueueShowDatedReadWarning(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))

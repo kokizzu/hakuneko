@@ -607,16 +607,27 @@ func (s *Store) ListBookmarks(ctx context.Context, query, connector string, limi
 		limit = 100
 	}
 	query = strings.TrimSpace(query)
-	where := `WHERE (? = '' OR b.connector = ?) AND (? = '' OR b.title LIKE ? COLLATE NOCASE OR b.manga_id LIKE ? COLLATE NOCASE OR b.tags_json LIKE ? COLLATE NOCASE)`
 	like := "%" + query + "%"
+	search := `b.title LIKE ? COLLATE NOCASE OR b.manga_id LIKE ? COLLATE NOCASE OR b.tags_json LIKE ? COLLATE NOCASE`
+	args := []any{connector, connector, query, like, like, like}
+	terms := strings.Fields(query)
+	if len(terms) > 1 {
+		termMatches := make([]string, 0, len(terms))
+		for _, term := range terms {
+			termMatches = append(termMatches, `EXISTS (SELECT 1 FROM json_each(b.tags_json) AS bookmark_tag WHERE bookmark_tag.type = 'text' AND bookmark_tag.value LIKE ? COLLATE NOCASE)`)
+			args = append(args, "%"+term+"%")
+		}
+		search += ` OR (` + strings.Join(termMatches, ` AND `) + `)`
+	}
+	where := `WHERE (? = '' OR b.connector = ?) AND (? = '' OR (` + search + `))`
 	var total int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM bookmarks b `+where, connector, connector, query, like, like, like).Scan(&total); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM bookmarks b `+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT b.connector,b.connector_name,b.manga_id,b.title,b.tags_json,b.imported_at,
 (SELECT MAX(d.downloaded_at) FROM downloaded_chapters d WHERE d.connector=b.connector AND d.manga_id=b.manga_id),
 COALESCE(p.chapter_title,''),COALESCE(p.chapter_id,''),COALESCE(p.title_key,''),COALESCE(p.status,''),p.updated_at,COALESCE(p.page_number,0)
-FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id `+where+` ORDER BY b.title COLLATE NOCASE,b.connector LIMIT ? OFFSET ?`, connector, connector, query, like, like, like, limit, offset)
+FROM bookmarks b LEFT JOIN reading_progress p ON p.connector=b.connector AND p.manga_id=b.manga_id `+where+` ORDER BY b.title COLLATE NOCASE,b.connector LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, err
 	}
