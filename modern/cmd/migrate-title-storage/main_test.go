@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
@@ -30,6 +31,39 @@ func TestBlockedReasonCategoryGroupsDynamicDetails(t *testing.T) {
 				t.Fatalf("blockedReasonCategory(%q) = %q; want %q", test.reason, got, test.want)
 			}
 		})
+	}
+}
+
+func TestRecordedFileMismatchReportsChangedIdentityFields(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "archive.cbz")
+	if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatal("fixture stat has no filesystem identity")
+	}
+	move := fileMove{
+		Device:     uint64(stat.Dev),
+		Inode:      stat.Ino,
+		Size:       info.Size(),
+		ModifiedNS: info.ModTime().UnixNano(),
+	}
+	if got := recordedFileMismatch(info, move); got != "" {
+		t.Fatalf("matching file identity mismatch = %q", got)
+	}
+
+	move.Inode++
+	got := recordedFileMismatch(info, move)
+	if !strings.Contains(got, "inode expected=") || !strings.Contains(got, "actual=") {
+		t.Fatalf("changed inode diagnostic = %q; want expected and actual inode", got)
+	}
+	if strings.Contains(got, "size expected=") || strings.Contains(got, "mtime_ns expected=") || strings.Contains(got, "device expected=") {
+		t.Fatalf("changed inode diagnostic reports unrelated fields: %q", got)
 	}
 }
 

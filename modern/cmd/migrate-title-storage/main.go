@@ -1204,8 +1204,13 @@ func verifyPlan(ctx context.Context, raw options) (migrationSummary, error) {
 			problems = append(problems, fmt.Sprintf("migration path escapes the configured root: %s", move.TargetPath))
 			continue
 		}
-		if !sameRecordedPath(move.TargetPath, move) {
-			problems = append(problems, fmt.Sprintf("target identity mismatch: %s", move.TargetPath))
+		targetInfo, err := os.Lstat(move.TargetPath)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("inspect target %s: %v", move.TargetPath, err))
+			continue
+		}
+		if mismatch := recordedFileMismatch(targetInfo, move); mismatch != "" {
+			problems = append(problems, fmt.Sprintf("target identity mismatch (%s): %s", mismatch, move.TargetPath))
 			continue
 		}
 		if move.SourcePath != move.TargetPath {
@@ -1654,12 +1659,36 @@ func listMoves(ctx context.Context, db *sql.DB) ([]fileMove, error) {
 	return moves, rows.Err()
 }
 
-func sameRecordedFile(info os.FileInfo, move fileMove) bool {
-	if info == nil || !info.Mode().IsRegular() || info.Size() != move.Size || info.ModTime().UnixNano() != move.ModifiedNS {
-		return false
+func recordedFileMismatch(info os.FileInfo, move fileMove) string {
+	if info == nil {
+		return "file information unavailable"
+	}
+	var mismatches []string
+	if !info.Mode().IsRegular() {
+		mismatches = append(mismatches, fmt.Sprintf("mode expected=regular actual=%s", info.Mode().Type()))
+	}
+	if actual := info.Size(); actual != move.Size {
+		mismatches = append(mismatches, fmt.Sprintf("size expected=%d actual=%d", move.Size, actual))
+	}
+	if actual := info.ModTime().UnixNano(); actual != move.ModifiedNS {
+		mismatches = append(mismatches, fmt.Sprintf("mtime_ns expected=%d actual=%d", move.ModifiedNS, actual))
 	}
 	stat, ok := info.Sys().(*syscall.Stat_t)
-	return ok && uint64(stat.Dev) == move.Device && stat.Ino == move.Inode
+	if !ok {
+		mismatches = append(mismatches, "filesystem identity unavailable")
+	} else {
+		if actual := uint64(stat.Dev); actual != move.Device {
+			mismatches = append(mismatches, fmt.Sprintf("device expected=%d actual=%d", move.Device, actual))
+		}
+		if actual := stat.Ino; actual != move.Inode {
+			mismatches = append(mismatches, fmt.Sprintf("inode expected=%d actual=%d", move.Inode, actual))
+		}
+	}
+	return strings.Join(mismatches, ", ")
+}
+
+func sameRecordedFile(info os.FileInfo, move fileMove) bool {
+	return recordedFileMismatch(info, move) == ""
 }
 
 func sameRecordedPath(path string, move fileMove) bool {
