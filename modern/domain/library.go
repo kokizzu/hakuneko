@@ -127,7 +127,7 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 				for _, child := range children {
 					if strings.EqualFold(child.Name(), "_variants") {
 						if sourceDir.canonical {
-							removed, err := l.removeVariantDirectoryMarker(ctx, bookmark, sourceDir.path, child.Name(), sourceDir.language, baseDir)
+							removed, err := l.removeVariantDirectoryMarker(ctx, bookmark, sourceDir.path, child.Name(), baseDir)
 							if err != nil {
 								return DownloadImportReport{}, err
 							}
@@ -217,7 +217,7 @@ func directoryEntryIsDir(entry os.DirEntry) (bool, error) {
 	return info.IsDir(), nil
 }
 
-func (l *Library) removeVariantDirectoryMarker(ctx context.Context, bookmark model.Bookmark, directory, markerName, language, root string) (bool, error) {
+func (l *Library) removeVariantDirectoryMarker(ctx context.Context, bookmark model.Bookmark, directory, markerName, root string) (bool, error) {
 	markerPath := filepath.Join(directory, markerName)
 	markerInfo, err := os.Stat(markerPath)
 	if errors.Is(err, os.ErrNotExist) {
@@ -229,22 +229,32 @@ func (l *Library) removeVariantDirectoryMarker(ctx context.Context, bookmark mod
 	if !markerInfo.IsDir() {
 		return false, nil
 	}
-	titleKey := ChapterTitleKey(markerName, language)
-	existing, err := l.store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
+	downloaded, err := l.store.ListDownloadedChapters(ctx, bookmark.Connector, bookmark.MangaID)
 	if err != nil {
 		return false, fmt.Errorf("inspect reserved variants directory marker for %s/%s: %w", bookmark.Connector, bookmark.MangaID, err)
 	}
-	storedPath := existing.Path
-	if !filepath.IsAbs(storedPath) {
-		storedPath = filepath.Join(root, storedPath)
+	markerPath = filepath.Clean(markerPath)
+	matches := make([]model.DownloadedChapter, 0, 1)
+	for _, existing := range downloaded {
+		if !strings.EqualFold(strings.TrimSpace(existing.Title), markerName) {
+			continue
+		}
+		storedPath := existing.Path
+		if !filepath.IsAbs(storedPath) {
+			storedPath = filepath.Join(root, storedPath)
+		}
+		if filepath.Clean(storedPath) == markerPath {
+			matches = append(matches, existing)
+		}
 	}
-	if filepath.Clean(storedPath) != filepath.Clean(filepath.Join(directory, markerName)) {
+	if len(matches) == 0 {
 		return false, nil
 	}
-	removed, err := l.store.ForgetDownloadedChapterMapping(ctx, bookmark.Connector, bookmark.MangaID, titleKey, existing.Path)
+	if len(matches) != 1 {
+		return false, fmt.Errorf("reserved variants directory %q has %d matching download mappings for %s/%s", markerPath, len(matches), bookmark.Connector, bookmark.MangaID)
+	}
+	existing := matches[0]
+	removed, err := l.store.ForgetDownloadedChapterMapping(ctx, bookmark.Connector, bookmark.MangaID, existing.TitleKey, existing.Path)
 	if err != nil {
 		return false, fmt.Errorf("remove reserved variants directory marker for %s/%s: %w", bookmark.Connector, bookmark.MangaID, err)
 	}

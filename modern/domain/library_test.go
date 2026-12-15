@@ -130,7 +130,7 @@ func TestExistingDownloadsImporterSkipsCanonicalVariantContainer(t *testing.T) {
 	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
 		Connector: bookmark.Connector,
 		MangaID:   bookmark.MangaID,
-		TitleKey:  ChapterTitleKey("_variants", "id"),
+		TitleKey:  ChapterTitleKey("_variants", "en"),
 		Title:     "_variants",
 		Path:      variantContainer,
 	}); err != nil {
