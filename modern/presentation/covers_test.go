@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -88,8 +87,8 @@ func TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest(t *testing.T) {
 	if contentType := response.Header.Get("Content-Type"); contentType != "image/jpeg" {
 		t.Fatalf("cover content type = %q; want image/jpeg", contentType)
 	}
-	if cacheControl := response.Header.Get("Cache-Control"); !strings.Contains(cacheControl, "no-cache") {
-		t.Fatalf("cover cache-control = %q; want browser revalidation", cacheControl)
+	if cacheControl := response.Header.Get("Cache-Control"); cacheControl != "private, max-age=86400" {
+		t.Fatalf("cover cache-control = %q; want a one-day private browser cache matching cover.jpg", cacheControl)
 	}
 	body, err := os.ReadFile(cachePath)
 	if err != nil {

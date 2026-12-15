@@ -169,6 +169,9 @@ try {
   for (const page of pages) {
     activePageLabel = page.label;
     completedPaths.clear();
+    if (page.label === 'bookmarks') {
+      await command('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false });
+    }
     await command('Page.navigate', { url: new URL(page.route, baseURL).toString() });
     let body;
     try {
@@ -212,7 +215,7 @@ try {
       assert.ok(bookmarkLink, 'bookmark table renders a row for cover-link verification');
       assert.equal(bookmarkLink.tag, 'A', 'bookmark table cover is a normal navigation link');
       assert.equal(bookmarkLink.href, bookmarkLink.titleHref, 'bookmark cover opens the same chapter list as its title link');
-      assert.equal(bookmarkLink.cacheVersion, '2', 'bookmark cover bypasses the old immutable browser cache');
+      assert.equal(bookmarkLink.cacheVersion, '3', 'bookmark cover uses the refreshed browser cache key');
       const thumbnail = await evaluate(`(() => {
         const cover = document.querySelector('.coverThumbnail--row');
         if (!cover) return null;
@@ -253,6 +256,57 @@ try {
       assert.ok(preview.maxImageHeight <= preview.viewportHeight * 0.8 + 1, `hover preview respects the 80vh height cap: ${JSON.stringify(preview)}`);
       assert.ok(preview.maxImageHeight >= preview.viewportHeight * 0.79, `hover preview uses approximately 80vh: ${JSON.stringify(preview)}`);
       process.stdout.write(`bookmarks cover: ${thumbnail.width}×${thumbnail.height} row thumbnail; ${preview.width}×${preview.height} hover preview\n`);
+      const coverCacheControl = await evaluate(`fetch(document.querySelector('.coverThumbnail--row').dataset.coverSrc).then((response) => response.headers.get('cache-control'))`);
+      assert.equal(coverCacheControl, 'private, max-age=86400', 'browser cover cache matches the persistent one-day cover.jpg cache');
+
+      await evaluate(`(() => {
+        const input = document.querySelector('input[placeholder="Search title or ID"]');
+        input.value = '';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('.coverViewToggle button:last-child')?.click();
+      })()`);
+      await evaluate(`document.querySelectorAll('.bookmarkCoverCard')[2]?.querySelector('.coverThumbnail')?.scrollIntoView({ block: 'center', inline: 'center' })`);
+      await waitUntil(
+        () => evaluate(`(() => {
+          const image = document.querySelectorAll('.bookmarkCoverCard')[2]?.querySelector('.coverThumbnail > img');
+          return Boolean(image?.complete && image.naturalWidth > 0);
+        })()`),
+        Boolean,
+        'third bookmark cover image load',
+        95000,
+      );
+      await evaluate(`(() => {
+        const cover = document.querySelectorAll('.bookmarkCoverCard')[2]?.querySelector('.coverThumbnail');
+        if (!cover) return;
+        cover.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, view: window }));
+        cover.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, view: window }));
+      })()`);
+      const thirdCoverHover = await waitUntil(
+        () => evaluate(`(() => {
+          const cover = document.querySelectorAll('.bookmarkCoverCard')[2]?.querySelector('.coverThumbnail');
+          const preview = cover?.querySelector('.coverHoverPreview');
+          if (!cover || !preview) return null;
+          const coverRect = cover.getBoundingClientRect();
+          const previewRect = preview.getBoundingClientRect();
+          return {
+            cover: { left: coverRect.left, right: coverRect.right, top: coverRect.top, width: coverRect.width, height: coverRect.height },
+            preview: { left: previewRect.left, right: previewRect.right, top: previewRect.top, width: previewRect.width, height: previewRect.height },
+            viewport: { width: window.innerWidth, height: window.innerHeight },
+          };
+        })()`),
+        Boolean,
+        'third bookmark cover hover preview',
+      );
+      const adjacentGap = thirdCoverHover.preview.right <= thirdCoverHover.cover.left
+        ? thirdCoverHover.cover.left - thirdCoverHover.preview.right
+        : thirdCoverHover.preview.left >= thirdCoverHover.cover.right
+          ? thirdCoverHover.preview.left - thirdCoverHover.cover.right
+          : Number.POSITIVE_INFINITY;
+      assert.ok(thirdCoverHover.preview.left >= 8, `third cover preview stays inside the left viewport edge: ${JSON.stringify(thirdCoverHover)}`);
+      assert.ok(thirdCoverHover.preview.right <= thirdCoverHover.viewport.width - 8, `third cover preview stays inside the right viewport edge: ${JSON.stringify(thirdCoverHover)}`);
+      assert.ok(adjacentGap >= 0 && adjacentGap <= 24, `third cover preview stays beside its thumbnail: ${JSON.stringify({ adjacentGap, ...thirdCoverHover })}`);
+      process.stdout.write(`bookmarks covers view: third cover preview stays adjacent (${Math.round(adjacentGap)}px gap)\n`);
+      await evaluate(`document.querySelector('.coverViewToggle button[aria-pressed="false"]')?.click()`);
 
       const replacementBookmark = await evaluate(`fetch('/api/bookmarks?q=139236&limit=5&page=1').then((response) => response.json()).then((result) => result.items?.find((item) => item.mangaId === 'https://nhentai.net/g/139236/') ? { connector: 'nhentai', mangaId: 'https://nhentai.net/g/139236/' } : null)`);
       assert.ok(replacementBookmark, 'live bookmark list includes the verified missing-cover 139236 fixture');
@@ -271,17 +325,22 @@ try {
             if (!cover) return null;
             const coverURL = new URL(cover.getAttribute('data-cover-src'), location.href);
             const image = cover.querySelector('img');
+            const activeView = [...document.querySelectorAll('.coverViewToggle button')].find((button) => button.getAttribute('aria-pressed') === 'true')?.textContent.trim() || '';
             return {
               connector: coverURL.searchParams.get('connector'),
               mangaId: coverURL.searchParams.get('mangaId'),
               imageSource: image?.getAttribute('src') || '',
               imageKey: image?.dataset.coverSrc || '',
+              imageComplete: Boolean(image?.complete),
+              imageNaturalWidth: image?.naturalWidth || 0,
+              activeView,
               missing: Boolean(cover.querySelector('.coverMissing')),
               hasHoverPreview: Boolean(cover.querySelector('.coverHoverPreview')),
             };
           })()`),
           (value) => value?.connector === replacementBookmark.connector && value?.mangaId === replacementBookmark.mangaId && value.missing && missingCoverHTTPStatus === 404,
           'missing-cover placeholder after bookmark search changes',
+          15000,
         );
         assert.equal(missingCoverHTTPStatus, 404, 'the replacement cover request received the real live HTTP 404');
         assert.equal(replacementCover.imageSource, '', 'a missing replacement cover does not retain the previous image');

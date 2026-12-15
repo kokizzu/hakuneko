@@ -11,7 +11,7 @@
   let hovering = false;
   let previewStyle = '';
 
-  $: query = new URLSearchParams({ connector, mangaId, v: '2' });
+  $: query = new URLSearchParams({ connector, mangaId, v: '3' });
   $: if (chapterId) query.set('chapterId', chapterId);
   $: imageURL = `/api/manga/cover?${query}`;
   $: if (imageURL) {
@@ -23,14 +23,22 @@
 
   function placePreview(event) {
     const rect = event.currentTarget.getBoundingClientRect();
-    const width = Math.min(window.innerWidth * 0.8, window.innerWidth - 24);
-    const height = Math.min(window.innerHeight * 0.8, window.innerHeight - 24);
+    const image = event.currentTarget.querySelector(':scope > img');
+    const naturalWidth = image?.naturalWidth || rect.width;
+    const naturalHeight = image?.naturalHeight || rect.height;
+    const maxImageWidth = Math.min(window.innerWidth * 0.8, window.innerWidth - 40);
+    const maxImageHeight = Math.min(window.innerHeight * 0.8, window.innerHeight - 40);
+    const scale = Math.min(1, maxImageWidth / naturalWidth, maxImageHeight / naturalHeight);
+    const width = naturalWidth * scale + 8;
+    const height = naturalHeight * scale + 8;
     let left = rect.right + 10;
     if (left + width > window.innerWidth - 8) left = rect.left - width - 10;
     let top = rect.top;
     if (top + height > window.innerHeight - 8) top = window.innerHeight - height - 8;
     top = Math.max(8, top);
-    previewStyle = `left:${Math.max(8, left)}px;top:${top}px`;
+    left = Math.max(8, Math.min(left, window.innerWidth - width - 8));
+    top = Math.max(8, Math.min(top, window.innerHeight - height - 8));
+    previewStyle = `left:${left}px;top:${top}px`;
   }
 
   function showPreview(event) {

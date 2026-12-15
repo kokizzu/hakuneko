@@ -67,7 +67,7 @@ func (s *Server) getMangaCover(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadGateway, err.Error())
 	}
 	c.Set(fiber.HeaderContentType, "image/jpeg")
-	c.Set(fiber.HeaderCacheControl, "private, no-cache, must-revalidate")
+	c.Set(fiber.HeaderCacheControl, fmt.Sprintf("private, max-age=%d", int(coverCacheTTL.Seconds())))
 	return c.SendFile(cachePath)
 }
 
