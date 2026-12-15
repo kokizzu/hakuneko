@@ -91,7 +91,7 @@ backfill-reading-history-apply:
 
 .PHONY: test-title-storage-migration
 test-title-storage-migration:
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./cmd/migrate-title-storage -run '^(TestBlockedReasonCategoryGroupsDynamicDetails|TestBlockedMoveReportShowsCanonicalBookmarkReferences|TestTitleStorageMigrationPreservesLibraryStateAndCanRollback|TestTitleStoragePlannerBlocksMissingFilesAndDestinationCollisions)$$'
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./cmd/migrate-title-storage
 
 .PHONY: test-canonical-title-storage
 test-canonical-title-storage:

@@ -54,6 +54,92 @@ func TestBlockedMoveReportShowsCanonicalBookmarkReferences(t *testing.T) {
 	}
 }
 
+func TestAddCandidateAllowsSharedArchiveOnlyWithinSameCanonicalTitleAndLanguage(t *testing.T) {
+	root := t.TempDir()
+	oldPath := filepath.Join(root, "shared.cbz")
+	candidates := make(map[string]*candidate)
+	shared := addCandidate(candidates, root, "mangadex", "source-a", "Chapter 1 lang en", "Chapter 1", "en", "Shared Title", oldPath)
+	shared = addCandidate(candidates, root, "mangadex", "source-b", "Chapter 1 lang en", "Chapter 1", "en", "Shared Title", oldPath)
+	if shared.state != "planned" || shared.reason != "" {
+		t.Fatalf("same-title shared archive = %+v; want one planned shared move", shared)
+	}
+
+	conflicting := make(map[string]*candidate)
+	item := addCandidate(conflicting, root, "mangadex", "source-a", "Chapter 1 lang en", "Chapter 1", "en", "Shared Title", oldPath)
+	item = addCandidate(conflicting, root, "mangadex", "source-b", "Chapter 1 lang en", "Chapter 1", "en", "Different Title", oldPath)
+	if item.state != "blocked" || !strings.Contains(item.reason, "different canonical title directories") {
+		t.Fatalf("cross-title shared archive = %+v; want blocked", item)
+	}
+
+	conflicting = make(map[string]*candidate)
+	item = addCandidate(conflicting, root, "mangadex", "source-a", "Chapter 1 lang en", "Chapter 1", "en", "Shared Title", oldPath)
+	item = addCandidate(conflicting, root, "mangadex", "source-b", "Chapter 1 lang id", "Chapter 1", "id", "Shared Title", oldPath)
+	if item.state != "blocked" || !strings.Contains(item.reason, "different languages") {
+		t.Fatalf("cross-language shared archive = %+v; want blocked", item)
+	}
+}
+
+func TestDuplicateTargetsUseSafeStableVariantDirectories(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "Title", "fixture", "source", "en", "Chapter 1.cbz")
+	candidates := []*candidate{
+		{oldPath: filepath.Join(root, "legacy-a", "Chapter 1.cbz"), targetPath: target, state: "planned"},
+		{oldPath: filepath.Join(root, "legacy-b", "Chapter 1.cbz"), targetPath: target, state: "planned"},
+	}
+	if err := markDuplicateTargets(candidates); err != nil {
+		t.Fatal(err)
+	}
+	if candidates[0].state != "planned" || candidates[1].state != "planned" || candidates[0].targetPath == candidates[1].targetPath {
+		t.Fatalf("duplicate target plan = %+v; want unique planned targets", candidates)
+	}
+	for _, item := range candidates {
+		if !item.variantPath || filepath.Base(item.targetPath) != filepath.Base(target) || filepath.Base(filepath.Dir(filepath.Dir(item.targetPath))) != "_variants" {
+			t.Fatalf("variant path = %q; want original basename under _variants/<stable-id>", item.targetPath)
+		}
+	}
+	if candidates[0].targetPath != collisionVariantPath(target, candidates[0].oldPath) {
+		t.Fatalf("variant path is not stable: %q", candidates[0].targetPath)
+	}
+	if err := os.MkdirAll(filepath.Dir(candidates[0].targetPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(candidates[0].targetPath, []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := inspectVariantTargets(root, candidates); err != nil {
+		t.Fatal(err)
+	}
+	if candidates[0].state != "blocked" || !strings.Contains(candidates[0].reason, "destination already exists") || candidates[1].state != "planned" {
+		t.Fatalf("variant target checks = %+v; want only the pre-existing target blocked", candidates)
+	}
+}
+
+func TestCanonicalArchiveDirectoryAllowsSameTitleSourcesAndVariants(t *testing.T) {
+	root := t.TempDir()
+	sourceA := filepath.Join(root, "Title", "connector-a", "source-a", "en")
+	sourceB := filepath.Join(root, "Title", "connector-b", "source-b", "en")
+	allowed := []string{sourceA, sourceB}
+	for _, path := range []string{
+		filepath.Join(sourceA, "Chapter 1.cbz"),
+		filepath.Join(sourceB, "_variants", "deadbeef", "Chapter 1.cbz"),
+	} {
+		if !canonicalArchiveDirectoryAllowed(path, allowed) {
+			t.Errorf("canonical path %q was rejected", path)
+		}
+	}
+	for _, path := range []string{
+		filepath.Join(root, "Other Title", "connector-a", "source-a", "en", "Chapter 1.cbz"),
+		filepath.Join(sourceA, "_variants", "deadbeef", "nested", "Chapter 1.cbz"),
+	} {
+		if canonicalArchiveDirectoryAllowed(path, allowed) {
+			t.Errorf("noncanonical path %q was accepted", path)
+		}
+	}
+	if got := canonicalPathLanguage("chapter 1 lang EN", ""); got != "en" {
+		t.Fatalf("canonicalPathLanguage fallback = %q; want en", got)
+	}
+}
+
 func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -68,6 +154,10 @@ func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) 
 	}
 	bookmark := model.Bookmark{Connector: "fixture", ConnectorName: "Fixture", MangaID: "series-1", Title: "Series One"}
 	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	sharedBookmark := model.Bookmark{Connector: "fixture", ConnectorName: "Fixture", MangaID: "series-2", Title: "Series One"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{sharedBookmark}); err != nil {
 		t.Fatal(err)
 	}
 	oldPath := filepath.Join(downloadRoot, "Fixture", "Series One", "Chapter 2.cbz")
@@ -85,11 +175,24 @@ func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) 
 	if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, "chapter-2", "Chapter 2", "en", "downloaded", oldPath, ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: sharedBookmark.Connector, MangaID: sharedBookmark.MangaID, TitleKey: titleKey, Title: "Chapter 2", Path: oldPath, PageCount: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, sharedBookmark.Connector, sharedBookmark.MangaID, "chapter-2", "Chapter 2", "en", "downloaded", oldPath, ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.RecordReadingProgress(ctx, bookmark.Connector, bookmark.MangaID, "chapter-2", titleKey, "Chapter 2"); err != nil {
 		t.Fatal(err)
 	}
 	beforeProgress, foundProgress, err := store.GetReadingProgress(ctx, bookmark.Connector, bookmark.MangaID)
 	if err != nil || !foundProgress {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgress(ctx, sharedBookmark.Connector, sharedBookmark.MangaID, "chapter-2", titleKey, "Chapter 2"); err != nil {
+		t.Fatal(err)
+	}
+	beforeSharedProgress, foundSharedProgress, err := store.GetReadingProgress(ctx, sharedBookmark.Connector, sharedBookmark.MangaID)
+	if err != nil || !foundSharedProgress {
 		t.Fatal(err)
 	}
 	canonical, err := store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
@@ -138,9 +241,21 @@ func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) 
 	if err != nil || !foundChapter || state != "downloaded" || chapterPath != newPath {
 		t.Fatalf("chapter state = %q path=%q found=%v err=%v; want downloaded at canonical path", state, chapterPath, foundChapter, err)
 	}
+	sharedDownloaded, err := store.GetDownloadedChapter(ctx, sharedBookmark.Connector, sharedBookmark.MangaID, titleKey)
+	if err != nil || sharedDownloaded.Path != newPath || sharedDownloaded.PageCount != 3 {
+		t.Fatalf("shared downloaded record = %+v err=%v; want shared canonical path and original page count", sharedDownloaded, err)
+	}
+	sharedState, sharedChapterPath, foundSharedChapter, err := store.ChapterState(ctx, sharedBookmark.Connector, sharedBookmark.MangaID, "chapter-2", "en")
+	if err != nil || !foundSharedChapter || sharedState != "downloaded" || sharedChapterPath != newPath {
+		t.Fatalf("shared chapter state = %q path=%q found=%v err=%v; want downloaded at canonical path", sharedState, sharedChapterPath, foundSharedChapter, err)
+	}
 	afterProgress, foundProgress, err := store.GetReadingProgress(ctx, bookmark.Connector, bookmark.MangaID)
 	if err != nil || !foundProgress || afterProgress.TitleKey != beforeProgress.TitleKey || afterProgress.Page != beforeProgress.Page || afterProgress.Status != beforeProgress.Status {
 		t.Fatalf("reading progress changed: before=%+v after=%+v err=%v", beforeProgress, afterProgress, err)
+	}
+	afterSharedProgress, foundSharedProgress, err := store.GetReadingProgress(ctx, sharedBookmark.Connector, sharedBookmark.MangaID)
+	if err != nil || !foundSharedProgress || afterSharedProgress.TitleKey != beforeSharedProgress.TitleKey || afterSharedProgress.Page != beforeSharedProgress.Page || afterSharedProgress.Status != beforeSharedProgress.Status {
+		t.Fatalf("shared reading progress changed: before=%+v after=%+v err=%v", beforeSharedProgress, afterSharedProgress, err)
 	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
@@ -167,17 +282,24 @@ func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) 
 		t.Fatal(err)
 	}
 	var restoredDownloadPath, restoredChapterPath string
+	var restoredSharedDownloadPath, restoredSharedChapterPath string
 	if err := db.QueryRowContext(ctx, `SELECT download_path FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, bookmark.Connector, bookmark.MangaID, titleKey).Scan(&restoredDownloadPath); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRowContext(ctx, `SELECT download_path FROM chapters WHERE connector=? AND manga_id=? AND chapter_id=? AND language=?`, bookmark.Connector, bookmark.MangaID, "chapter-2", "en").Scan(&restoredChapterPath); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.QueryRowContext(ctx, `SELECT download_path FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, sharedBookmark.Connector, sharedBookmark.MangaID, titleKey).Scan(&restoredSharedDownloadPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT download_path FROM chapters WHERE connector=? AND manga_id=? AND chapter_id=? AND language=?`, sharedBookmark.Connector, sharedBookmark.MangaID, "chapter-2", "en").Scan(&restoredSharedChapterPath); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if restoredDownloadPath != relativeDBPath || restoredChapterPath != oldPath {
-		t.Fatalf("database paths after rollback = downloaded %q, chapter %q; want relative %q and absolute %q", restoredDownloadPath, restoredChapterPath, relativeDBPath, oldPath)
+	if restoredDownloadPath != relativeDBPath || restoredChapterPath != oldPath || restoredSharedDownloadPath != oldPath || restoredSharedChapterPath != oldPath {
+		t.Fatalf("database paths after rollback = downloaded %q/%q, chapter %q/%q; want relative %q and absolute %q for both shared records", restoredDownloadPath, restoredSharedDownloadPath, restoredChapterPath, restoredSharedChapterPath, relativeDBPath, oldPath)
 	}
 	store, err = model.Open(databasePath)
 	if err != nil {
@@ -188,9 +310,17 @@ func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) 
 	if err != nil || !foundChapter || state != "downloaded" || chapterPath != oldPath {
 		t.Fatalf("chapter-state path after rollback = %q %q found=%v err=%v; want original absolute path", state, chapterPath, foundChapter, err)
 	}
+	sharedState, sharedChapterPath, foundSharedChapter, err = store.ChapterState(ctx, sharedBookmark.Connector, sharedBookmark.MangaID, "chapter-2", "en")
+	if err != nil || !foundSharedChapter || sharedState != "downloaded" || sharedChapterPath != oldPath {
+		t.Fatalf("shared chapter-state path after rollback = %q %q found=%v err=%v; want original absolute path", sharedState, sharedChapterPath, foundSharedChapter, err)
+	}
 	afterProgress, foundProgress, err = store.GetReadingProgress(ctx, bookmark.Connector, bookmark.MangaID)
 	if err != nil || !foundProgress || afterProgress.TitleKey != beforeProgress.TitleKey || afterProgress.Page != beforeProgress.Page || afterProgress.Status != beforeProgress.Status {
 		t.Fatalf("reading progress changed after rollback: before=%+v after=%+v err=%v", beforeProgress, afterProgress, err)
+	}
+	afterSharedProgress, foundSharedProgress, err = store.GetReadingProgress(ctx, sharedBookmark.Connector, sharedBookmark.MangaID)
+	if err != nil || !foundSharedProgress || afterSharedProgress.TitleKey != beforeSharedProgress.TitleKey || afterSharedProgress.Page != beforeSharedProgress.Page || afterSharedProgress.Status != beforeSharedProgress.Status {
+		t.Fatalf("shared reading progress changed after rollback: before=%+v after=%+v err=%v", beforeSharedProgress, afterSharedProgress, err)
 	}
 }
 

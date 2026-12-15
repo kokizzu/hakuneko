@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -124,6 +126,7 @@ type candidate struct {
 	device, inode                                                uint64
 	size, modifiedNS                                             int64
 	state, reason                                                string
+	variantPath                                                  bool
 }
 
 type sqliteQueryer interface {
@@ -255,6 +258,9 @@ func createPlan(ctx context.Context, raw options) (migrationSummary, error) {
 		return migrationSummary{}, err
 	}
 	if err := markDuplicateTargets(candidates); err != nil {
+		return migrationSummary{}, err
+	}
+	if err := inspectVariantTargets(config.root, candidates); err != nil {
 		return migrationSummary{}, err
 	}
 	tx, err := manifest.BeginTx(ctx, nil)
@@ -588,7 +594,7 @@ WHERE d.download_path<>'' ORDER BY d.connector,d.manga_id,d.title_key`)
 			return nil, err
 		}
 		item := addCandidate(candidates, root, connector, mangaID, titleKey, title, language, directoryName, oldDBPath)
-		item.dbRefs = append(item.dbRefs, databasePathReference{Table: "downloaded_chapters", Connector: connector, MangaID: mangaID, TitleKey: titleKey, Path: oldDBPath})
+		item.dbRefs = append(item.dbRefs, databasePathReference{Table: "downloaded_chapters", Connector: connector, MangaID: mangaID, TitleKey: titleKey, Language: language, Path: oldDBPath})
 	}
 	if err := rows.Err(); err != nil {
 		_ = rows.Close()
@@ -639,15 +645,16 @@ func addCandidate(candidates map[string]*candidate, root, connector, mangaID, ti
 	if item == nil {
 		item = &candidate{connector: connector, mangaID: mangaID, titleKey: titleKey, title: title, language: language, directoryName: directoryName, oldPath: oldPath, state: "planned"}
 		candidates[oldPath] = item
-	} else if item.connector != connector || item.mangaID != mangaID {
-		item.state = "blocked"
-		item.reason = "one archive path is referenced by different source bookmarks"
-	} else if item.language != "" && language != "" && !strings.EqualFold(item.language, language) {
-		item.state = "blocked"
-		item.reason = "one archive path is referenced by different languages"
 	} else if item.directoryName != "" && directoryName != "" && item.directoryName != directoryName {
 		item.state = "blocked"
 		item.reason = "one archive path resolves to different canonical title directories"
+	} else if item.language != "" && language != "" && !strings.EqualFold(item.language, language) {
+		item.state = "blocked"
+		item.reason = "one archive path is referenced by different languages"
+	} else if item.connector != connector || item.mangaID != mangaID {
+		// Multiple source bookmarks may intentionally share one physical archive
+		// when they resolve to the same canonical title and language. Keep every
+		// database reference and migrate the shared file once.
 	}
 	if item.titleKey == "" {
 		item.titleKey = titleKey
@@ -797,7 +804,50 @@ func markDuplicateTargets(candidates []*candidate) error {
 			continue
 		}
 		for _, item := range items {
-			block(item, "multiple source archives resolve to the same title path: "+target)
+			item.targetPath = collisionVariantPath(target, item.oldPath)
+			item.variantPath = true
+		}
+	}
+	byVariantTarget := make(map[string][]*candidate)
+	for _, item := range candidates {
+		if item.targetPath != "" && item.state != "blocked" {
+			byVariantTarget[item.targetPath] = append(byVariantTarget[item.targetPath], item)
+		}
+	}
+	for target, items := range byVariantTarget {
+		if len(items) < 2 {
+			continue
+		}
+		for _, item := range items {
+			block(item, "stable variant paths still collide: "+target)
+		}
+	}
+	return nil
+}
+
+func collisionVariantPath(targetPath, sourcePath string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(sourcePath)))
+	variantID := hex.EncodeToString(sum[:8])
+	return filepath.Join(filepath.Dir(targetPath), "_variants", variantID, filepath.Base(targetPath))
+}
+
+func inspectVariantTargets(root string, candidates []*candidate) error {
+	checker, err := newRootPathChecker(root)
+	if err != nil {
+		return err
+	}
+	for _, item := range candidates {
+		if !item.variantPath || item.state == "blocked" {
+			continue
+		}
+		if !checker.contains(item.targetPath) {
+			block(item, "computed destination is outside the configured download root")
+			continue
+		}
+		if _, err := os.Lstat(item.targetPath); err == nil {
+			block(item, "destination already exists; refusing to overwrite it")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			block(item, "inspect destination: "+err.Error())
 		}
 	}
 	return nil
@@ -1272,7 +1322,12 @@ func verifyRollbackPlan(ctx context.Context, raw options) (migrationSummary, err
 }
 
 func verifyAllCanonicalPaths(ctx context.Context, db *sql.DB, root string, checker *rootPathChecker) error {
+	sourcesByTitle, err := canonicalTitleSources(ctx, db)
+	if err != nil {
+		return err
+	}
 	rows, err := db.QueryContext(ctx, `SELECT d.connector,d.manga_id,d.download_path,t.directory_name,d.title_key,
+ts.title_id,
 COALESCE((SELECT c.language FROM chapters c WHERE c.connector=d.connector AND c.manga_id=d.manga_id AND c.download_path=d.download_path AND c.language<>'' ORDER BY c.updated_at DESC LIMIT 1),'')
 FROM downloaded_chapters d JOIN canonical_title_sources ts ON ts.connector=d.connector AND ts.manga_id=d.manga_id JOIN canonical_titles t ON t.title_id=ts.title_id
 WHERE d.download_path<>'' ORDER BY d.connector,d.manga_id,d.title_key`)
@@ -1281,11 +1336,12 @@ WHERE d.download_path<>'' ORDER BY d.connector,d.manga_id,d.title_key`)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var connector, mangaID, storedPath, directoryName, titleKey, language string
-		if err := rows.Scan(&connector, &mangaID, &storedPath, &directoryName, &titleKey, &language); err != nil {
+		var connector, mangaID, storedPath, directoryName, titleKey, titleID, language string
+		if err := rows.Scan(&connector, &mangaID, &storedPath, &directoryName, &titleKey, &titleID, &language); err != nil {
 			return err
 		}
-		if err := verifyCanonicalPath(root, checker, connector, mangaID, storedPath, directoryName, titleKey, language); err != nil {
+		allowedDirs := canonicalTitleSourceDirectories(root, sourcesByTitle[titleID], canonicalPathLanguage(titleKey, language))
+		if err := verifyCanonicalPath(root, checker, connector, mangaID, storedPath, directoryName, titleKey, language, allowedDirs...); err != nil {
 			return err
 		}
 	}
@@ -1296,7 +1352,7 @@ WHERE d.download_path<>'' ORDER BY d.connector,d.manga_id,d.title_key`)
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	chapterRows, err := db.QueryContext(ctx, `SELECT c.connector,c.manga_id,c.download_path,t.directory_name,c.title,c.language
+	chapterRows, err := db.QueryContext(ctx, `SELECT c.connector,c.manga_id,c.download_path,t.directory_name,c.title,c.language,ts.title_id
 FROM chapters c JOIN canonical_title_sources ts ON ts.connector=c.connector AND ts.manga_id=c.manga_id JOIN canonical_titles t ON t.title_id=ts.title_id
 WHERE c.download_path<>'' ORDER BY c.connector,c.manga_id,c.chapter_id,c.language`)
 	if err != nil {
@@ -1304,32 +1360,72 @@ WHERE c.download_path<>'' ORDER BY c.connector,c.manga_id,c.chapter_id,c.languag
 	}
 	defer chapterRows.Close()
 	for chapterRows.Next() {
-		var connector, mangaID, storedPath, directoryName, title, language string
-		if err := chapterRows.Scan(&connector, &mangaID, &storedPath, &directoryName, &title, &language); err != nil {
+		var connector, mangaID, storedPath, directoryName, title, language, titleID string
+		if err := chapterRows.Scan(&connector, &mangaID, &storedPath, &directoryName, &title, &language, &titleID); err != nil {
 			return err
 		}
-		if err := verifyCanonicalPath(root, checker, connector, mangaID, storedPath, directoryName, "", language); err != nil {
+		allowedDirs := canonicalTitleSourceDirectories(root, sourcesByTitle[titleID], canonicalPathLanguage("", language))
+		if err := verifyCanonicalPath(root, checker, connector, mangaID, storedPath, directoryName, "", language, allowedDirs...); err != nil {
 			return err
 		}
 	}
 	return chapterRows.Err()
 }
 
-func verifyCanonicalPath(root string, checker *rootPathChecker, connector, mangaID, storedPath, directoryName, titleKey, language string) error {
+type canonicalTitleSource struct {
+	connector     string
+	mangaID       string
+	directoryName string
+}
+
+func canonicalTitleSources(ctx context.Context, db *sql.DB) (map[string][]canonicalTitleSource, error) {
+	rows, err := db.QueryContext(ctx, `SELECT ts.title_id,ts.connector,ts.manga_id,t.directory_name
+FROM canonical_title_sources ts JOIN canonical_titles t ON t.title_id=ts.title_id
+ORDER BY ts.title_id,ts.connector,ts.manga_id`)
+	if err != nil {
+		return nil, fmt.Errorf("read canonical sources for path verification: %w", err)
+	}
+	defer rows.Close()
+	result := make(map[string][]canonicalTitleSource)
+	for rows.Next() {
+		var titleID string
+		var source canonicalTitleSource
+		if err := rows.Scan(&titleID, &source.connector, &source.mangaID, &source.directoryName); err != nil {
+			return nil, err
+		}
+		result[titleID] = append(result[titleID], source)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func canonicalTitleSourceDirectories(root string, sources []canonicalTitleSource, language string) []string {
+	language = canonicalPathLanguage("", language)
+	directories := make([]string, 0, len(sources))
+	seen := make(map[string]struct{}, len(sources))
+	for _, source := range sources {
+		directory := domain.CanonicalTitleSourceDirectory(root, source.directoryName, source.connector, source.mangaID, language)
+		if _, exists := seen[directory]; exists {
+			continue
+		}
+		seen[directory] = struct{}{}
+		directories = append(directories, directory)
+	}
+	return directories
+}
+
+func verifyCanonicalPath(root string, checker *rootPathChecker, connector, mangaID, storedPath, directoryName, titleKey, language string, allowedDirs ...string) error {
 	path := storedPath
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, path)
 	}
-	if language == "" {
-		if _, suffix, found := strings.Cut(strings.ToLower(titleKey), " lang "); found && strings.TrimSpace(suffix) != "" {
-			language = strings.TrimSpace(suffix)
-		}
+	language = canonicalPathLanguage(titleKey, language)
+	if len(allowedDirs) == 0 {
+		allowedDirs = []string{domain.CanonicalTitleSourceDirectory(root, directoryName, connector, mangaID, language)}
 	}
-	if language == "" {
-		language = "unknown"
-	}
-	expectedDir := domain.CanonicalTitleSourceDirectory(root, directoryName, connector, mangaID, language)
-	if filepath.Dir(filepath.Clean(path)) != filepath.Clean(expectedDir) {
+	if !canonicalArchiveDirectoryAllowed(path, allowedDirs) {
 		return fmt.Errorf("database path is outside the canonical title layout for %s/%s: %s", connector, mangaID, storedPath)
 	}
 	if !checker.contains(path) {
@@ -1340,6 +1436,38 @@ func verifyCanonicalPath(root string, checker *rootPathChecker, connector, manga
 		return fmt.Errorf("canonical archive is missing or not a regular file: %s", path)
 	}
 	return nil
+}
+
+func canonicalPathLanguage(titleKey, language string) string {
+	language = strings.ToLower(strings.TrimSpace(language))
+	if language == "" {
+		if _, suffix, found := strings.Cut(strings.ToLower(titleKey), " lang "); found {
+			language = strings.TrimSpace(suffix)
+		}
+	}
+	if language == "" {
+		return "unknown"
+	}
+	return language
+}
+
+func canonicalArchiveDirectoryAllowed(path string, allowedDirs []string) bool {
+	actualDir := filepath.Clean(filepath.Dir(path))
+	for _, allowedDir := range allowedDirs {
+		allowedDir = filepath.Clean(allowedDir)
+		if actualDir == allowedDir {
+			return true
+		}
+		relative, err := filepath.Rel(allowedDir, actualDir)
+		if err != nil || filepath.IsAbs(relative) || relative == "." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+			continue
+		}
+		parts := strings.Split(relative, string(filepath.Separator))
+		if len(parts) == 2 && parts[0] == "_variants" && parts[1] != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func rollbackPlan(ctx context.Context, raw options) (migrationSummary, error) {
