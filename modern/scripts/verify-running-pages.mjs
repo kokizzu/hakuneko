@@ -13,6 +13,8 @@ let browserProcess;
 let socket;
 let browserLog = '';
 let activePageLabel = '';
+let missingCoverMangaId = '';
+let missingCoverHTTPStatus = null;
 
 async function chromiumPath() {
   for (const name of ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']) {
@@ -80,6 +82,14 @@ try {
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data.toString());
     if (!message.id) {
+      if (message.method === 'Network.responseReceived') {
+        try {
+          const responseURL = new URL(message.params.response.url);
+          if (responseURL.pathname === '/api/manga/cover' && responseURL.searchParams.get('mangaId') === missingCoverMangaId) {
+            missingCoverHTTPStatus = message.params.response.status;
+          }
+        } catch {}
+      }
       if (message.method === 'Network.requestWillBeSent') {
         try {
           requestOwners.set(message.params.requestId, {
@@ -197,7 +207,7 @@ try {
         const cover = row?.querySelector('.coverThumbnail');
         const title = row?.querySelector('.mangaLink');
         const coverURL = cover?.getAttribute('data-cover-src');
-        return { tag: cover?.tagName, href: cover?.getAttribute('href'), titleHref: title?.getAttribute('href'), cacheVersion: coverURL ? new URL(coverURL, location.href).searchParams.get('v') : null };
+        return { tag: cover?.tagName, href: cover?.getAttribute('href'), titleHref: title?.getAttribute('href'), mangaId: coverURL ? new URL(coverURL, location.href).searchParams.get('mangaId') : null, cacheVersion: coverURL ? new URL(coverURL, location.href).searchParams.get('v') : null };
       })()`);
       assert.ok(bookmarkLink, 'bookmark table renders a row for cover-link verification');
       assert.equal(bookmarkLink.tag, 'A', 'bookmark table cover is a normal navigation link');
@@ -244,8 +254,12 @@ try {
       assert.ok(preview.maxImageHeight >= preview.viewportHeight * 0.79, `hover preview uses approximately 80vh: ${JSON.stringify(preview)}`);
       process.stdout.write(`bookmarks cover: ${thumbnail.width}×${thumbnail.height} row thumbnail; ${preview.width}×${preview.height} hover preview\n`);
 
-      const replacementBookmark = await evaluate(`fetch('/api/bookmarks?page=1&limit=2&sort=title&direction=asc').then((response) => response.json()).then((result) => result.items?.[1] ? { connector: result.items[1].connector, mangaId: result.items[1].mangaId } : null)`);
+      const replacementBookmark = await evaluate(`fetch('/api/bookmarks?q=139236&limit=5&page=1').then((response) => response.json()).then((result) => result.items?.find((item) => item.mangaId === 'https://nhentai.net/g/139236/') ? { connector: 'nhentai', mangaId: 'https://nhentai.net/g/139236/' } : null)`);
+      assert.ok(replacementBookmark, 'live bookmark list includes the verified missing-cover 139236 fixture');
+      assert.notEqual(replacementBookmark.mangaId, bookmarkLink.mangaId, 'missing-cover fixture differs from the initially loaded bookmark');
       if (replacementBookmark) {
+        missingCoverMangaId = replacementBookmark.mangaId;
+        await command('Network.setCacheDisabled', { cacheDisabled: true });
         await evaluate(`(() => {
           const input = document.querySelector('input[placeholder="Search title or ID"]');
           input.value = ${JSON.stringify(replacementBookmark.mangaId)};
@@ -263,14 +277,18 @@ try {
               imageSource: image?.getAttribute('src') || '',
               imageKey: image?.dataset.coverSrc || '',
               missing: Boolean(cover.querySelector('.coverMissing')),
+              hasHoverPreview: Boolean(cover.querySelector('.coverHoverPreview')),
             };
           })()`),
-          (value) => value?.connector === replacementBookmark.connector && value?.mangaId === replacementBookmark.mangaId,
-          'cover identity after bookmark search changes',
+          (value) => value?.connector === replacementBookmark.connector && value?.mangaId === replacementBookmark.mangaId && value.missing && missingCoverHTTPStatus === 404,
+          'missing-cover placeholder after bookmark search changes',
         );
-        const expectedCoverURL = `/api/manga/cover?${new URLSearchParams({ connector: replacementBookmark.connector, mangaId: replacementBookmark.mangaId, v: '2' })}`;
-        assert.equal(replacementCover.imageSource, replacementCover.missing ? '' : expectedCoverURL, 'a replacement bookmark never retains the previous row image URL');
-        assert.equal(replacementCover.imageKey, replacementCover.missing ? '' : expectedCoverURL, 'load/error events are scoped to the replacement cover URL');
+        assert.equal(missingCoverHTTPStatus, 404, 'the replacement cover request received the real live HTTP 404');
+        assert.equal(replacementCover.imageSource, '', 'a missing replacement cover does not retain the previous image');
+        assert.equal(replacementCover.imageKey, '', 'a missing replacement cover removes the old image element');
+        assert.equal(replacementCover.hasHoverPreview, false, 'a missing replacement cover cannot show the previous hover preview');
+        await command('Network.setCacheDisabled', { cacheDisabled: false });
+        process.stdout.write(`bookmarks missing cover: live HTTP ${missingCoverHTTPStatus} replaced the previous image with the placeholder\n`);
       }
     }
     if (page.label === 'reader' && readerURL) {
