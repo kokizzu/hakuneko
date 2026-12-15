@@ -1,9 +1,6 @@
-.PHONY: test test-xoxocomic test-cover test-existing-download-importer test-faulty-connectors verify-http verify-built-http verify-sources
+.PHONY: test test-cover test-existing-download-importer test-faulty-connectors verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
-
-test-xoxocomic:
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestXoxocomicListsIssuesInNumericOrderAndAllPages$$'
 
 test-existing-download-importer:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model -run '^(TestExistingDownloadsImporterSkipsCanonicalVariantContainer|TestForgetDownloadedChapterMappingRefusesChapterStateReferences)$$'

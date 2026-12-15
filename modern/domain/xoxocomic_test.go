@@ -46,8 +46,7 @@ func TestXoxocomicListsIssuesInNumericOrderAndAllPages(t *testing.T) {
 	if len(pages) != 2 || pages[0].URL != server.URL+issuePath+"/293/1.jpg" || pages[1].URL != server.URL+issuePath+"/293/2.jpg" {
 		t.Fatalf("pages = %+v", pages)
 	}
-	wantReferer := server.URL + issuePath + "/all"
-	if pages[0].Referer != wantReferer || pages[1].Referer != wantReferer {
-		t.Fatalf("page referers = %+v; want image-list URL %q", pages, wantReferer)
+	if pages[0].Referer != chapters[0].ID || pages[1].Referer != chapters[0].ID {
+		t.Fatalf("page referers = %+v; want issue URL %q", pages, chapters[0].ID)
 	}
 }
