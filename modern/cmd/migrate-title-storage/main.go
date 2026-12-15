@@ -1224,10 +1224,10 @@ func verifyPlan(ctx context.Context, raw options) (migrationSummary, error) {
 			problems = append(problems, fmt.Sprintf("%s database references: %v", move.SourcePath, err))
 			continue
 		}
-		count, err := countPathReferences(ctx, live, move.TargetPath)
-		if err != nil || count == 0 {
-			problems = append(problems, fmt.Sprintf("database does not reference %s", move.TargetPath))
-		}
+		// verifyDatabasePathRefs checked every recorded row against this exact
+		// target path. Counting both path columns here would rescan the full
+		// tables once per archive, turning verification quadratic on large
+		// libraries without adding coverage.
 	}
 	if len(problems) == 0 {
 		if err := verifyAllCanonicalPaths(ctx, live, config.root, checker); err != nil {
@@ -1326,6 +1326,17 @@ func verifyAllCanonicalPaths(ctx context.Context, db *sql.DB, root string, check
 	if err != nil {
 		return err
 	}
+	directoriesByTitleLanguage := make(map[string][]string)
+	directoriesFor := func(titleID, language string) []string {
+		language = canonicalPathLanguage("", language)
+		key := titleID + "\x00" + language
+		if directories, ok := directoriesByTitleLanguage[key]; ok {
+			return directories
+		}
+		directories := canonicalTitleSourceDirectories(root, sourcesByTitle[titleID], language)
+		directoriesByTitleLanguage[key] = directories
+		return directories
+	}
 	rows, err := db.QueryContext(ctx, `SELECT d.connector,d.manga_id,d.download_path,t.directory_name,d.title_key,
 ts.title_id,
 COALESCE((SELECT c.language FROM chapters c WHERE c.connector=d.connector AND c.manga_id=d.manga_id AND c.download_path=d.download_path AND c.language<>'' ORDER BY c.updated_at DESC LIMIT 1),'')
@@ -1340,7 +1351,7 @@ WHERE d.download_path<>'' ORDER BY d.connector,d.manga_id,d.title_key`)
 		if err := rows.Scan(&connector, &mangaID, &storedPath, &directoryName, &titleKey, &titleID, &language); err != nil {
 			return err
 		}
-		allowedDirs := canonicalTitleSourceDirectories(root, sourcesByTitle[titleID], canonicalPathLanguage(titleKey, language))
+		allowedDirs := directoriesFor(titleID, canonicalPathLanguage(titleKey, language))
 		if err := verifyCanonicalPath(root, checker, connector, mangaID, storedPath, directoryName, titleKey, language, allowedDirs...); err != nil {
 			return err
 		}
@@ -1364,7 +1375,7 @@ WHERE c.download_path<>'' ORDER BY c.connector,c.manga_id,c.chapter_id,c.languag
 		if err := chapterRows.Scan(&connector, &mangaID, &storedPath, &directoryName, &title, &language, &titleID); err != nil {
 			return err
 		}
-		allowedDirs := canonicalTitleSourceDirectories(root, sourcesByTitle[titleID], canonicalPathLanguage("", language))
+		allowedDirs := directoriesFor(titleID, language)
 		if err := verifyCanonicalPath(root, checker, connector, mangaID, storedPath, directoryName, "", language, allowedDirs...); err != nil {
 			return err
 		}
@@ -1654,10 +1665,4 @@ func sameRecordedFile(info os.FileInfo, move fileMove) bool {
 func sameRecordedPath(path string, move fileMove) bool {
 	info, err := os.Lstat(path)
 	return err == nil && sameRecordedFile(info, move)
-}
-
-func countPathReferences(ctx context.Context, db *sql.DB, path string) (int, error) {
-	var count int
-	err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM downloaded_chapters WHERE download_path=?) + (SELECT count(*) FROM chapters WHERE download_path=?)`, path, path).Scan(&count)
-	return count, err
 }
