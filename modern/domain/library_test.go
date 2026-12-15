@@ -156,6 +156,36 @@ func TestExistingDownloadsImporterSkipsCanonicalVariantContainer(t *testing.T) {
 	}
 }
 
+type unknownTypeDirEntry struct {
+	os.DirEntry
+}
+
+func (unknownTypeDirEntry) IsDir() bool { return false }
+
+func TestDirectoryEntryIsDirFallsBackToMetadata(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "id"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "chapter.cbz"), []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		isDir, err := directoryEntryIsDir(unknownTypeDirEntry{DirEntry: entry})
+		if err != nil {
+			t.Fatalf("directoryEntryIsDir(%q): %v", entry.Name(), err)
+		}
+		wantDir := entry.Name() == "id"
+		if isDir != wantDir {
+			t.Errorf("directoryEntryIsDir(%q) = %t, want %t", entry.Name(), isDir, wantDir)
+		}
+	}
+}
+
 func TestNormalizeChapterTitleIgnoresLanguageAndScanGroup(t *testing.T) {
 	got := NormalizeChapterTitle("Vol.01 Ch.0001 - First chapter (en) [Group Name]")
 	want := "vol 01 ch 0001 first chapter"

@@ -94,7 +94,11 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 				return DownloadImportReport{}, fmt.Errorf("read canonical title directory %q: %w", canonicalRoot, err)
 			}
 			for _, languageDir := range canonicalLanguages {
-				if languageDir.IsDir() {
+				isDir, statErr := directoryEntryIsDir(languageDir)
+				if statErr != nil {
+					return DownloadImportReport{}, fmt.Errorf("inspect canonical language directory %q: %w", filepath.Join(canonicalRoot, languageDir.Name()), statErr)
+				}
+				if isDir {
 					sourceDirs = append(sourceDirs, chapterDirectory{path: filepath.Join(canonicalRoot, languageDir.Name()), language: languageDir.Name(), canonical: true})
 				}
 			}
@@ -133,8 +137,14 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 						}
 						continue
 					}
-					if child.IsDir() && sourceDir.filesOnly {
-						continue
+					if sourceDir.filesOnly {
+						isDir, statErr := directoryEntryIsDir(child)
+						if statErr != nil {
+							return DownloadImportReport{}, fmt.Errorf("inspect existing chapter entry %q: %w", filepath.Join(sourceDir.path, child.Name()), statErr)
+						}
+						if isDir {
+							continue
+						}
 					}
 					chapterTitle := child.Name()
 					if !child.IsDir() {
@@ -192,6 +202,19 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 		return DownloadImportReport{}, err
 	}
 	return DownloadImportReport{Files: len(entries), Rows: rows, InvalidDirectoryRowsRemoved: invalidDirectoryRowsRemoved}, nil
+}
+
+// SSHFS may return DT_UNKNOWN entries, for which DirEntry.IsDir reports false.
+// Fall back to the entry's metadata wherever directory traversal depends on it.
+func directoryEntryIsDir(entry os.DirEntry) (bool, error) {
+	if entry.IsDir() {
+		return true, nil
+	}
+	info, err := entry.Info()
+	if err != nil {
+		return false, err
+	}
+	return info.IsDir(), nil
 }
 
 func (l *Library) removeVariantDirectoryMarker(ctx context.Context, bookmark model.Bookmark, directory, markerName, language, root string) (bool, error) {
