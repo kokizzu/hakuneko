@@ -62,8 +62,28 @@ func TestRecordedFileMismatchReportsChangedIdentityFields(t *testing.T) {
 	if !strings.Contains(got, "inode expected=") || !strings.Contains(got, "actual=") {
 		t.Fatalf("changed inode diagnostic = %q; want expected and actual inode", got)
 	}
+	if sameRecordedFile(info, move) {
+		t.Fatal("strict file identity accepted a changed inode")
+	}
+	if !sameArchiveAfterRemount(info, move) {
+		t.Fatal("post-remount identity rejected unchanged archive metadata")
+	}
 	if strings.Contains(got, "size expected=") || strings.Contains(got, "mtime_ns expected=") || strings.Contains(got, "device expected=") {
 		t.Fatalf("changed inode diagnostic reports unrelated fields: %q", got)
+	}
+
+	for name, mutate := range map[string]func(*fileMove){
+		"size":   func(move *fileMove) { move.Size++ },
+		"mtime":  func(move *fileMove) { move.ModifiedNS++ },
+		"device": func(move *fileMove) { move.Device++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := move
+			mutate(&changed)
+			if sameArchiveAfterRemount(info, changed) {
+				t.Fatalf("post-remount identity accepted changed %s", name)
+			}
+		})
 	}
 }
 

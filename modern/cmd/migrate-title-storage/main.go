@@ -28,16 +28,17 @@ type options struct {
 }
 
 type migrationSummary struct {
-	Mode       string               `json:"mode"`
-	Manifest   string               `json:"manifest"`
-	Planned    int                  `json:"planned"`
-	Moved      int                  `json:"moved"`
-	Verified   int                  `json:"verified"`
-	Already    int                  `json:"alreadyAtTarget"`
-	Blocked    int                  `json:"blocked"`
-	RolledBack int                  `json:"rolledBack"`
-	ElapsedMS  int64                `json:"elapsedMs"`
-	Plan       *migrationPlanReport `json:"plan,omitempty"`
+	Mode          string               `json:"mode"`
+	Manifest      string               `json:"manifest"`
+	Planned       int                  `json:"planned"`
+	Moved         int                  `json:"moved"`
+	Verified      int                  `json:"verified"`
+	InodeRemapped int                  `json:"inodeRemapped,omitempty"`
+	Already       int                  `json:"alreadyAtTarget"`
+	Blocked       int                  `json:"blocked"`
+	RolledBack    int                  `json:"rolledBack"`
+	ElapsedMS     int64                `json:"elapsedMs"`
+	Plan          *migrationPlanReport `json:"plan,omitempty"`
 }
 
 type migrationPlanReport struct {
@@ -1209,9 +1210,17 @@ func verifyPlan(ctx context.Context, raw options) (migrationSummary, error) {
 			problems = append(problems, fmt.Sprintf("inspect target %s: %v", move.TargetPath, err))
 			continue
 		}
-		if mismatch := recordedFileMismatch(targetInfo, move); mismatch != "" {
-			problems = append(problems, fmt.Sprintf("target identity mismatch (%s): %s", mismatch, move.TargetPath))
-			continue
+		if !sameRecordedFile(targetInfo, move) {
+			if sameArchiveAfterRemount(targetInfo, move) {
+				// SSHFS can report a different inode after a remount. Apply-time
+				// verification remains strict; here the file's stable metadata is
+				// checked along with every recorded database reference.
+				summary.InodeRemapped++
+			} else {
+				mismatch := recordedFileMismatch(targetInfo, move)
+				problems = append(problems, fmt.Sprintf("target identity mismatch (%s): %s", mismatch, move.TargetPath))
+				continue
+			}
 		}
 		if move.SourcePath != move.TargetPath {
 			if _, err := os.Lstat(move.SourcePath); err == nil {
@@ -1689,6 +1698,14 @@ func recordedFileMismatch(info os.FileInfo, move fileMove) string {
 
 func sameRecordedFile(info os.FileInfo, move fileMove) bool {
 	return recordedFileMismatch(info, move) == ""
+}
+
+func sameArchiveAfterRemount(info os.FileInfo, move fileMove) bool {
+	if info == nil || !info.Mode().IsRegular() || info.Size() != move.Size || info.ModTime().UnixNano() != move.ModifiedNS {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && uint64(stat.Dev) == move.Device
 }
 
 func sameRecordedPath(path string, move fileMove) bool {
