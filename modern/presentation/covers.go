@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	coverCacheVersion    = "cover-v2"
+	coverCacheVersion    = "cover-v3"
 	maxCoverWidth        = 320
 	maxCoverHeight       = 480
 	maxCoverSourcePixels = 32_000_000
@@ -219,14 +219,27 @@ func encodeCoverJPEG(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode cover image: %w", err)
 	}
-	width, height := coverDimensions(config.Width, config.Height)
+	source = cropTallCover(source)
+	bounds := source.Bounds()
+	width, height := coverDimensions(bounds.Dx(), bounds.Dy())
 	resized := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.CatmullRom.Scale(resized, resized.Bounds(), source, source.Bounds(), draw.Over, nil)
+	draw.CatmullRom.Scale(resized, resized.Bounds(), source, bounds, draw.Over, nil)
 	var output bytes.Buffer
 	if err := jpeg.Encode(&output, resized, &jpeg.Options{Quality: coverJPEGQuality}); err != nil {
 		return nil, fmt.Errorf("encode cover JPEG: %w", err)
 	}
 	return output.Bytes(), nil
+}
+
+func cropTallCover(source image.Image) image.Image {
+	bounds := source.Bounds()
+	targetHeight := int(float64(bounds.Dx()) * float64(maxCoverHeight) / float64(maxCoverWidth))
+	if bounds.Dx() <= 0 || bounds.Dy() <= targetHeight || targetHeight <= 0 {
+		return source
+	}
+	cropped := image.NewRGBA(image.Rect(0, 0, bounds.Dx(), targetHeight))
+	draw.Draw(cropped, cropped.Bounds(), source, bounds.Min, draw.Src)
+	return cropped
 }
 
 func coverDimensions(width, height int) (int, int) {

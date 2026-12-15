@@ -56,6 +56,11 @@
   let ratingRefreshState = { state: 'idle', total: 0, matched: 0, unmatched: 0, failed: 0 };
   let ratingRefreshRequest = false;
   let ratingError = '';
+  let coverBackfillTimer;
+  let coverBackfillState = { state: 'idle', total: 0, processed: 0, cached: 0, alreadyCached: 0, skipped: 0, failed: 0 };
+  let coverBackfillRequest = false;
+  let coverBackfillError = '';
+  let coverCacheVersion = 4;
 
   $: searchableCatalogSources = availableSources.filter((source) => source.searchable);
 
@@ -448,6 +453,45 @@
     }
   }
 
+  async function loadCoverBackfillStatus() {
+    try {
+      const response = await fetchWithTimeout('/api/manga/covers/backfill');
+      if (!response.ok) throw new Error(`Cover backfill status request failed (${response.status})`);
+      const payload = await response.json();
+      const wasRunning = coverBackfillState.state === 'running';
+      coverBackfillState = payload.backfill || coverBackfillState;
+      coverBackfillError = '';
+      clearTimeout(coverBackfillTimer);
+      if (coverBackfillState.state === 'running') {
+        coverBackfillTimer = setTimeout(loadCoverBackfillStatus, 1400);
+      } else if (wasRunning) {
+        coverCacheVersion += 1;
+      }
+    } catch (cause) {
+      coverBackfillError = requestError(cause, 'Cover backfill status');
+    }
+  }
+
+  async function backfillCovers() {
+    if (coverBackfillRequest || coverBackfillState.state === 'running') return;
+    coverBackfillRequest = true;
+    coverBackfillError = '';
+    try {
+      const response = await fetchWithTimeout('/api/manga/covers/backfill', 10000, { method: 'POST' });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.message || `Cover backfill failed (${response.status})`);
+      coverBackfillState = payload.backfill || coverBackfillState;
+      if (coverBackfillState.state === 'running') {
+        clearTimeout(coverBackfillTimer);
+        coverBackfillTimer = setTimeout(loadCoverBackfillStatus, 900);
+      }
+    } catch (cause) {
+      coverBackfillError = requestError(cause, 'Cover backfill');
+    } finally {
+      coverBackfillRequest = false;
+    }
+  }
+
   function filterChanged() {
     page = 1;
     syncBookmarkViewState();
@@ -558,13 +602,14 @@
   });
   onMount(async () => {
     syncBookmarkViewState();
-    const results = await Promise.allSettled([loadSources(), loadAvailableSources(), load(), loadRatingRefreshStatus()]);
+    const results = await Promise.allSettled([loadSources(), loadAvailableSources(), load(), loadRatingRefreshStatus(), loadCoverBackfillStatus()]);
     const failures = results.filter((result) => result.status === 'rejected').map((result) => result.reason?.message || String(result.reason));
     if (failures.length) sourceError = failures.join(' · ');
   });
   onDestroy(() => {
     clearTimeout(readinessTimer);
     clearTimeout(ratingPollingTimer);
+    clearTimeout(coverBackfillTimer);
   });
 </script>
 
@@ -582,6 +627,9 @@
     </div>
     <div class="ratingHeadingActions">
       <div class="resultCount">{total.toLocaleString()} manga</div>
+      <button class="quietButton" on:click={backfillCovers} disabled={coverBackfillRequest || coverBackfillState.state === 'running'}>
+        {coverBackfillState.state === 'running' || coverBackfillRequest ? 'Caching covers…' : 'Backfill covers'}
+      </button>
       <button class="quietButton" on:click={refreshRatings} disabled={ratingRefreshRequest || ratingRefreshState.state === 'running'}>
         {ratingRefreshState.state === 'running' || ratingRefreshRequest ? 'Refreshing ratings…' : 'Refresh Ratings'}
       </button>
@@ -590,6 +638,7 @@
 
   {#if sourceError}<div class="alert error" role="alert">{sourceError}</div>{/if}
   {#if ratingError}<div class="alert error inlineAlert" role="alert">{ratingError}</div>{/if}
+  {#if coverBackfillError}<div class="alert error inlineAlert" role="alert">{coverBackfillError}</div>{/if}
 
   <details class="card sourceDirectory">
     <summary>Browse {availableSources.length.toLocaleString()} supported manga sources</summary>
@@ -716,6 +765,11 @@
     {:else if ratingRefreshState.state === 'complete' || ratingRefreshState.state === 'complete_with_errors' || ratingRefreshState.state === 'failed'}
       <p class="smallMuted ratingRefreshStatus" role="status">Ratings {ratingRefreshState.state === 'failed' ? 'refresh failed' : ratingRefreshState.total === 0 ? 'up to date' : 'checked'} · {ratingRefreshState.matched.toLocaleString()} matched · {ratingRefreshState.unmatched.toLocaleString()} unmatched · {ratingRefreshState.failed.toLocaleString()} failed{#if ratingRefreshState.lastError} · {ratingRefreshState.lastError}{/if}</p>
     {/if}
+    {#if coverBackfillState.state === 'running'}
+      <p class="smallMuted ratingRefreshStatus" role="status">Caching local covers: {coverBackfillState.processed.toLocaleString()} / {coverBackfillState.total.toLocaleString()} titles · {coverBackfillState.cached.toLocaleString()} saved · {coverBackfillState.alreadyCached.toLocaleString()} already cached · {coverBackfillState.skipped.toLocaleString()} without local chapters · {coverBackfillState.failed.toLocaleString()} failed</p>
+    {:else if coverBackfillState.state === 'complete' || coverBackfillState.state === 'complete_with_errors' || coverBackfillState.state === 'failed'}
+      <p class="smallMuted ratingRefreshStatus" role="status">Cover cache {coverBackfillState.state === 'failed' ? 'backfill failed' : 'checked'} · {coverBackfillState.cached.toLocaleString()} saved · {coverBackfillState.alreadyCached.toLocaleString()} already cached · {coverBackfillState.skipped.toLocaleString()} without local chapters · {coverBackfillState.failed.toLocaleString()} failed{#if coverBackfillState.lastError} · {coverBackfillState.lastError}{/if}</p>
+    {/if}
 
     {#if error}<div class="alert error inlineAlert">{error}</div>{/if}
     {#if removalError}<div class="alert error inlineAlert" role="alert">{removalError}</div>{/if}
@@ -739,7 +793,7 @@
             <tr>
               <td class="titleCell">
                 <div class="bookmarkTitleWithCover">
-                  <CoverThumbnail connector={row.connector} mangaId={row.mangaId} title={row.title} href={mangaURL(row)} />
+                  <CoverThumbnail connector={row.connector} mangaId={row.mangaId} title={row.title} href={mangaURL(row)} cacheVersion={coverCacheVersion} />
                   <div class="bookmarkTitleText">
                     <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
                     {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
@@ -789,7 +843,7 @@
       <div class="bookmarkCoverGrid">
         {#each rows as row (bookmarkKey(row))}
           <article class="bookmarkCoverCard">
-            <CoverThumbnail size="card" connector={row.connector} mangaId={row.mangaId} title={row.title} href={mangaURL(row)} />
+            <CoverThumbnail size="card" connector={row.connector} mangaId={row.mangaId} title={row.title} href={mangaURL(row)} cacheVersion={coverCacheVersion} />
             <div class="bookmarkCoverInfo">
               <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
               {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}

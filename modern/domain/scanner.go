@@ -587,41 +587,64 @@ func (s *Scanner) FetchPreviewPage(ctx context.Context, connector string, page P
 }
 
 // FetchMangaCoverImage loads the first page of a title's first chapter, or a
-// specific chapter when chapterID is provided. Bookmark covers resolve their
-// first chapter from the live connector so a removed title cannot keep an old
-// first-chapter cover; specific chapter covers may use cached chapter metadata.
-// It deliberately avoids ListMangaChapters so rendering a cover cannot rewrite
-// bookmark metadata, chapter caches, or reading progress.
+// specific chapter when chapterID is provided. It prefers a matching local
+// archive, then falls back to the source. Bookmark covers can use the earliest
+// local chapter when the source no longer exposes page data. It deliberately
+// avoids ListMangaChapters so rendering a cover cannot rewrite bookmark
+// metadata, chapter caches, or reading progress.
 func (s *Scanner) FetchMangaCoverImage(ctx context.Context, bookmark model.Bookmark, chapterID string) ([]byte, error) {
 	connectorID := strings.ToLower(strings.TrimSpace(bookmark.Connector))
 	if connectorID == "" || strings.TrimSpace(bookmark.MangaID) == "" {
 		return nil, errors.New("connector and manga ID are required to load a cover")
 	}
-	connector := s.connectors[connectorID]
-	if connector == nil {
-		return nil, fmt.Errorf("connector %q is not supported by the Go app", bookmark.Connector)
-	}
 	if s.store == nil {
 		return nil, errors.New("bookmark store is unavailable")
 	}
 
-	var chapters []Chapter
-	if chapterID != "" {
-		cached, err := s.store.ListCachedChapters(ctx, connectorID, bookmark.MangaID)
-		if err != nil {
-			return nil, fmt.Errorf("load cached chapters: %w", err)
+	cached, err := s.store.ListCachedChapters(ctx, connectorID, bookmark.MangaID)
+	if err != nil {
+		return nil, fmt.Errorf("load cached chapters: %w", err)
+	}
+	cachedChapters := make([]Chapter, 0, len(cached))
+	for _, item := range cached {
+		cachedChapters = append(cachedChapters, Chapter{ID: item.ID, Title: item.Title, Language: item.Language})
+	}
+	if cachedChapter, found := findCoverChapter(cachedChapters, chapterID, bookmark); found {
+		if data, err := s.fetchDownloadedChapterCover(ctx, bookmark, cachedChapter); err == nil {
+			return data, nil
 		}
-		chapters = make([]Chapter, 0, len(cached))
-		for _, item := range cached {
-			chapters = append(chapters, Chapter{ID: item.ID, Title: item.Title, Language: item.Language})
+	}
+	if chapterID == "" && len(cachedChapters) > 0 {
+		if firstCached, found := findCoverChapter(cachedChapters, "", bookmark); found {
+			if data, err := s.fetchDownloadedChapterCover(ctx, bookmark, firstCached); err == nil {
+				return data, nil
+			}
 		}
 	}
 
-	chapter, found := findCoverChapter(chapters, chapterID, bookmark)
+	connector := s.connectors[connectorID]
+	if connector == nil {
+		if chapterID == "" {
+			if data, err := s.FetchDownloadedMangaCoverImage(ctx, bookmark); err == nil {
+				return data, nil
+			}
+		}
+		return nil, fmt.Errorf("connector %q is not supported by the Go app", bookmark.Connector)
+	}
+
+	chapter := Chapter{}
+	found := false
+	if chapterID != "" {
+		chapter, found = findCoverChapter(cachedChapters, chapterID, bookmark)
+	}
 	if !found {
 		liveChapters, err := connector.ListChapters(ctx, s.clientFor(connectorID), bookmark)
 		if err != nil {
-			return nil, fmt.Errorf("list chapters for cover: %w", err)
+			listErr := fmt.Errorf("list chapters for cover: %w", err)
+			if chapterID == "" {
+				return s.fallbackDownloadedMangaCover(ctx, bookmark, listErr)
+			}
+			return nil, listErr
 		}
 		chapter, found = findCoverChapter(liveChapters, chapterID, bookmark)
 	}
@@ -629,21 +652,47 @@ func (s *Scanner) FetchMangaCoverImage(ctx context.Context, bookmark model.Bookm
 		if chapterID != "" {
 			return nil, errors.New("requested chapter is no longer available from the connector")
 		}
-		return nil, errors.New("no chapters are available for this title")
+		return s.fallbackDownloadedMangaCover(ctx, bookmark, errors.New("no chapters are available for this title"))
+	}
+	if data, err := s.fetchDownloadedChapterCover(ctx, bookmark, chapter); err == nil {
+		return data, nil
 	}
 
 	pages, err := connector.ListPages(ctx, s.clientFor(connectorID), chapter)
 	if err != nil {
-		return nil, fmt.Errorf("list first page for %s: %w", chapter.Title, err)
+		pageErr := fmt.Errorf("list first page for %s: %w", chapter.Title, err)
+		if chapterID == "" {
+			return s.fallbackDownloadedMangaCover(ctx, bookmark, pageErr)
+		}
+		return nil, pageErr
 	}
 	if len(pages) == 0 {
-		return nil, fmt.Errorf("chapter %q has no pages", chapter.Title)
+		pageErr := fmt.Errorf("chapter %q has no pages", chapter.Title)
+		if chapterID == "" {
+			return s.fallbackDownloadedMangaCover(ctx, bookmark, pageErr)
+		}
+		return nil, pageErr
 	}
 	data, _, err := s.FetchPreviewPage(ctx, connectorID, pages[0])
 	if err != nil {
-		return nil, fmt.Errorf("fetch first page for %s: %w", chapter.Title, err)
+		pageErr := fmt.Errorf("fetch first page for %s: %w", chapter.Title, err)
+		if chapterID == "" {
+			return s.fallbackDownloadedMangaCover(ctx, bookmark, pageErr)
+		}
+		return nil, pageErr
 	}
 	return data, nil
+}
+
+func (s *Scanner) fallbackDownloadedMangaCover(ctx context.Context, bookmark model.Bookmark, sourceErr error) ([]byte, error) {
+	data, err := s.FetchDownloadedMangaCoverImage(ctx, bookmark)
+	if err == nil {
+		return data, nil
+	}
+	if errors.Is(err, ErrNoDownloadedChapterCover) {
+		return nil, sourceErr
+	}
+	return nil, fmt.Errorf("%w; downloaded-cover fallback: %v", sourceErr, err)
 }
 
 func findCoverChapter(chapters []Chapter, chapterID string, bookmark model.Bookmark) (Chapter, bool) {

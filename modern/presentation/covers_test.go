@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -42,6 +44,32 @@ func TestEncodeCoverJPEGResizesToThumbnailBounds(t *testing.T) {
 	}
 	if config.Width != 320 || config.Height != 480 {
 		t.Fatalf("cached cover size = %dx%d; want 320x480", config.Width, config.Height)
+	}
+}
+
+func TestEncodeCoverJPEGCropsVeryTallCoverAtTop(t *testing.T) {
+	source := image.NewRGBA(image.Rect(0, 0, 100, 1000))
+	draw.Draw(source, image.Rect(0, 0, 100, 200), &image.Uniform{C: color.RGBA{R: 230, G: 30, B: 20, A: 255}}, image.Point{}, draw.Src)
+	draw.Draw(source, image.Rect(0, 200, 100, 1000), &image.Uniform{C: color.RGBA{R: 20, G: 40, B: 230, A: 255}}, image.Point{}, draw.Src)
+	var input bytes.Buffer
+	if err := png.Encode(&input, source); err != nil {
+		t.Fatal(err)
+	}
+
+	encoded, err := encodeCoverJPEG(input.Bytes())
+	if err != nil {
+		t.Fatalf("encodeCoverJPEG() error = %v", err)
+	}
+	decoded, err := jpeg.Decode(bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Bounds().Dx() != 100 || decoded.Bounds().Dy() != 150 {
+		t.Fatalf("cropped cover size = %dx%d; want 100x150", decoded.Bounds().Dx(), decoded.Bounds().Dy())
+	}
+	center := color.RGBAModel.Convert(decoded.At(50, 75)).(color.RGBA)
+	if center.R < 150 || center.B > 100 {
+		t.Fatalf("cropped cover center color = %v; want top red region, not lower blue region", center)
 	}
 }
 
@@ -103,6 +131,94 @@ func TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest(t *testing.T) {
 	}
 }
 
+func TestMangaCoverBackfillUsesLocalArchiveAndPreservesReadProgress(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	downloadDir := filepath.Join(root, "downloads")
+	if err := os.MkdirAll(downloadDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha Original Title"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "alpha", "ch1", "Chapter 1", "Chapter 1", 7); err != nil {
+		t.Fatal(err)
+	}
+	page := testCoverPNG(t, 100, 1000)
+	archivePath := filepath.Join(downloadDir, "Alpha", "Chapter 1.cbz")
+	writePresentationCoverCBZ(t, archivePath, page)
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: domain.ChapterTitleKey("Chapter 1", "en"),
+		Title: "Chapter 1", Path: archivePath, PageCount: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := New(store, domain.NewLibrary(store, filepath.Join(root, "legacy.json")), domain.NewScanner(store, downloadDir, false, ".cbz"), t.TempDir(), databasePath, downloadDir)
+	app := server.App()
+
+	startResponse, err := app.Test(httptest.NewRequest(http.MethodPost, "/api/manga/covers/backfill", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer startResponse.Body.Close()
+	if startResponse.StatusCode != http.StatusAccepted {
+		t.Fatalf("POST /api/manga/covers/backfill status = %d; want 202", startResponse.StatusCode)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	var progress coverBackfillProgress
+	for time.Now().Before(deadline) {
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/manga/covers/backfill", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload struct {
+			Backfill coverBackfillProgress `json:"backfill"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+			_ = response.Body.Close()
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		progress = payload.Backfill
+		if progress.State != "running" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if progress.State != "complete" || progress.Total != 1 || progress.Processed != 1 || progress.Cached != 1 {
+		t.Fatalf("cover backfill progress = %+v; want one cached title", progress)
+	}
+	cachePath, _ := server.mangaCoverCachePath(bookmark.Connector, bookmark.MangaID, "")
+	encoded, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := jpeg.DecodeConfig(bytes.NewReader(encoded))
+	if err != nil || config.Width != 100 || config.Height != 150 {
+		t.Fatalf("backfilled cover dimensions = %+v, %v; want a cropped 100x150 JPEG", config, err)
+	}
+	query := url.Values{"connector": {bookmark.Connector}, "mangaId": {bookmark.MangaID}}
+	coverResponse, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/manga/cover?"+query.Encode(), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer coverResponse.Body.Close()
+	if coverResponse.StatusCode != http.StatusOK || coverResponse.Header.Get("Content-Type") != "image/jpeg" {
+		t.Fatalf("backfilled cover response = %d %q; want 200 image/jpeg", coverResponse.StatusCode, coverResponse.Header.Get("Content-Type"))
+	}
+	progressState, found, err := store.GetReadingProgress(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil || !found || progressState.Page != 7 || progressState.Status != model.ReadingStatusStarted {
+		t.Fatalf("reading progress after cover backfill = %+v, found=%v, err=%v", progressState, found, err)
+	}
+}
+
 func TestCoverCacheExpiresAndMissingSourcesAreRecognized(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cover.jpg")
 	if err := os.WriteFile(path, []byte("cached"), 0o600); err != nil {
@@ -146,4 +262,33 @@ func testCoverPNG(t *testing.T, width, height int) []byte {
 		t.Fatal(err)
 	}
 	return output.Bytes()
+}
+
+func writePresentationCoverCBZ(t *testing.T, path string, page []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(file)
+	entry, err := archive.Create("0001.png")
+	if err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if _, err := entry.Write(page); err != nil {
+		_ = archive.Close()
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
 }

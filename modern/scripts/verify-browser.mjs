@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { readBookmarkViewState, saveBookmarkViewState } from '../svelte/src/lib/bookmark-state.js';
 import { chapterNeighborsDescending, chapterPositionDescending, loadReaderPreferences, resolveReaderLayout, saveReaderPreferences, sortChapters } from '../svelte/src/lib/reader-state.js';
@@ -75,6 +76,28 @@ function crc32(data) {
     for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
   }
   return (crc ^ 0xffffffff) >>> 0;
+}
+
+function onePixelPNG() {
+  const chunk = (name, data) => {
+    const type = Buffer.from(name);
+    const length = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    const checksum = Buffer.alloc(4);
+    checksum.writeUInt32BE(crc32(Buffer.concat([type, data])));
+    return Buffer.concat([length, type, data, checksum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(1, 0);
+  header.writeUInt32BE(1, 4);
+  header[8] = 8;
+  header[9] = 6;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(Buffer.from([0, 255, 255, 255, 255]))),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
 }
 
 function zipFiles(files) {
@@ -322,10 +345,10 @@ try {
     title: { connector: 'Fixture', manga: 'Manga Alpha' },
     key: { connector: 'fixture', manga: 'alpha' },
   }]));
-  const onePixelPNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p4sAAAAASUVORK5CYII=', 'base64');
+  const onePixelPNGData = onePixelPNG();
   await writeFile(path.join(mangaDirectory, 'Chapter 1.cbz'), zipFiles([
-    { name: '0001.png', data: onePixelPNG },
-    { name: '0002.png', data: onePixelPNG },
+    { name: '0001.png', data: onePixelPNGData },
+    { name: '0002.png', data: onePixelPNGData },
   ]));
 
   const env = {
@@ -802,7 +825,16 @@ try {
       })()`);
       assert.equal(bookmarkCoverLink.tag, 'A', 'bookmark cover is a normal navigation link');
       assert.equal(bookmarkCoverLink.href, bookmarkCoverLink.titleHref, 'bookmark cover opens the same chapter list as the title link');
-      assert.equal(bookmarkCoverLink.cacheVersion, '3', 'cover URL uses the current cache-busting version');
+      assert.equal(bookmarkCoverLink.cacheVersion, '4', 'cover URL uses the current cache-busting version');
+      const coverBackfillButton = await browserSession.evaluate(`Array.from(document.querySelectorAll('.ratingHeadingActions button')).find((button) => button.textContent.includes('Backfill covers'))?.textContent.trim() || ''`);
+      assert.equal(coverBackfillButton, 'Backfill covers', 'bookmarks offer an explicit downloaded-cover backfill action');
+      await browserSession.evaluate(`Array.from(document.querySelectorAll('.ratingHeadingActions button')).find((button) => button.textContent.includes('Backfill covers'))?.click()`);
+      const coverBackfillStatus = await waitForBody(browserSession, (body) => body.includes('Cover cache checked'), 'Downloaded cover backfill status');
+      assert.match(coverBackfillStatus, /Cover cache checked/, 'the completed downloaded-cover backfill is visible');
+      const coverBackfillResult = await browserSession.evaluate(`fetch('/api/manga/covers/backfill').then((response) => response.json()).then((payload) => payload.backfill)`);
+      assert.equal(coverBackfillResult.state, 'complete', `local cover backfill finishes successfully: ${JSON.stringify(coverBackfillResult)}`);
+      assert.equal(coverBackfillResult.processed, coverBackfillResult.total, 'local cover backfill processes every title');
+      assert.ok(coverBackfillResult.cached + coverBackfillResult.alreadyCached > 0, "the fixture's downloaded archive supplies a cached cover");
       await browserSession.evaluate(`document.querySelector('.coverViewToggle button:last-child')?.click()`);
       await browserSession.evaluate('new Promise((resolve) => requestAnimationFrame(resolve))');
       const bookmarkCardCoverLink = await browserSession.evaluate(`(() => {

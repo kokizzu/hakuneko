@@ -5,13 +5,14 @@
   export let title = '';
   export let size = 'row';
   export let href = '';
+  export let cacheVersion = 4;
 
   let failed = false;
   let loaded = false;
   let hovering = false;
   let previewStyle = '';
 
-  $: query = new URLSearchParams({ connector, mangaId, v: '3' });
+  $: query = new URLSearchParams({ connector, mangaId, v: String(cacheVersion) });
   $: if (chapterId) query.set('chapterId', chapterId);
   $: imageURL = `/api/manga/cover?${query}`;
   $: if (imageURL) {

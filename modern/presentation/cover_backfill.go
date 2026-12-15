@@ -1,0 +1,199 @@
+package presentation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+type coverBackfillProgress struct {
+	State         string    `json:"state"`
+	Total         int       `json:"total"`
+	Processed     int       `json:"processed"`
+	Cached        int       `json:"cached"`
+	AlreadyCached int       `json:"alreadyCached"`
+	Skipped       int       `json:"skipped"`
+	Failed        int       `json:"failed"`
+	StartedAt     time.Time `json:"startedAt,omitempty"`
+	UpdatedAt     time.Time `json:"updatedAt,omitempty"`
+	LastError     string    `json:"lastError,omitempty"`
+}
+
+func (s *Server) getCoverBackfillStatus(c *fiber.Ctx) error {
+	return c.JSON(fiber.Map{"backfill": s.coverBackfillSnapshot()})
+}
+
+func (s *Server) startCoverBackfill(c *fiber.Ctx) error {
+	if s.store == nil || s.scanner == nil {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "cover backfill is unavailable")
+	}
+	s.coverBackfillMu.Lock()
+	if s.coverBackfill.State == "running" {
+		state := s.coverBackfill
+		s.coverBackfillMu.Unlock()
+		return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"started": false, "backfill": state})
+	}
+	now := time.Now().UTC()
+	s.coverBackfill = coverBackfillProgress{State: "running", StartedAt: now, UpdatedAt: now}
+	state := s.coverBackfill
+	s.coverBackfillMu.Unlock()
+	go s.runDownloadedCoverBackfill()
+	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{"started": true, "backfill": state})
+}
+
+func (s *Server) coverBackfillSnapshot() coverBackfillProgress {
+	s.coverBackfillMu.Lock()
+	defer s.coverBackfillMu.Unlock()
+	return s.coverBackfill
+}
+
+func (s *Server) updateCoverBackfill(update func(*coverBackfillProgress)) {
+	s.coverBackfillMu.Lock()
+	defer s.coverBackfillMu.Unlock()
+	update(&s.coverBackfill)
+	s.coverBackfill.UpdatedAt = time.Now().UTC()
+}
+
+func (s *Server) runDownloadedCoverBackfill() {
+	ctx := context.Background()
+	bookmarks, total, err := s.store.ListBookmarks(ctx, "", "", 500, 0)
+	if err != nil {
+		s.finishCoverBackfill(err)
+		return
+	}
+	for offset := len(bookmarks); offset < total; offset += 500 {
+		batch, _, err := s.store.ListBookmarks(ctx, "", "", 500, offset)
+		if err != nil {
+			s.finishCoverBackfill(err)
+			return
+		}
+		bookmarks = append(bookmarks, batch...)
+	}
+	sources, err := s.store.ListCanonicalTitleSources(ctx)
+	if err != nil {
+		s.finishCoverBackfill(err)
+		return
+	}
+	canonical := groupCanonicalBookmarks(bookmarks, sources, map[string][]model.CachedChapter{}, map[string]map[string]struct{}{}, true)
+	sourceBookmarks := make(map[string]model.Bookmark, len(bookmarks))
+	for _, bookmark := range bookmarks {
+		sourceBookmarks[downloadUsageKey(bookmark.Connector, bookmark.MangaID)] = bookmark
+	}
+	s.updateCoverBackfill(func(state *coverBackfillProgress) { state.Total = len(canonical) })
+	if len(canonical) == 0 {
+		s.updateCoverBackfill(func(state *coverBackfillProgress) { state.State = "complete" })
+		return
+	}
+
+	workers := min(4, len(canonical))
+	jobs := make(chan model.Bookmark)
+	var wait sync.WaitGroup
+	for range workers {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			for bookmark := range jobs {
+				outcome, err := s.backfillOneDownloadedCover(ctx, bookmark, sourceBookmarks)
+				s.updateCoverBackfill(func(state *coverBackfillProgress) {
+					state.Processed++
+					switch outcome {
+					case "cached":
+						state.Cached++
+					case "already-cached":
+						state.AlreadyCached++
+					case "skipped":
+						state.Skipped++
+					case "failed":
+						state.Failed++
+						if state.LastError == "" && err != nil {
+							state.LastError = err.Error()
+						}
+					}
+				})
+			}
+		}()
+	}
+	for _, bookmark := range canonical {
+		jobs <- bookmark
+	}
+	close(jobs)
+	wait.Wait()
+	s.updateCoverBackfill(func(state *coverBackfillProgress) {
+		if state.Failed == 0 {
+			state.State = "complete"
+		} else {
+			state.State = "complete_with_errors"
+		}
+	})
+}
+
+func (s *Server) backfillOneDownloadedCover(ctx context.Context, primary model.Bookmark, sourceBookmarks map[string]model.Bookmark) (string, error) {
+	s.coverMu.Lock()
+	if s.coverSem == nil {
+		s.coverSem = make(chan struct{}, 4)
+	}
+	semaphore := s.coverSem
+	s.coverMu.Unlock()
+	select {
+	case semaphore <- struct{}{}:
+		defer func() { <-semaphore }()
+	case <-ctx.Done():
+		return "failed", ctx.Err()
+	}
+
+	cachePath, _ := s.mangaCoverCachePath(primary.Connector, primary.MangaID, "")
+	if info, err := os.Stat(cachePath); err == nil && coverCacheFresh(info, time.Now()) {
+		return "already-cached", nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "failed", fmt.Errorf("inspect %s cover cache: %w", primary.Title, err)
+	}
+
+	sources := primary.Sources
+	if len(sources) == 0 {
+		sources = []model.CanonicalTitleSource{{Connector: primary.Connector, MangaID: primary.MangaID, IsPrimary: true}}
+	}
+	var lastErr error
+	for _, source := range sources {
+		bookmark, found := sourceBookmarks[downloadUsageKey(source.Connector, source.MangaID)]
+		if !found {
+			continue
+		}
+		data, err := s.scanner.FetchDownloadedMangaCoverImage(ctx, bookmark)
+		if errors.Is(err, domain.ErrNoDownloadedChapterCover) {
+			continue
+		}
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		encoded, err := encodeCoverJPEG(data)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if err := writeCachedCover(cachePath, encoded); err != nil {
+			lastErr = err
+			continue
+		}
+		return "cached", nil
+	}
+	if lastErr != nil {
+		return "failed", fmt.Errorf("cache downloaded cover for %s: %w", primary.Title, lastErr)
+	}
+	return "skipped", nil
+}
+
+func (s *Server) finishCoverBackfill(err error) {
+	s.updateCoverBackfill(func(state *coverBackfillProgress) {
+		state.State = "failed"
+		state.Failed++
+		state.LastError = err.Error()
+	})
+}

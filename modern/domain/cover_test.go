@@ -1,12 +1,14 @@
 package domain
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"image"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -14,18 +16,22 @@ import (
 )
 
 type coverFixtureConnector struct {
-	chapters []Chapter
-	pageURL  string
-	seen     string
+	chapters  []Chapter
+	pageURL   string
+	seen      string
+	listCalls int
+	pageCalls int
 }
 
 func (*coverFixtureConnector) ID() string { return "fixture" }
 
 func (c *coverFixtureConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
+	c.listCalls++
 	return append([]Chapter(nil), c.chapters...), nil
 }
 
 func (c *coverFixtureConnector) ListPages(_ context.Context, _ *http.Client, chapter Chapter) ([]Page, error) {
+	c.pageCalls++
 	c.seen = chapter.ID
 	return []Page{{URL: c.pageURL}}, nil
 }
@@ -102,5 +108,141 @@ func TestFetchMangaCoverImageIgnoresStaleCachedChaptersWhenLiveTitleIsMissing(t 
 	}
 	if connector.seen != "" {
 		t.Fatalf("cover fetch used stale cached chapter %q after live title disappeared", connector.seen)
+	}
+}
+
+func TestFetchMangaCoverImageUsesDownloadedFirstChapterWithoutNetwork(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	downloadDir := filepath.Join(root, "downloads")
+	if err := os.MkdirAll(downloadDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha Original Title"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", []model.CachedChapter{{ID: "ch1", Title: "Chapter 1", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	page := coverFixturePNG(t)
+	archivePath := filepath.Join(downloadDir, "Alpha", "Chapter 1.cbz")
+	writeCoverCBZ(t, archivePath, page)
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: ChapterTitleKey("Chapter 1", "en"),
+		Title: "Chapter 1", Path: archivePath, PageCount: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	connector := &coverFixtureConnector{chapters: []Chapter{{ID: "ch1", Title: "Chapter 1", Language: "en"}}}
+	scanner := NewScanner(store, downloadDir, false, ".cbz")
+	scanner.connectors["fixture"] = connector
+
+	data, err := scanner.FetchMangaCoverImage(ctx, bookmark, "")
+	if err != nil {
+		t.Fatalf("FetchMangaCoverImage() error = %v", err)
+	}
+	if !bytes.Equal(data, page) {
+		t.Fatal("cover bytes did not come from the downloaded Chapter 1 archive")
+	}
+	if connector.listCalls != 0 || connector.pageCalls != 0 {
+		t.Fatalf("cover used upstream calls: ListChapters=%d ListPages=%d", connector.listCalls, connector.pageCalls)
+	}
+}
+
+func TestFetchMangaCoverImageFallsBackToDownloadedChapterWhenFirstChapterHasNoPages(t *testing.T) {
+	pageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "chapter page unavailable", http.StatusBadGateway)
+	}))
+	defer pageServer.Close()
+	ctx := context.Background()
+	root := t.TempDir()
+	downloadDir := filepath.Join(root, "downloads")
+	if err := os.MkdirAll(downloadDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha Original Title"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", []model.CachedChapter{
+		{ID: "ch1", Title: "Chapter 1", Language: "en"},
+		{ID: "ch2", Title: "Chapter 2", Language: "en"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page := coverFixturePNG(t)
+	archivePath := filepath.Join(downloadDir, "Alpha", "Chapter 2.cbz")
+	writeCoverCBZ(t, archivePath, page)
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: ChapterTitleKey("Chapter 2", "en"),
+		Title: "Chapter 2", Path: archivePath, PageCount: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	connector := &coverFixtureConnector{
+		chapters: []Chapter{{ID: "ch1", Title: "Chapter 1", Language: "en"}},
+		pageURL:  pageServer.URL,
+	}
+	scanner := NewScanner(store, downloadDir, false, ".cbz")
+	scanner.connectors["fixture"] = connector
+
+	data, err := scanner.FetchMangaCoverImage(ctx, bookmark, "")
+	if err != nil {
+		t.Fatalf("FetchMangaCoverImage() error = %v", err)
+	}
+	if !bytes.Equal(data, page) {
+		t.Fatal("cover bytes did not fall back to the downloaded Chapter 2 archive")
+	}
+	if connector.seen != "ch1" || connector.pageCalls != 1 {
+		t.Fatalf("cover upstream probe = chapter %q, calls=%d; want first chapter once before local fallback", connector.seen, connector.pageCalls)
+	}
+}
+
+func coverFixturePNG(t *testing.T) []byte {
+	t.Helper()
+	var output bytes.Buffer
+	if err := png.Encode(&output, image.NewRGBA(image.Rect(0, 0, 12, 18))); err != nil {
+		t.Fatal(err)
+	}
+	return output.Bytes()
+}
+
+func writeCoverCBZ(t *testing.T, path string, page []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(file)
+	entry, err := archive.Create("0001.png")
+	if err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if _, err := entry.Write(page); err != nil {
+		_ = archive.Close()
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
 	}
 }

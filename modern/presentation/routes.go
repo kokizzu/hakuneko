@@ -39,6 +39,8 @@ type Server struct {
 	coverMu          sync.Mutex
 	coverJobs        map[string]*coverCacheJob
 	coverSem         chan struct{}
+	coverBackfillMu  sync.Mutex
+	coverBackfill    coverBackfillProgress
 	ratingMu         sync.Mutex
 	ratingActive     bool
 	ratingHTTP       *http.Client
@@ -88,6 +90,8 @@ func (s *Server) App() *fiber.App {
 	app.Delete("/api/bookmarks/downloads", s.deleteBookmarkDownloads)
 	app.Delete("/api/bookmarks/downloaded-chapter-files", s.deleteSelectedBookmarkDownloads)
 	app.Delete("/api/bookmarks", s.removeBookmark)
+	app.Get("/api/manga/covers/backfill", s.getCoverBackfillStatus)
+	app.Post("/api/manga/covers/backfill", s.startCoverBackfill)
 	app.Get("/api/manga/cover", s.getMangaCover)
 	app.Get("/api/manga/chapters", s.getMangaChapters)
 	app.Get("/api/manga/queue-status", s.getMangaQueueStatus)
