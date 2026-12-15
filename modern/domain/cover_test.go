@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -132,10 +133,11 @@ func TestFetchMangaCoverImageUsesDownloadedFirstChapterWithoutNetwork(t *testing
 	}
 	page := coverFixturePNG(t)
 	archivePath := filepath.Join(downloadDir, "Alpha", "Chapter 1.cbz")
-	writeCoverCBZ(t, archivePath, page)
+	// Empty image entries must not block the usable page that follows them.
+	writeCoverCBZ(t, archivePath, []byte{}, page)
 	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
 		Connector: "fixture", MangaID: "alpha", TitleKey: ChapterTitleKey("Chapter 1", "en"),
-		Title: "Chapter 1", Path: archivePath, PageCount: 1,
+		Title: "Chapter 1", Path: archivePath, PageCount: 2,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +220,7 @@ func coverFixturePNG(t *testing.T) []byte {
 	return output.Bytes()
 }
 
-func writeCoverCBZ(t *testing.T, path string, page []byte) {
+func writeCoverCBZ(t *testing.T, path string, pages ...[]byte) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
@@ -228,15 +230,18 @@ func writeCoverCBZ(t *testing.T, path string, page []byte) {
 		t.Fatal(err)
 	}
 	archive := zip.NewWriter(file)
-	entry, err := archive.Create("0001.png")
-	if err != nil {
-		_ = file.Close()
-		t.Fatal(err)
-	}
-	if _, err := entry.Write(page); err != nil {
-		_ = archive.Close()
-		_ = file.Close()
-		t.Fatal(err)
+	for index, page := range pages {
+		entry, err := archive.Create(fmt.Sprintf("%04d.png", index+1))
+		if err != nil {
+			_ = archive.Close()
+			_ = file.Close()
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(page); err != nil {
+			_ = archive.Close()
+			_ = file.Close()
+			t.Fatal(err)
+		}
 	}
 	if err := archive.Close(); err != nil {
 		_ = file.Close()

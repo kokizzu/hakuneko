@@ -125,6 +125,9 @@ func (s *Scanner) readDownloadedChapterCover(path string) ([]byte, error) {
 		if len(data) > maxDownloadedCoverPageBytes {
 			return nil, fmt.Errorf("downloaded cover page exceeds %d MiB", maxDownloadedCoverPageBytes>>20)
 		}
+		if len(data) == 0 {
+			continue
+		}
 		return data, nil
 	}
 	return nil, errors.New("downloaded chapter archive contains no readable image page")
@@ -155,6 +158,9 @@ func readFirstDownloadedDirectoryImage(root string) ([]byte, error) {
 	for _, path := range paths {
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if info.Size() == 0 {
 			continue
 		}
 		if info.Size() > maxDownloadedCoverPageBytes {
