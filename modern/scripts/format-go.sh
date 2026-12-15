@@ -15,6 +15,8 @@ gofmt -w \
 	domain/mangadex_rate_limit_test.go \
 	domain/catalog.go \
 	domain/catalog_test.go \
+	domain/ocecomic.go \
+	domain/ocecomic_test.go \
 	domain/sources.go \
 	domain/sources_test.go \
 	domain/connector_health_test.go \

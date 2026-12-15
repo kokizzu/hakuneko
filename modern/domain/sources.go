@@ -128,6 +128,8 @@ func sourceDisplayName(id string) string {
 		return "XComic.me"
 	case "xoxocomic":
 		return "Xoxocomic"
+	case "ocecomic":
+		return "OceComic"
 	case "nhentai":
 		return "nHentai"
 	case "nexustoon":

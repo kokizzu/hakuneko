@@ -1,6 +1,9 @@
-.PHONY: test test-cover test-existing-download-importer test-faulty-connectors verify-http verify-built-http verify-sources
+.PHONY: test test-ocecomic test-cover test-existing-download-importer test-faulty-connectors verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
+
+test-ocecomic:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestOceComic'
 
 test-existing-download-importer:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model -run '^(TestExistingDownloadsImporterSkipsCanonicalVariantContainer|TestForgetDownloadedChapterMappingRefusesChapterStateReferences)$$'

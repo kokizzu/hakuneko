@@ -23,6 +23,8 @@ modern/domain/connectors_http_test.go
 modern/domain/manga_here.go
 modern/domain/nhentai.go
 modern/domain/nhentai_test.go
+modern/domain/ocecomic.go
+modern/domain/ocecomic_test.go
 modern/domain/mangadex_test.go
 modern/domain/mangahere_test.go
 modern/domain/scanner.go

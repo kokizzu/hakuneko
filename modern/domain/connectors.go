@@ -62,6 +62,7 @@ func NewConnectors() map[string]Connector {
 		"zazamanga":       siteConnector{id: "zazamanga", base: "https://www.zazamanga.com", kind: "wordpress", defaultLanguage: "en"},
 		"webtoon":         siteConnector{id: "webtoon", base: "https://www.webtoons.com", kind: "webtoon", defaultLanguage: "en"},
 		"xoxocomic":       siteConnector{id: "xoxocomic", base: "https://xoxocomic.com", kind: "xoxocomic", defaultLanguage: "en"},
+		"ocecomic":        siteConnector{id: "ocecomic", base: "https://ocecomic.com", kind: "ocecomic", defaultLanguage: "en"},
 		"batoto":          batotoConnector{base: "https://bato.to"},
 		"hentai2read":     hentai2ReadConnector{base: "https://hentai2read.com"},
 		"mangakakalotfun": mangaHubConnector{base: "https://mangahub.io", apiURL: "https://api.mghcdn.com/graphql", cdnBase: "https://imgx.mghcdn.com", path: "m01", access: &mangaHubAccessState{}},
@@ -196,6 +197,8 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 		return komaScansChapters(ctx, client, c.base, bookmark)
 	case "xoxocomic":
 		return xoxocomicChapters(ctx, client, c.base, bookmark)
+	case "ocecomic":
+		return ocecomicChapters(ctx, client, c.base, bookmark)
 	case "roliascan":
 		return roliaScanChapters(ctx, client, c.base, bookmark)
 	case "mangadot":
@@ -380,6 +383,8 @@ func (c siteConnector) ListPages(ctx context.Context, client *http.Client, chapt
 		})
 	case "xoxocomic":
 		return xoxocomicPages(ctx, client, chapter.ID)
+	case "ocecomic":
+		return ocecomicPages(ctx, client, c.base, chapter.ID)
 	case "roliascan":
 		return roliaScanPages(ctx, client, chapter.ID)
 	case "mangadot":
