@@ -102,6 +102,60 @@ func TestExistingDownloadsImporterUnderstandsCanonicalTitleLayoutAndPrefersIt(t 
 	}
 }
 
+func TestExistingDownloadsImporterSkipsCanonicalVariantContainer(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "komikindoid", ConnectorName: "KomikIndoId", MangaID: "/komik/maxed-out-leveling/", Title: "Maxed Out Leveling"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloadRoot := filepath.Join(root, "downloads")
+	variantArchive := filepath.Join(CanonicalTitleSourceDirectory(downloadRoot, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, "id"), "_variants", "886f9d02a378cb9c", "Chapter 1.cbz")
+	if err := os.MkdirAll(filepath.Dir(variantArchive), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(variantArchive, []byte("preserve variant archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	variantContainer := filepath.Dir(filepath.Dir(variantArchive))
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector,
+		MangaID:   bookmark.MangaID,
+		TitleKey:  ChapterTitleKey("_variants", "id"),
+		Title:     "_variants",
+		Path:      variantContainer,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := NewLibrary(store, "legacy.json").ImportExistingDownloads(ctx, downloadRoot, false, ".cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Files != 0 || report.Rows != 0 || report.InvalidDirectoryRowsRemoved != 1 {
+		t.Fatalf("import report = %+v; want reserved variant directory ignored and its phantom row removed", report)
+	}
+	downloaded, err := store.ListDownloadedChapters(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(downloaded) != 0 {
+		t.Fatalf("downloaded chapter entries = %+v; want no phantom variants chapter", downloaded)
+	}
+	if content, err := os.ReadFile(variantArchive); err != nil || string(content) != "preserve variant archive" {
+		t.Fatalf("variant archive changed: %q err=%v", content, err)
+	}
+}
+
 func TestNormalizeChapterTitleIgnoresLanguageAndScanGroup(t *testing.T) {
 	got := NormalizeChapterTitle("Vol.01 Ch.0001 - First chapter (en) [Group Name]")
 	want := "vol 01 ch 0001 first chapter"

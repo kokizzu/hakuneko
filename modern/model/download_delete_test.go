@@ -7,6 +7,36 @@ import (
 	"testing"
 )
 
+func TestForgetDownloadedChapterMappingRefusesChapterStateReferences(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := Bookmark{Connector: "fixture", MangaID: "series-1", Title: "Series One"}
+	if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "_variants")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: "variants lang en", Title: "_variants", Path: path}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, "chapter-variants", "_variants", "en", "downloaded", path, ""); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := store.ForgetDownloadedChapterMapping(ctx, bookmark.Connector, bookmark.MangaID, "variants lang en", path)
+	if err == nil || removed {
+		t.Fatalf("ForgetDownloadedChapterMapping() = %v, %v; want safe refusal", removed, err)
+	}
+	if _, err := store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, "variants lang en"); err != nil {
+		t.Fatalf("download mapping was removed despite chapter-state reference: %v", err)
+	}
+}
+
 func TestDeleteDownloadedChapterFilesSkipsOnlySelectedRows(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))

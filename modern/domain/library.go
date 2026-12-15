@@ -26,8 +26,9 @@ type ImportReport struct {
 }
 
 type DownloadImportReport struct {
-	Files int `json:"files"`
-	Rows  int `json:"rows"`
+	Files                       int `json:"files"`
+	Rows                        int `json:"rows"`
+	InvalidDirectoryRowsRemoved int `json:"invalidDirectoryRowsRemoved"`
 }
 
 func NewLibrary(store *model.Store, bookmarkFile string) *Library {
@@ -70,6 +71,7 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 	}
 	const pageSize = 500
 	entries := make([]model.ExistingChapter, 0, 32768)
+	invalidDirectoryRowsRemoved := 0
 	for offset := 0; ; offset += pageSize {
 		bookmarks, total, err := l.store.ListBookmarks(ctx, "", "", pageSize, offset)
 		if err != nil {
@@ -84,6 +86,7 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 			type chapterDirectory struct {
 				path, language string
 				filesOnly      bool
+				canonical      bool
 			}
 			sourceDirs := make([]chapterDirectory, 0, 4)
 			canonicalLanguages, err := os.ReadDir(canonicalRoot)
@@ -92,7 +95,7 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 			}
 			for _, languageDir := range canonicalLanguages {
 				if languageDir.IsDir() {
-					sourceDirs = append(sourceDirs, chapterDirectory{path: filepath.Join(canonicalRoot, languageDir.Name()), language: languageDir.Name()})
+					sourceDirs = append(sourceDirs, chapterDirectory{path: filepath.Join(canonicalRoot, languageDir.Name()), language: languageDir.Name(), canonical: true})
 				}
 			}
 			legacyDir := baseDir
@@ -118,6 +121,18 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 					return DownloadImportReport{}, fmt.Errorf("read existing chapter directory %q: %w", sourceDir.path, err)
 				}
 				for _, child := range children {
+					if child.IsDir() && strings.EqualFold(child.Name(), "_variants") {
+						if sourceDir.canonical {
+							removed, err := l.removeVariantDirectoryMarker(ctx, bookmark, sourceDir.path, child.Name(), sourceDir.language, baseDir)
+							if err != nil {
+								return DownloadImportReport{}, err
+							}
+							if removed {
+								invalidDirectoryRowsRemoved++
+							}
+						}
+						continue
+					}
 					if child.IsDir() && sourceDir.filesOnly {
 						continue
 					}
@@ -176,7 +191,30 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 	if err != nil {
 		return DownloadImportReport{}, err
 	}
-	return DownloadImportReport{Files: len(entries), Rows: rows}, nil
+	return DownloadImportReport{Files: len(entries), Rows: rows, InvalidDirectoryRowsRemoved: invalidDirectoryRowsRemoved}, nil
+}
+
+func (l *Library) removeVariantDirectoryMarker(ctx context.Context, bookmark model.Bookmark, directory, markerName, language, root string) (bool, error) {
+	titleKey := ChapterTitleKey(markerName, language)
+	existing, err := l.store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect reserved variants directory marker for %s/%s: %w", bookmark.Connector, bookmark.MangaID, err)
+	}
+	storedPath := existing.Path
+	if !filepath.IsAbs(storedPath) {
+		storedPath = filepath.Join(root, storedPath)
+	}
+	if filepath.Clean(storedPath) != filepath.Clean(filepath.Join(directory, markerName)) {
+		return false, nil
+	}
+	removed, err := l.store.ForgetDownloadedChapterMapping(ctx, bookmark.Connector, bookmark.MangaID, titleKey, existing.Path)
+	if err != nil {
+		return false, fmt.Errorf("remove reserved variants directory marker for %s/%s: %w", bookmark.Connector, bookmark.MangaID, err)
+	}
+	return removed, nil
 }
 
 func stripMangaTitlePrefixFold(title, mangaTitle string) string {

@@ -47,7 +47,7 @@ func main() {
 		if baselineErr != nil {
 			slog.Warn("existing chapter baseline import failed", "error", baselineErr)
 		} else {
-			slog.Info("existing chapter baseline indexed", "paths", baseline.Files, "databaseRows", baseline.Rows)
+			slog.Info("existing chapter baseline indexed", "paths", baseline.Files, "databaseRows", baseline.Rows, "invalidDirectoryRowsRemoved", baseline.InvalidDirectoryRowsRemoved)
 		}
 	}
 

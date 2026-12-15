@@ -7,6 +7,49 @@ import (
 	"time"
 )
 
+// ForgetDownloadedChapterMapping removes one exact archive index row without
+// deleting the referenced path or changing reading history. It refuses to
+// remove the row while a chapter-state record still references that path.
+func (s *Store) ForgetDownloadedChapterMapping(ctx context.Context, connector, mangaID, titleKey, path string) (bool, error) {
+	connector = strings.ToLower(strings.TrimSpace(connector))
+	mangaID = strings.TrimSpace(mangaID)
+	titleKey = strings.TrimSpace(titleKey)
+	path = strings.TrimSpace(path)
+	if connector == "" || mangaID == "" || titleKey == "" || path == "" {
+		return false, errors.New("connector, manga ID, title key, and exact path are required to forget a downloaded chapter mapping")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var chapterReferences int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chapters WHERE connector=? AND manga_id=? AND download_path=?`, connector, mangaID, path).Scan(&chapterReferences); err != nil {
+		return false, err
+	}
+	if chapterReferences > 0 {
+		return false, errors.New("downloaded chapter mapping is still referenced by chapter state")
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=? AND download_path=?`, connector, mangaID, titleKey, path)
+	if err != nil {
+		return false, err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if rows == 0 {
+		return false, nil
+	}
+	if rows != 1 {
+		return false, errors.New("exact downloaded chapter mapping delete affected multiple rows")
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // ClearDownloadedChapters forgets the local archives while keeping the title,
 // its bookmark, and its reading progress. The next scan can queue missing files.
 func (s *Store) ClearDownloadedChapters(ctx context.Context, connector, mangaID string) (int, error) {
