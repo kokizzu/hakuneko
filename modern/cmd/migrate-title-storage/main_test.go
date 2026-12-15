@@ -33,6 +33,27 @@ func TestBlockedReasonCategoryGroupsDynamicDetails(t *testing.T) {
 	}
 }
 
+func TestBlockedMoveReportShowsCanonicalBookmarkReferences(t *testing.T) {
+	move := fileMove{
+		Connector:  "mangadex",
+		SourcePath: "/downloads/shared.cbz",
+		TargetPath: "/downloads/Title/mangadex/source/en/shared.cbz",
+		Error:      "one archive path is referenced by different source bookmarks",
+		DBRefsJSON: `[{"table":"downloaded_chapters","connector":"mangadex","mangaId":"manga-a","titleKey":"Chapter 1 lang en"},{"table":"chapters","connector":"mangadex","mangaId":"manga-b","chapterId":"chapter-b","language":"en"}]`,
+	}
+	titleIDs := map[string]string{
+		canonicalSourceKey("mangadex", "manga-a"): "title-a",
+		canonicalSourceKey("mangadex", "manga-b"): "title-b",
+	}
+	got := blockedMoveReport(move, titleIDs)
+	if len(got.References) != 2 {
+		t.Fatalf("blocked move references = %+v; want both source bookmarks", got.References)
+	}
+	if got.References[0].MangaID != "manga-a" || got.References[0].CanonicalTitleID != "title-a" || got.References[1].MangaID != "manga-b" || got.References[1].CanonicalTitleID != "title-b" {
+		t.Fatalf("blocked move references = %+v; want sorted canonical source identities", got.References)
+	}
+}
+
 func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

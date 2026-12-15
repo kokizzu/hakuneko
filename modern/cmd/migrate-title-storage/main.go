@@ -68,10 +68,18 @@ type migrationSampleMove struct {
 }
 
 type migrationBlockedReport struct {
-	Connector string `json:"connector,omitempty"`
-	Source    string `json:"source"`
-	Target    string `json:"target,omitempty"`
-	Reason    string `json:"reason"`
+	Connector  string                      `json:"connector,omitempty"`
+	Source     string                      `json:"source"`
+	Target     string                      `json:"target,omitempty"`
+	Reason     string                      `json:"reason"`
+	References []migrationBlockedReference `json:"references,omitempty"`
+}
+
+type migrationBlockedReference struct {
+	Connector        string `json:"connector"`
+	MangaID          string `json:"mangaId"`
+	CanonicalTitleID string `json:"canonicalTitleId,omitempty"`
+	Language         string `json:"language"`
 }
 
 type migrationBlockedReasonCount struct {
@@ -393,6 +401,10 @@ func reportPlan(ctx context.Context, raw options) (migrationSummary, error) {
 	}
 	defer manifest.Close()
 	defer live.Close()
+	titleIDs, err := canonicalTitleIDs(ctx, live)
+	if err != nil {
+		return migrationSummary{}, err
+	}
 	state, err := migrationState(ctx, manifest)
 	if err != nil {
 		return migrationSummary{}, err
@@ -432,10 +444,10 @@ func reportPlan(ctx context.Context, raw options) (migrationSummary, error) {
 			}
 			reasonCount.Count++
 			if len(reasonCount.Samples) < 3 {
-				reasonCount.Samples = append(reasonCount.Samples, migrationBlockedReport{Connector: move.Connector, Source: move.SourcePath, Target: move.TargetPath, Reason: move.Error})
+				reasonCount.Samples = append(reasonCount.Samples, blockedMoveReport(move, titleIDs))
 			}
 			if len(report.Blocked) < 30 {
-				report.Blocked = append(report.Blocked, migrationBlockedReport{Connector: move.Connector, Source: move.SourcePath, Target: move.TargetPath, Reason: move.Error})
+				report.Blocked = append(report.Blocked, blockedMoveReport(move, titleIDs))
 			} else {
 				report.BlockedMore++
 			}
@@ -452,6 +464,74 @@ func reportPlan(ctx context.Context, raw options) (migrationSummary, error) {
 	}
 	sort.Slice(report.BlockedByReason, func(i, j int) bool { return report.BlockedByReason[i].Category < report.BlockedByReason[j].Category })
 	return migrationSummary{Mode: "report", Manifest: config.manifest, Plan: report, ElapsedMS: time.Since(started).Milliseconds()}, nil
+}
+
+func canonicalTitleIDs(ctx context.Context, db *sql.DB) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT connector,manga_id,title_id FROM canonical_title_sources ORDER BY connector,manga_id`)
+	if err != nil {
+		return nil, fmt.Errorf("read canonical source mappings: %w", err)
+	}
+	defer rows.Close()
+	result := make(map[string]string)
+	for rows.Next() {
+		var connector, mangaID, titleID string
+		if err := rows.Scan(&connector, &mangaID, &titleID); err != nil {
+			return nil, err
+		}
+		result[canonicalSourceKey(connector, mangaID)] = titleID
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func canonicalSourceKey(connector, mangaID string) string {
+	return connector + "\x00" + mangaID
+}
+
+func blockedMoveReport(move fileMove, titleIDs map[string]string) migrationBlockedReport {
+	var databaseRefs []databasePathReference
+	_ = json.Unmarshal([]byte(move.DBRefsJSON), &databaseRefs)
+	bySource := make(map[string]migrationBlockedReference)
+	for _, ref := range databaseRefs {
+		if ref.Connector == "" || ref.MangaID == "" {
+			continue
+		}
+		language := strings.ToLower(strings.TrimSpace(ref.Language))
+		if language == "" {
+			if _, suffix, found := strings.Cut(strings.ToLower(ref.TitleKey), " lang "); found {
+				language = strings.TrimSpace(suffix)
+			}
+		}
+		if language == "" {
+			language = "unknown"
+		}
+		key := canonicalSourceKey(ref.Connector, ref.MangaID) + "\x00" + language
+		if _, found := bySource[key]; found {
+			continue
+		}
+		bySource[key] = migrationBlockedReference{
+			Connector:        ref.Connector,
+			MangaID:          ref.MangaID,
+			CanonicalTitleID: titleIDs[canonicalSourceKey(ref.Connector, ref.MangaID)],
+			Language:         language,
+		}
+	}
+	references := make([]migrationBlockedReference, 0, len(bySource))
+	for _, ref := range bySource {
+		references = append(references, ref)
+	}
+	sort.Slice(references, func(i, j int) bool {
+		if references[i].Connector != references[j].Connector {
+			return references[i].Connector < references[j].Connector
+		}
+		if references[i].MangaID != references[j].MangaID {
+			return references[i].MangaID < references[j].MangaID
+		}
+		return references[i].Language < references[j].Language
+	})
+	return migrationBlockedReport{Connector: move.Connector, Source: move.SourcePath, Target: move.TargetPath, Reason: move.Error, References: references}
 }
 
 func blockedReasonCategory(reason string) string {
