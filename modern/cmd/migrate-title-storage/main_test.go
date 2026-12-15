@@ -13,6 +13,26 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+func TestBlockedReasonCategoryGroupsDynamicDetails(t *testing.T) {
+	tests := []struct {
+		name   string
+		reason string
+		want   string
+	}{
+		{name: "duplicate destination", reason: "multiple source archives resolve to the same title path: /downloads/title/source/en/Chapter 1.cbz", want: "multiple archives share a destination"},
+		{name: "missing source", reason: "source file is missing or unreadable: stat /downloads/old.cbz: no such file or directory", want: "source missing or unreadable"},
+		{name: "existing destination", reason: "destination already exists; refusing to overwrite it", want: "destination already exists"},
+		{name: "missing mapping", reason: "no canonical title mapping exists for this source bookmark", want: "missing canonical title mapping"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := blockedReasonCategory(test.reason); got != test.want {
+				t.Fatalf("blockedReasonCategory(%q) = %q; want %q", test.reason, got, test.want)
+			}
+		})
+	}
+}
+
 func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

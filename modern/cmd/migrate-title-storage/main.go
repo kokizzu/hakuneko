@@ -39,14 +39,15 @@ type migrationSummary struct {
 }
 
 type migrationPlanReport struct {
-	Database     string                     `json:"database"`
-	DownloadRoot string                     `json:"downloadRoot"`
-	State        string                     `json:"state"`
-	Total        int                        `json:"totalFiles"`
-	ByConnector  []migrationConnectorReport `json:"byConnector"`
-	SampleMoves  []migrationSampleMove      `json:"sampleMoves,omitempty"`
-	Blocked      []migrationBlockedReport   `json:"blockedItems,omitempty"`
-	BlockedMore  int                        `json:"blockedItemsOmitted,omitempty"`
+	Database        string                        `json:"database"`
+	DownloadRoot    string                        `json:"downloadRoot"`
+	State           string                        `json:"state"`
+	Total           int                           `json:"totalFiles"`
+	ByConnector     []migrationConnectorReport    `json:"byConnector"`
+	SampleMoves     []migrationSampleMove         `json:"sampleMoves,omitempty"`
+	Blocked         []migrationBlockedReport      `json:"blockedItems,omitempty"`
+	BlockedMore     int                           `json:"blockedItemsOmitted,omitempty"`
+	BlockedByReason []migrationBlockedReasonCount `json:"blockedByReason,omitempty"`
 }
 
 type migrationConnectorReport struct {
@@ -67,9 +68,16 @@ type migrationSampleMove struct {
 }
 
 type migrationBlockedReport struct {
-	Source string `json:"source"`
-	Target string `json:"target,omitempty"`
-	Reason string `json:"reason"`
+	Connector string `json:"connector,omitempty"`
+	Source    string `json:"source"`
+	Target    string `json:"target,omitempty"`
+	Reason    string `json:"reason"`
+}
+
+type migrationBlockedReasonCount struct {
+	Category string                   `json:"category"`
+	Count    int                      `json:"count"`
+	Samples  []migrationBlockedReport `json:"samples,omitempty"`
 }
 
 type fileMove struct {
@@ -395,6 +403,7 @@ func reportPlan(ctx context.Context, raw options) (migrationSummary, error) {
 	}
 	report := &migrationPlanReport{Database: config.database, DownloadRoot: config.root, State: state, Total: len(moves)}
 	byConnector := make(map[string]*migrationConnectorReport)
+	byBlockedReason := make(map[string]*migrationBlockedReasonCount)
 	for _, move := range moves {
 		if len(report.SampleMoves) < 6 && move.State != "blocked" {
 			report.SampleMoves = append(report.SampleMoves, migrationSampleMove{State: move.State, Source: move.SourcePath, Target: move.TargetPath, Bytes: move.Size})
@@ -415,8 +424,18 @@ func reportPlan(ctx context.Context, raw options) (migrationSummary, error) {
 			item.Verified++
 		case "blocked":
 			item.Blocked++
+			category := blockedReasonCategory(move.Error)
+			reasonCount := byBlockedReason[category]
+			if reasonCount == nil {
+				reasonCount = &migrationBlockedReasonCount{Category: category}
+				byBlockedReason[category] = reasonCount
+			}
+			reasonCount.Count++
+			if len(reasonCount.Samples) < 3 {
+				reasonCount.Samples = append(reasonCount.Samples, migrationBlockedReport{Connector: move.Connector, Source: move.SourcePath, Target: move.TargetPath, Reason: move.Error})
+			}
 			if len(report.Blocked) < 30 {
-				report.Blocked = append(report.Blocked, migrationBlockedReport{Source: move.SourcePath, Target: move.TargetPath, Reason: move.Error})
+				report.Blocked = append(report.Blocked, migrationBlockedReport{Connector: move.Connector, Source: move.SourcePath, Target: move.TargetPath, Reason: move.Error})
 			} else {
 				report.BlockedMore++
 			}
@@ -428,7 +447,42 @@ func reportPlan(ctx context.Context, raw options) (migrationSummary, error) {
 		report.ByConnector = append(report.ByConnector, *item)
 	}
 	sort.Slice(report.ByConnector, func(i, j int) bool { return report.ByConnector[i].Connector < report.ByConnector[j].Connector })
+	for _, item := range byBlockedReason {
+		report.BlockedByReason = append(report.BlockedByReason, *item)
+	}
+	sort.Slice(report.BlockedByReason, func(i, j int) bool { return report.BlockedByReason[i].Category < report.BlockedByReason[j].Category })
 	return migrationSummary{Mode: "report", Manifest: config.manifest, Plan: report, ElapsedMS: time.Since(started).Milliseconds()}, nil
+}
+
+func blockedReasonCategory(reason string) string {
+	switch {
+	case strings.HasPrefix(reason, "source file is missing or unreadable:"):
+		return "source missing or unreadable"
+	case strings.HasPrefix(reason, "multiple source archives resolve to the same title path:"):
+		return "multiple archives share a destination"
+	case strings.HasPrefix(reason, "destination already exists;"):
+		return "destination already exists"
+	case strings.HasPrefix(reason, "inspect destination:"):
+		return "destination inspection failed"
+	case reason == "no canonical title mapping exists for this source bookmark":
+		return "missing canonical title mapping"
+	case reason == "source path is outside the configured download root":
+		return "source outside download root"
+	case reason == "computed destination is outside the configured download root":
+		return "destination outside download root"
+	case reason == "source path is not a regular file":
+		return "source is not a regular file"
+	case reason == "filesystem identity is unavailable on this platform":
+		return "filesystem identity unavailable"
+	case reason == "one archive path is referenced by different source bookmarks":
+		return "archive path shared by source bookmarks"
+	case reason == "one archive path is referenced by different languages":
+		return "archive path shared by languages"
+	case reason == "one archive path resolves to different canonical title directories":
+		return "archive path has conflicting canonical titles"
+	default:
+		return "other"
+	}
 }
 
 func loadCandidates(ctx context.Context, db sqliteQueryer, root string) ([]*candidate, error) {
