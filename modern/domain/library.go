@@ -121,7 +121,7 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 					return DownloadImportReport{}, fmt.Errorf("read existing chapter directory %q: %w", sourceDir.path, err)
 				}
 				for _, child := range children {
-					if child.IsDir() && strings.EqualFold(child.Name(), "_variants") {
+					if strings.EqualFold(child.Name(), "_variants") {
 						if sourceDir.canonical {
 							removed, err := l.removeVariantDirectoryMarker(ctx, bookmark, sourceDir.path, child.Name(), sourceDir.language, baseDir)
 							if err != nil {
@@ -195,6 +195,17 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 }
 
 func (l *Library) removeVariantDirectoryMarker(ctx context.Context, bookmark model.Bookmark, directory, markerName, language, root string) (bool, error) {
+	markerPath := filepath.Join(directory, markerName)
+	markerInfo, err := os.Stat(markerPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect reserved variants directory %q: %w", markerPath, err)
+	}
+	if !markerInfo.IsDir() {
+		return false, nil
+	}
 	titleKey := ChapterTitleKey(markerName, language)
 	existing, err := l.store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
 	if errors.Is(err, sql.ErrNoRows) {
