@@ -2,9 +2,137 @@ package model
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestLinkCanonicalTitleSourcePreservesBookmarkAndTargetStorage(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	_, err = store.AddBookmarks(ctx, []Bookmark{
+		{Connector: "primary", ConnectorName: "Primary", MangaID: "series-1", Title: "Time Before Time"},
+		{Connector: "alternate", ConnectorName: "Alternate", MangaID: "series-2021", Title: "Time Before Time (2021-)"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapterPath := filepath.Join(root, "Time Before Time", "Issue 1.cbz")
+	if err := os.MkdirAll(filepath.Dir(chapterPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chapterPath, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, ExistingChapter{
+		Connector: "primary", MangaID: "series-1", TitleKey: "issue-1 lang en", Title: "Issue 1", Path: chapterPath, PageCount: 31,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	canonical, err := store.LinkCanonicalTitleSource(ctx, "alternate", "series-2021", "primary", "series-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	primary, err := store.CanonicalTitleForSource(ctx, "primary", "series-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternate, err := store.CanonicalTitleForSource(ctx, "alternate", "series-2021")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canonical.ID != primary.ID || alternate.ID != primary.ID || canonical.DirectoryName != primary.DirectoryName || alternate.DirectoryName != primary.DirectoryName {
+		t.Fatalf("canonical mappings diverged: returned=%+v primary=%+v alternate=%+v", canonical, primary, alternate)
+	}
+	bookmark, err := store.GetBookmark(ctx, "alternate", "series-2021")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bookmark.Title != "Time Before Time (2021-)" {
+		t.Fatalf("source bookmark title changed to %q; want original source identity retained", bookmark.Title)
+	}
+	downloaded, err := store.ListDownloadedChapters(ctx, "primary", "series-1")
+	if err != nil || len(downloaded) != 1 || downloaded[0].PageCount != 31 {
+		t.Fatalf("primary downloads after link = %+v, %v; want preserved 31-page chapter", downloaded, err)
+	}
+
+	// Linking the same source again is safe and idempotent.
+	if _, err := store.LinkCanonicalTitleSource(ctx, "alternate", "series-2021", "primary", "series-1"); err != nil {
+		t.Fatalf("repeat link: %v", err)
+	}
+	if err := store.syncCanonicalTitleSource(ctx, "alternate", "series-2021"); err != nil {
+		t.Fatalf("refresh linked source metadata: %v", err)
+	}
+	afterSync, err := store.CanonicalTitleForSource(ctx, "alternate", "series-2021")
+	if err != nil || afterSync.ID != primary.ID {
+		t.Fatalf("manual source link after metadata refresh = %+v, %v; want %q", afterSync, err, primary.ID)
+	}
+}
+
+func TestLinkCanonicalTitleSourceRefusesDataOrInProgressReads(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		setup func(*Store, context.Context) error
+	}{
+		{
+			name: "downloaded chapter",
+			setup: func(store *Store, ctx context.Context) error {
+				return store.RecordDownloadedChapter(ctx, ExistingChapter{Connector: "alternate", MangaID: "series-2021", TitleKey: "issue-1 lang en", Title: "Issue 1", Path: "alternate/Issue 1.cbz", PageCount: 31})
+			},
+		},
+		{
+			name: "started reading state",
+			setup: func(store *Store, ctx context.Context) error {
+				return store.RecordReadingProgressAtPage(ctx, "alternate", "series-2021", "issue-1", "issue-1 lang en", "Issue 1", 7)
+			},
+		},
+		{
+			name: "downloading chapter",
+			setup: func(store *Store, ctx context.Context) error {
+				return store.SaveChapter(ctx, "alternate", "series-2021", "issue-1", "Issue 1", "en", "downloading", "", "")
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := context.Background()
+			store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			if _, err := store.AddBookmarks(ctx, []Bookmark{
+				{Connector: "primary", MangaID: "series-1", Title: "Time Before Time"},
+				{Connector: "alternate", MangaID: "series-2021", Title: "Time Before Time (2021-)"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := test.setup(store, ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.LinkCanonicalTitleSource(ctx, "alternate", "series-2021", "primary", "series-1"); err == nil {
+				t.Fatal("LinkCanonicalTitleSource() succeeded for a source with protected state")
+			}
+			primary, err := store.CanonicalTitleForSource(ctx, "primary", "series-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			alternate, err := store.CanonicalTitleForSource(ctx, "alternate", "series-2021")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if primary.ID == alternate.ID {
+				t.Fatal("rejected link changed the canonical title mapping")
+			}
+		})
+	}
+}
 
 func TestNormalizeLibraryTitleUsesUnicodeCaseFoldAndWhitespace(t *testing.T) {
 	got := NormalizeLibraryTitle("  Café\t ARC\u00a0")

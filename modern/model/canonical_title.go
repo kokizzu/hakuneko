@@ -16,6 +16,11 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+var (
+	ErrCanonicalTitleSourceHasData = errors.New("canonical title source has downloaded or read data")
+	ErrCanonicalTitleSourceActive  = errors.New("canonical title source has an active download")
+)
+
 // CanonicalTitle is the title-level library identity. Source bookmarks remain
 // keyed by their original connector and manga ID.
 type CanonicalTitle struct {
@@ -89,12 +94,16 @@ CREATE TABLE IF NOT EXISTS canonical_title_sources (
   last_successful_scan_at INTEGER NOT NULL DEFAULT 0,
   last_downloaded_at INTEGER NOT NULL DEFAULT 0,
   imported_at INTEGER NOT NULL DEFAULT 0,
+  manual_link INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (connector, manga_id),
   FOREIGN KEY (title_id) REFERENCES canonical_titles(title_id) ON DELETE CASCADE,
   FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_canonical_title_sources_title ON canonical_title_sources(title_id,connector,manga_id);`); err != nil {
 		return fmt.Errorf("create canonical title tables: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE canonical_title_sources ADD COLUMN manual_link INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return fmt.Errorf("add canonical source link marker: %w", err)
 	}
 	// Backfill only missing source mappings. Open is called on every application
 	// start; rescanning and rewriting every bookmark would add needless writes to
@@ -165,8 +174,15 @@ FROM bookmarks b WHERE b.connector=? AND b.manga_id=?`, connector, mangaID).
 	if normalized == "" {
 		return "", "", errors.New("bookmark title is empty after normalization")
 	}
-	_ = tx.QueryRowContext(ctx, `SELECT title_id FROM canonical_title_sources WHERE connector=? AND manga_id=?`, connector, mangaID).Scan(&oldTitleID)
+	var manualLink int
+	lookupErr := tx.QueryRowContext(ctx, `SELECT title_id,manual_link FROM canonical_title_sources WHERE connector=? AND manga_id=?`, connector, mangaID).Scan(&oldTitleID, &manualLink)
+	if lookupErr != nil && !errors.Is(lookupErr, sql.ErrNoRows) {
+		return "", "", lookupErr
+	}
 	titleID := canonicalTitleID(normalized)
+	if manualLink == 1 {
+		titleID = oldTitleID
+	}
 	_, err = ensureCanonicalTitleTx(ctx, tx, titleID, normalized, title)
 	if err != nil {
 		return "", oldTitleID, err
@@ -177,13 +193,13 @@ FROM bookmarks b WHERE b.connector=? AND b.manga_id=?`, connector, mangaID).
 			latest = downloadedLatest.String
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO canonical_title_sources(title_id,connector,manga_id,connector_name,source_title,latest_chapter_title,chapter_count,last_successful_scan_at,last_downloaded_at,imported_at)
-VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id) DO UPDATE SET title_id=excluded.title_id,connector_name=excluded.connector_name,source_title=excluded.source_title,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO canonical_title_sources(title_id,connector,manga_id,connector_name,source_title,latest_chapter_title,chapter_count,last_successful_scan_at,last_downloaded_at,imported_at,manual_link)
+VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id) DO UPDATE SET title_id=excluded.title_id,connector_name=excluded.connector_name,source_title=excluded.source_title,manual_link=MAX(canonical_title_sources.manual_link,excluded.manual_link),
 latest_chapter_title=CASE WHEN excluded.last_successful_scan_at>0 OR canonical_title_sources.latest_chapter_title='' THEN excluded.latest_chapter_title ELSE canonical_title_sources.latest_chapter_title END,
 chapter_count=CASE WHEN excluded.last_successful_scan_at>0 THEN excluded.chapter_count ELSE canonical_title_sources.chapter_count END,
 last_successful_scan_at=MAX(canonical_title_sources.last_successful_scan_at,excluded.last_successful_scan_at),
 last_downloaded_at=MAX(canonical_title_sources.last_downloaded_at,excluded.last_downloaded_at),imported_at=excluded.imported_at`,
-		titleID, connector, mangaID, connectorName, title, latest, chapterCount, lastSuccess, lastDownloaded, importedAt); err != nil {
+		titleID, connector, mangaID, connectorName, title, latest, chapterCount, lastSuccess, lastDownloaded, importedAt, manualLink); err != nil {
 		return "", oldTitleID, err
 	}
 	if err := recomputeCanonicalTitlePrimaryTx(ctx, tx, titleID); err != nil {
@@ -195,6 +211,78 @@ last_downloaded_at=MAX(canonical_title_sources.last_downloaded_at,excluded.last_
 		}
 	}
 	return titleID, oldTitleID, nil
+}
+
+// LinkCanonicalTitleSource attaches an alternate bookmark to an existing
+// title-level identity without changing its source bookmark, files, or read
+// history. Linking is refused when the source already owns downloaded or read
+// data, or when one of its chapters is actively downloading.
+func (s *Store) LinkCanonicalTitleSource(ctx context.Context, sourceConnector, sourceMangaID, targetConnector, targetMangaID string) (CanonicalTitle, error) {
+	sourceConnector = strings.ToLower(strings.TrimSpace(sourceConnector))
+	sourceMangaID = strings.TrimSpace(sourceMangaID)
+	targetConnector = strings.ToLower(strings.TrimSpace(targetConnector))
+	targetMangaID = strings.TrimSpace(targetMangaID)
+	if sourceConnector == "" || sourceMangaID == "" || targetConnector == "" || targetMangaID == "" {
+		return CanonicalTitle{}, errors.New("source and target connector and manga ID are required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return CanonicalTitle{}, err
+	}
+	defer tx.Rollback()
+	var targetTitleID, sourceTitleID string
+	if err := tx.QueryRowContext(ctx, `SELECT title_id FROM canonical_title_sources WHERE connector=? AND manga_id=?`, targetConnector, targetMangaID).Scan(&targetTitleID); err != nil {
+		return CanonicalTitle{}, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT title_id FROM canonical_title_sources WHERE connector=? AND manga_id=?`, sourceConnector, sourceMangaID).Scan(&sourceTitleID); err != nil {
+		return CanonicalTitle{}, err
+	}
+	if sourceTitleID == targetTitleID {
+		if err := tx.Commit(); err != nil {
+			return CanonicalTitle{}, err
+		}
+		return s.CanonicalTitleForSource(ctx, sourceConnector, sourceMangaID)
+	}
+	var downloadedCount, readingCount, readChapterCount, activeCount int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM downloaded_chapters WHERE connector=? AND manga_id=?`, sourceConnector, sourceMangaID).Scan(&downloadedCount); err != nil {
+		return CanonicalTitle{}, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM reading_progress WHERE connector=? AND manga_id=?`, sourceConnector, sourceMangaID).Scan(&readingCount); err != nil {
+		return CanonicalTitle{}, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chapter_read_states WHERE connector=? AND manga_id=?`, sourceConnector, sourceMangaID).Scan(&readChapterCount); err != nil {
+		return CanonicalTitle{}, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chapters WHERE connector=? AND manga_id=? AND state='downloading'`, sourceConnector, sourceMangaID).Scan(&activeCount); err != nil {
+		return CanonicalTitle{}, err
+	}
+	if activeCount > 0 {
+		return CanonicalTitle{}, ErrCanonicalTitleSourceActive
+	}
+	if downloadedCount > 0 || readingCount > 0 || readChapterCount > 0 {
+		return CanonicalTitle{}, ErrCanonicalTitleSourceHasData
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE canonical_title_sources SET title_id=?,manual_link=1 WHERE connector=? AND manga_id=?`, targetTitleID, sourceConnector, sourceMangaID)
+	if err != nil {
+		return CanonicalTitle{}, err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return CanonicalTitle{}, err
+	}
+	if updated != 1 {
+		return CanonicalTitle{}, sql.ErrNoRows
+	}
+	if err := recomputeCanonicalTitlePrimaryTx(ctx, tx, targetTitleID); err != nil {
+		return CanonicalTitle{}, err
+	}
+	if err := recomputeCanonicalTitlePrimaryTx(ctx, tx, sourceTitleID); err != nil {
+		return CanonicalTitle{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return CanonicalTitle{}, err
+	}
+	return s.CanonicalTitleForSource(ctx, sourceConnector, sourceMangaID)
 }
 
 func (s *Store) syncCanonicalTitleSource(ctx context.Context, connector, mangaID string) error {

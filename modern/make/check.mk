@@ -103,6 +103,10 @@ test-title-storage-migration:
 test-canonical-title-storage:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./model ./presentation -run '^(TestNormalizeLibraryTitleUsesUnicodeCaseFoldAndWhitespace|TestCanonicalTitleIndexGroupsExactNormalizedTitlesWithoutMergingSourceState|TestCanonicalTitlePrimaryUsesLatestKnownChapterAndKeepsAlternates|TestCanonicalTitlePromotesRemainingSourceWhenPrimaryIsRemoved|TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable)$$'
 
+.PHONY: test-link-canonical-source
+test-link-canonical-source:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./model ./presentation -run '^(TestLinkCanonicalTitleSourcePreservesBookmarkAndTargetStorage|TestLinkCanonicalTitleSourceRefusesDataOrInProgressReads|TestLinkCanonicalTitleSourceRoute)$$'
+
 .PHONY: title-storage-check
 title-storage-check:
 	sh -n ./scripts/title-storage-migration.sh

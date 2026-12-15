@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
@@ -88,5 +89,63 @@ func TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable(t *testing.T
 	searched := request("/api/bookmarks?q=Fantasy")
 	if searched.Total != 1 || len(searched.Items) != 1 || len(searched.Items[0].Sources) != 2 {
 		t.Fatalf("alternate-source tag search = %+v; want one canonical title", searched)
+	}
+}
+
+func TestLinkCanonicalTitleSourceRoute(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{
+		{Connector: "primary", MangaID: "series-1", Title: "Time Before Time"},
+		{Connector: "alternate", MangaID: "series-2021", Title: "Time Before Time (2021-)"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, domain.NewLibrary(store, filepath.Join(root, "legacy.json")), domain.NewScanner(store, root, false, ".cbz"), root, databasePath, root).App()
+	request := httptest.NewRequest(http.MethodPost, "/api/bookmarks/link-source", strings.NewReader(`{"sourceConnector":"alternate","sourceMangaId":"series-2021","targetConnector":"primary","targetMangaId":"series-1"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("POST /api/bookmarks/link-source status = %d", response.StatusCode)
+	}
+	var result struct {
+		Linked         bool                 `json:"linked"`
+		CanonicalTitle model.CanonicalTitle `json:"canonicalTitle"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if !result.Linked || result.CanonicalTitle.ID == "" {
+		t.Fatalf("link result = %+v; want linked canonical title", result)
+	}
+	bookmarkResponse, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/bookmarks?limit=50", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bookmarkResponse.Body.Close()
+	var bookmarks struct {
+		Items []model.Bookmark `json:"items"`
+		Total int              `json:"total"`
+	}
+	if err := json.NewDecoder(bookmarkResponse.Body).Decode(&bookmarks); err != nil {
+		t.Fatal(err)
+	}
+	if bookmarks.Total != 1 || len(bookmarks.Items) != 1 || bookmarks.Items[0].SourceCount != 2 {
+		t.Fatalf("bookmarks after source link = %+v; want one canonical title with two sources", bookmarks)
+	}
+	for _, source := range bookmarks.Items[0].Sources {
+		if source.Connector == "alternate" && source.SourceTitle != "Time Before Time (2021-)" {
+			t.Fatalf("alternate source metadata changed: %+v", source)
+		}
 	}
 }

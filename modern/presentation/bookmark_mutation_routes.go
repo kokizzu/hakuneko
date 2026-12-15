@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/kokizzu/hakuneko-modern/model"
 )
 
 func (s *Server) previewBookmarkRemoval(c *fiber.Ctx) error {
@@ -30,6 +31,37 @@ func (s *Server) previewBookmarkRemoval(c *fiber.Ctx) error {
 		"title":     bookmark.Title,
 		"files":     paths,
 	})
+}
+
+func (s *Server) linkBookmarkSource(c *fiber.Ctx) error {
+	if len(c.Body()) > 16<<10 {
+		return fiber.NewError(fiber.StatusRequestEntityTooLarge, "canonical source link request exceeds the 16 KiB limit")
+	}
+	var request struct {
+		SourceConnector string `json:"sourceConnector"`
+		SourceMangaID   string `json:"sourceMangaId"`
+		TargetConnector string `json:"targetConnector"`
+		TargetMangaID   string `json:"targetMangaId"`
+	}
+	if err := c.BodyParser(&request); err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid canonical source link request")
+	}
+	if strings.TrimSpace(request.SourceConnector) == "" || strings.TrimSpace(request.SourceMangaID) == "" || strings.TrimSpace(request.TargetConnector) == "" || strings.TrimSpace(request.TargetMangaID) == "" {
+		return fiber.NewError(fiber.StatusBadRequest, "source and target connector and mangaId are required")
+	}
+	ctx, cancel := context.WithTimeout(c.Context(), 10*time.Second)
+	defer cancel()
+	canonical, err := s.store.LinkCanonicalTitleSource(ctx, request.SourceConnector, request.SourceMangaID, request.TargetConnector, request.TargetMangaID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fiber.NewError(fiber.StatusNotFound, "source or target bookmark was not found")
+	}
+	if errors.Is(err, model.ErrCanonicalTitleSourceActive) || errors.Is(err, model.ErrCanonicalTitleSourceHasData) {
+		return fiber.NewError(fiber.StatusConflict, err.Error())
+	}
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(fiber.Map{"linked": true, "canonicalTitle": canonical})
 }
 
 func (s *Server) removeBookmark(c *fiber.Ctx) error {
