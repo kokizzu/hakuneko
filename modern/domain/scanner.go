@@ -1268,14 +1268,14 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 	progress.PagesTotal = len(pages)
 	s.setDownloadProgress(progress)
 	directory := s.downloadDir
-	if s.useSubdirectory {
-		connectorName := bookmark.ConnectorName
-		if connectorName == "" {
-			connectorName = bookmark.Connector
-		}
-		directory = filepath.Join(directory, safeComponent(connectorName))
+	if s.store == nil {
+		return fmt.Errorf("resolve canonical title storage: library store is unavailable")
 	}
-	directory = filepath.Join(directory, safeComponent(bookmark.Title))
+	canonical, err := s.store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		return fmt.Errorf("resolve canonical title storage: %w", err)
+	}
+	directory = CanonicalTitleSourceDirectory(directory, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, chapter.Language)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return fmt.Errorf("create manga directory: %w", err)
 	}
@@ -1324,6 +1324,21 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 		return fmt.Errorf("save chapter state: %w", err)
 	}
 	return nil
+}
+
+// CanonicalTitleSourceDirectory returns the title-first archive directory.
+// Connector and source-ID folders keep alternate editions from overwriting
+// one another, while the top-level directory remains the canonical title.
+func CanonicalTitleSourceDirectory(downloadRoot, titleDirectory, connector, mangaID, language string) string {
+	language = strings.ToLower(strings.TrimSpace(language))
+	if language == "" {
+		language = "unknown"
+	}
+	return filepath.Join(CanonicalTitleSourceRoot(downloadRoot, titleDirectory, connector, mangaID), safeComponent(language))
+}
+
+func CanonicalTitleSourceRoot(downloadRoot, titleDirectory, connector, mangaID string) string {
+	return filepath.Join(downloadRoot, safeComponent(titleDirectory), safeComponent(connector), model.CanonicalSourceDirectoryName(connector, mangaID))
 }
 
 func writeCBZ(ctx context.Context, client *http.Client, destination string, pages []Page, onPage ...func(done, total int)) (err error) {

@@ -335,18 +335,37 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 	}
 	query := c.Query("q")
 	connector := c.Query("connector")
-	allItems, total, err := s.store.ListBookmarks(c.Context(), query, connector, 500, 0)
+	allItems, total, err := s.store.ListBookmarks(c.Context(), "", "", 500, 0)
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 	for offset := len(allItems); offset < total; offset += 500 {
-		batch, _, err := s.store.ListBookmarks(c.Context(), query, connector, 500, offset)
+		batch, _, err := s.store.ListBookmarks(c.Context(), "", "", 500, offset)
 		if err != nil {
 			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 		}
 		allItems = append(allItems, batch...)
 	}
-	cachedChapters, err := s.store.ListCachedBookmarkChapters(c.Context(), query, connector)
+	matchingSources, matchingTotal, err := s.store.ListBookmarks(c.Context(), query, connector, 500, 0)
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	matchingSourceKeys := make(map[string]struct{}, matchingTotal)
+	for offset := len(matchingSources); offset < matchingTotal; offset += 500 {
+		batch, _, err := s.store.ListBookmarks(c.Context(), query, connector, 500, offset)
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+		}
+		matchingSources = append(matchingSources, batch...)
+	}
+	for _, item := range matchingSources {
+		matchingSourceKeys[downloadUsageKey(item.Connector, item.MangaID)] = struct{}{}
+	}
+	canonicalSources, err := s.store.ListCanonicalTitleSources(c.Context())
+	if err != nil {
+		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
+	}
+	cachedChapters, err := s.store.ListCachedBookmarkChapters(c.Context(), "", "")
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
@@ -357,33 +376,10 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 	s.diskUsage.mu.Lock()
 	downloadedKeys := s.diskUsage.byChapter
 	s.diskUsage.mu.Unlock()
-	knownCounts := make(map[string]int)
-	matchedCounts := make(map[string]int)
 	cachedByTitle := make(map[string][]model.CachedChapter)
 	for _, entry := range cachedChapters {
 		key := downloadUsageKey(entry.Connector, entry.MangaID)
 		cachedByTitle[key] = append(cachedByTitle[key], entry.Chapter)
-		knownCounts[key]++
-		chapterKey := domain.ChapterTitleKey(entry.Chapter.Title, entry.Chapter.Language)
-		_, found := downloadedKeys[key][chapterKey]
-		if entry.Connector == "nhentai" {
-			// Older imports used the gallery title as the downloaded chapter title.
-			// nHentai galleries have exactly one chapter, so any existing downloaded
-			// file for that gallery represents its canonical Oneshot chapter.
-			found = len(downloadedKeys[key]) > 0
-		}
-		if found {
-			matchedCounts[key]++
-		}
-	}
-	filtered := make([]model.Bookmark, 0, len(allItems))
-	downloadedFilter := c.Query("downloaded", "all")
-	if downloadedFilter != "all" && downloadedFilter != "some" && downloadedFilter != "full" && downloadedFilter != "none" {
-		downloadedFilter = "all"
-	}
-	readingFilter := c.Query("reading", "all")
-	if readingFilter != "all" && readingFilter != "finished" && readingFilter != "started" && readingFilter != "not-finished" && readingFilter != "never-started" {
-		readingFilter = "all"
 	}
 	for index := range allItems {
 		item := &allItems[index]
@@ -399,20 +395,32 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 			item.PageCountsReady = diskUsage.DownloadedReady && item.PendingPageCounts == 0
 		}
 		key := downloadUsageKey(item.Connector, item.MangaID)
-		item.KnownChapters = knownCounts[key]
 		item.ReadingState = bookmarkReadingState(*item, cachedByTitle[key])
-		if item.Connector == "nhentai" {
-			// The gallery itself defines its single chapter even when an older
-			// bookmark has no cached chapter-list row. A verified local file is
-			// enough to count that one-shot as fully downloaded.
-			item.KnownChapters = 1
-			if item.DownloadedChapters > 0 {
-				matchedCounts[key] = 1
-			}
-		}
-		item.FullyDownloaded = isFullyDownloaded(item.KnownChapters, matchedCounts[key], diskUsage.DownloadedReady)
 		if item.Connector == "nhentai" && item.LastReadChapter != "" {
 			item.LastReadChapter = "Oneshot"
+		}
+	}
+	allItems = groupCanonicalBookmarks(allItems, canonicalSources, cachedByTitle, downloadedKeys, diskUsage.DownloadedReady)
+	filtered := make([]model.Bookmark, 0, len(allItems))
+	downloadedFilter := c.Query("downloaded", "all")
+	if downloadedFilter != "all" && downloadedFilter != "some" && downloadedFilter != "full" && downloadedFilter != "none" {
+		downloadedFilter = "all"
+	}
+	readingFilter := c.Query("reading", "all")
+	if readingFilter != "all" && readingFilter != "finished" && readingFilter != "started" && readingFilter != "not-finished" && readingFilter != "never-started" {
+		readingFilter = "all"
+	}
+	for index := range allItems {
+		item := &allItems[index]
+		matched := false
+		for _, source := range item.Sources {
+			if _, ok := matchingSourceKeys[downloadUsageKey(source.Connector, source.MangaID)]; ok {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
 		}
 		if downloadedFilter == "some" && item.DownloadedChapters == 0 {
 			continue

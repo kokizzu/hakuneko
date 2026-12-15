@@ -119,7 +119,11 @@ func TestScannerDownloadsChapterWithLongTitleUsingBoundedFilename(t *testing.T) 
 		t.Fatalf("downloadChapter() = %v; want the long title archived successfully", err)
 	}
 
-	directory := filepath.Join(downloadDir, bookmark.Title)
+	canonical, err := store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directory := CanonicalTitleSourceDirectory(downloadDir, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, chapter.Language)
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		t.Fatal(err)
@@ -372,7 +376,11 @@ func TestScannerReplacesInvalidDownloadedArchive(t *testing.T) {
 	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
 		t.Fatal(err)
 	}
-	output := filepath.Join(root, "downloads", "Alpha", "Chapter 1.cbz")
+	canonical, err := store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(CanonicalTitleSourceDirectory(filepath.Join(root, "downloads"), canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, "en"), "Chapter 1.cbz")
 	if err := os.MkdirAll(filepath.Dir(output), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -611,9 +619,18 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	if summary.DownloadedChapters != 2 {
 		t.Fatalf("first scan downloaded chapter count = %d, want 2", summary.DownloadedChapters)
 	}
-	for _, title := range []string{"Chapter 1 (en).cbz", "Chapter 1 (id).cbz"} {
-		if _, err := os.Stat(filepath.Join(directory, "Alpha", title)); err != nil {
-			t.Fatalf("backfilled archive %s missing: %v", title, err)
+	bookmark, err := store.GetBookmark(ctx, "fixture", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct{ title, language string }{{"Chapter 1 (en).cbz", "en"}, {"Chapter 1 (id).cbz", "id"}} {
+		path := filepath.Join(CanonicalTitleSourceDirectory(directory, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, item.language), item.title)
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("backfilled archive %s missing: %v", item.title, err)
 		}
 	}
 	chapters = append(chapters,
@@ -637,10 +654,10 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	if summary.DownloadedChapters != 4 {
 		t.Fatalf("downloaded chapter count = %d, want 4", summary.DownloadedChapters)
 	}
-	for _, title := range []string{"Chapter 2 (en).cbz", "Chapter 2 (id).cbz"} {
-		path := filepath.Join(directory, "Alpha", title)
+	for _, item := range []struct{ title, language string }{{"Chapter 2 (en).cbz", "en"}, {"Chapter 2 (id).cbz", "id"}} {
+		path := filepath.Join(CanonicalTitleSourceDirectory(directory, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, item.language), item.title)
 		if _, err := os.Stat(path); err != nil {
-			t.Fatalf("archive %s missing: %v", path, err)
+			t.Fatalf("archive %s missing: %v", item.title, err)
 		}
 		archive, err := zip.OpenReader(path)
 		if err != nil {
@@ -648,7 +665,7 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 		}
 		if len(archive.File) != 1 || archive.File[0].Name != "0001.jpg" {
 			_ = archive.Close()
-			t.Fatalf("archive entries for %s = %+v", title, archive.File)
+			t.Fatalf("archive entries for %s = %+v", item.title, archive.File)
 		}
 		_ = archive.Close()
 	}

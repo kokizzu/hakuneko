@@ -1,0 +1,92 @@
+package presentation
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+func TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	_, err = store.AddBookmarks(ctx, []model.Bookmark{
+		{Connector: "older", ConnectorName: "Older Source", MangaID: "old-id", Title: "  Café Arc ", Tags: []string{"Action"}},
+		{Connector: "newer", ConnectorName: "Newer Source", MangaID: "new-id", Title: "CAFE\u0301 Arc", Tags: []string{"Fantasy"}},
+		{Connector: "other", MangaID: "other-id", Title: "Cafe-Arc"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "older", "old-id", []model.CachedChapter{{ID: "old-9", Title: "Chapter 9", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "newer", "new-id", []model.CachedChapter{{ID: "new-10", Title: "Chapter 10", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	app := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, root, false, ".cbz"), root, filepath.Join(root, "library.sqlite"), root).App()
+	request := func(path string) struct {
+		Items []model.Bookmark `json:"items"`
+		Total int              `json:"total"`
+	} {
+		t.Helper()
+		response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d", path, response.StatusCode)
+		}
+		var result struct {
+			Items []model.Bookmark `json:"items"`
+			Total int              `json:"total"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	result := request("/api/bookmarks?limit=50")
+	if result.Total != 2 || len(result.Items) != 2 {
+		t.Fatalf("canonical bookmark rows = %d total/%d returned; want two exact-title groups", result.Total, len(result.Items))
+	}
+	var grouped model.Bookmark
+	for _, item := range result.Items {
+		if len(item.Sources) == 2 {
+			grouped = item
+		}
+	}
+	if grouped.CanonicalTitleID == "" || grouped.DirectoryName == "" || grouped.Title != "CAFE\u0301 Arc" {
+		t.Fatalf("canonical bookmark = %+v; want stable ID, title directory, and primary source title", grouped)
+	}
+	if grouped.Connector != "newer" || grouped.MangaID != "new-id" {
+		t.Fatalf("main source = %s/%s; want source with latest natural chapter 10", grouped.Connector, grouped.MangaID)
+	}
+	if len(grouped.Sources) != 2 || !grouped.Sources[0].IsPrimary || grouped.Sources[1].IsPrimary {
+		t.Fatalf("sources = %+v; want primary first and older source retained as alternate", grouped.Sources)
+	}
+	if len(grouped.Tags) != 2 {
+		t.Fatalf("grouped tags = %v; want tags from both source records", grouped.Tags)
+	}
+
+	filtered := request("/api/bookmarks?connector=older")
+	if filtered.Total != 1 || len(filtered.Items) != 1 || filtered.Items[0].Connector != "newer" || len(filtered.Items[0].Sources) != 2 {
+		t.Fatalf("source-filtered group = %+v; want canonical title retained with its primary and alternate", filtered)
+	}
+	searched := request("/api/bookmarks?q=Fantasy")
+	if searched.Total != 1 || len(searched.Items) != 1 || len(searched.Items[0].Sources) != 2 {
+		t.Fatalf("alternate-source tag search = %+v; want one canonical title", searched)
+	}
+}

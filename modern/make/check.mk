@@ -89,6 +89,18 @@ backfill-reading-history-apply:
 	go run ./cmd/manga-ratings --database "$(READING_HISTORY_DATABASE)" --backup "$(READING_HISTORY_BACKUP)" --backup-only
 	go run ./cmd/backfill-reading-history --database "$(READING_HISTORY_DATABASE)" --source "$(READING_HISTORY_SOURCE)" --plan "$(READING_HISTORY_PLAN)" --backup "$(READING_HISTORY_BACKUP)" --apply
 
+.PHONY: test-title-storage-migration
+test-title-storage-migration:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./cmd/migrate-title-storage -run '^(TestTitleStorageMigrationPreservesLibraryStateAndCanRollback|TestTitleStoragePlannerBlocksMissingFilesAndDestinationCollisions)$$'
+
+.PHONY: test-canonical-title-storage
+test-canonical-title-storage:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./model ./presentation -run '^(TestNormalizeLibraryTitleUsesUnicodeCaseFoldAndWhitespace|TestCanonicalTitleIndexGroupsExactNormalizedTitlesWithoutMergingSourceState|TestCanonicalTitlePrimaryUsesLatestKnownChapterAndKeepsAlternates|TestCanonicalTitlePromotesRemainingSourceWhenPrimaryIsRemoved|TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable)$$'
+
+.PHONY: title-storage-check
+title-storage-check:
+	sh -n ./scripts/title-storage-migration.sh
+
 .PHONY: detach-bookmarks-plan detach-bookmarks-apply
 BOOKMARK_DETACH_INPUT ?=
 BOOKMARK_DETACH_PLAN ?=

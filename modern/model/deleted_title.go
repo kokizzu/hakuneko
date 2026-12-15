@@ -153,6 +153,9 @@ WHERE connector=? AND manga_id=? AND restored_at IS NULL`, now.Unix(), reason, c
 	if _, err := tx.ExecContext(ctx, `INSERT INTO bookmarks(connector,manga_id,connector_name,title,tags_json,imported_at) VALUES(?,?,?,?,?,?)`, connector, mangaID, connectorName, title, "[]", now.Unix()); err != nil {
 		return Bookmark{}, err
 	}
+	if _, _, err := syncCanonicalTitleSourceTx(ctx, tx, connector, mangaID); err != nil {
+		return Bookmark{}, fmt.Errorf("index restored canonical title: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return Bookmark{}, err
 	}
@@ -223,6 +226,11 @@ WHERE b.connector=? AND b.manga_id=?`, connector, mangaID).
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM downloaded_chapters WHERE connector=? AND manga_id=?`, connector, mangaID).Scan(&deleted.DownloadedChapters); err != nil {
 		return DeletedTitle{}, nil, err
 	}
+	var canonicalTitleID string
+	canonicalLookupErr := tx.QueryRowContext(ctx, `SELECT title_id FROM canonical_title_sources WHERE connector=? AND manga_id=?`, connector, mangaID).Scan(&canonicalTitleID)
+	if canonicalLookupErr != nil && !errors.Is(canonicalLookupErr, sql.ErrNoRows) {
+		return DeletedTitle{}, nil, canonicalLookupErr
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT download_path FROM downloaded_chapters WHERE connector=? AND manga_id=? AND download_path<>'' ORDER BY title_key`, connector, mangaID)
 	if err != nil {
 		return DeletedTitle{}, nil, err
@@ -273,6 +281,11 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,NULL,'') ON CONFLICT(connector,manga_id) DO UPDAT
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM bookmarks WHERE connector=? AND manga_id=?`, connector, mangaID); err != nil {
 		return DeletedTitle{}, nil, err
+	}
+	if canonicalTitleID != "" {
+		if err := recomputeCanonicalTitlePrimaryTx(ctx, tx, canonicalTitleID); err != nil {
+			return DeletedTitle{}, nil, fmt.Errorf("promote remaining canonical title source: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return DeletedTitle{}, nil, err

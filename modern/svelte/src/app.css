@@ -142,6 +142,13 @@ table tbody tr:hover { background: #273443; }
 td.titleCell { color: #e0e5ed; font-size: 12px; min-width: 250px; max-width: 580px; }
 td code { color: #8391a2; font-size: 10px; }
 .sourcePill { padding: 4px 7px; border-radius: 5px; color: #c3ddf5; background: #24364d; font-size: 10px; white-space: nowrap; }
+.alternateSourceDetails { margin-top: 4px; color: var(--muted); font-size: 10px; min-width: 0; }
+.alternateSourceDetails summary { cursor: pointer; line-height: 1.35; }
+.alternateSourceDetails ul { list-style: none; margin: 4px 0 0; padding: 5px 7px; background: #141a22; border: 1px solid #303b49; border-radius: 5px; max-height: 180px; overflow: auto; }
+.alternateSourceDetails li { display: grid; gap: 2px; margin: 3px 0; overflow-wrap: anywhere; }
+.alternateSourceDetails a { color: #b6d3f0; text-decoration: none; }
+.alternateSourceDetails a:hover { color: var(--accent); text-decoration: underline; }
+.alternateSourceDetails small { color: var(--muted); overflow-wrap: anywhere; }
 .mangaLink { color: #dce7f4; text-decoration: none; }
 .mangaLink:hover { color: var(--accent); text-decoration: underline; }
 .coverageInfo { display: inline-grid; place-items: center; width: 17px; height: 17px; margin-left: 5px; padding: 0; vertical-align: 2px; border: 1px solid #687585; border-radius: 50%; color: #b9c7d6; background: transparent; font: 12px Georgia,serif; cursor: help; }

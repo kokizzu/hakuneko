@@ -510,7 +510,7 @@
   }
 
   function lastReadURL(row) {
-    const params = new URLSearchParams({ connector: row.connector, mangaId: row.mangaId });
+    const params = new URLSearchParams({ connector: row.lastReadConnector || row.connector, mangaId: row.lastReadMangaId || row.mangaId });
     if (row.lastReadChapterId) params.set('chapterId', row.lastReadChapterId);
     else if (row.lastReadTitleKey) params.set('titleKey', row.lastReadTitleKey);
     if (row.lastReadPage > 0) params.set('page', String(row.lastReadPage));
@@ -752,7 +752,15 @@
                   {:else}<span class="mangaRating" title={mangaRatingDetails(row)} aria-label={mangaRatingAccessibleLabel(row)}>★ {Number(row.rating).toFixed(2)}</span>{/if}
                 {:else}<span class="smallMuted" title={mangaRatingDetails(row) || 'No verified community rating'}>—</span>{/if}
               </td>
-              <td><span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} /></td>
+              <td>
+                <span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} />
+                {#if row.sources?.length > 1}
+                  <details class="alternateSourceDetails">
+                    <summary>{row.sources.length} sources</summary>
+                    <ul>{#each row.sources as source (`${source.connector}:${source.mangaId}`)}<li><a href={mangaURL(source)}>{source.connectorName || source.connector}{source.isPrimary ? ' · main' : ' · alternate'}</a><small>{source.sourceTitle}</small></li>{/each}</ul>
+                  </details>
+                {/if}
+              </td>
               <td class="sourceIdCell"><code>{row.mangaId}</code></td>
               <td class="usageCell">
                 <span>{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters !== null && row.knownChapters > 0} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters</span>
@@ -769,7 +777,7 @@
                   <small class="lastReadAt">{formatDateTime(row.lastReadAt) || '—'}</small>
                 {:else}<span class="smallMuted">—</span>{/if}
               </td>
-              <td class="bookmarkActions"><button class="quietButton" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button></td>
+              <td class="bookmarkActions"><button class="quietButton" title="Manage the primary source files and bookmark" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button></td>
             </tr>
           {:else}
             <tr><td class="emptyCell" colspan="9">{loading ? 'Loading bookmarks…' : error ? 'Bookmarks could not be loaded; see the error above.' : 'No matching bookmarks.'}</td></tr>
@@ -793,6 +801,12 @@
                   {:else}<span class="mangaRating" title={mangaRatingDetails(row)} aria-label={mangaRatingAccessibleLabel(row)}>★ {Number(row.rating).toFixed(2)}</span>{/if}
                 {:else}<span class="smallMuted" title={mangaRatingDetails(row) || 'No verified community rating'}>—</span>{/if}
               </div>
+              {#if row.sources?.length > 1}
+                <details class="alternateSourceDetails">
+                  <summary>{row.sources.length} sources · main: {row.connectorName || row.connector}</summary>
+                  <ul>{#each row.sources as source (`${source.connector}:${source.mangaId}`)}<li><a href={mangaURL(source)}>{source.connectorName || source.connector}{source.isPrimary ? ' · main' : ' · alternate'}</a><small>{source.sourceTitle}</small></li>{/each}</ul>
+                </details>
+              {/if}
               <small class="bookmarkCoverStats">{(row.downloadedChapters || 0).toLocaleString()}{#if row.knownChapters !== null && row.knownChapters > 0} / {row.knownChapters.toLocaleString()}{:else} / —{/if} chapters · {formatBytes(row.downloadedBytes)}</small>
               <small class="bookmarkCoverStats">{formatDateTime(row.lastDownloadedAt) ? `Downloaded ${formatDateTime(row.lastDownloadedAt)}` : 'Not downloaded'}</small>
               {#if row.lastReadChapter}
@@ -801,7 +815,7 @@
                   <span>{row.lastReadChapter}</span>
                 </a>
               {:else}<small class="bookmarkCoverStats">Never started</small>{/if}
-              <button class="quietButton" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button>
+              <button class="quietButton" title="Manage the primary source files and bookmark" on:click={() => previewBookmarkRemoval(row)} disabled={removalBusy}>{removalBusy ? 'Working…' : 'Manage files'}</button>
             </div>
           </article>
         {:else}

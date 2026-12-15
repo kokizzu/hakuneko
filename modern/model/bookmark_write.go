@@ -65,6 +65,9 @@ func (s *Store) AddBookmarks(ctx context.Context, bookmarks []Bookmark) (int, er
 			return 0, err
 		}
 		added += int(rows)
+		if _, _, err := syncCanonicalTitleSourceTx(ctx, tx, bookmark.Connector, bookmark.MangaID); err != nil {
+			return 0, fmt.Errorf("index canonical title for %s: %w", bookmark.Title, err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
@@ -83,15 +86,19 @@ func (s *Store) UpdateBookmarkMetadata(ctx context.Context, connector, mangaID, 
 		if title == "" {
 			return nil
 		}
-		_, err := s.db.ExecContext(ctx, `UPDATE bookmarks SET title=? WHERE connector=? AND manga_id=?`, title, connector, mangaID)
-		return err
+		if _, err := s.db.ExecContext(ctx, `UPDATE bookmarks SET title=? WHERE connector=? AND manga_id=?`, title, connector, mangaID); err != nil {
+			return err
+		}
+		return s.syncCanonicalTitleSource(ctx, connector, mangaID)
 	}
 	tagsJSON, err := json.Marshal(normalizeBookmarkTags(tags))
 	if err != nil {
 		return err
 	}
-	_, err = s.db.ExecContext(ctx, `UPDATE bookmarks SET title=?,tags_json=? WHERE connector=? AND manga_id=?`, title, string(tagsJSON), connector, mangaID)
-	return err
+	if _, err = s.db.ExecContext(ctx, `UPDATE bookmarks SET title=?,tags_json=? WHERE connector=? AND manga_id=?`, title, string(tagsJSON), connector, mangaID); err != nil {
+		return err
+	}
+	return s.syncCanonicalTitleSource(ctx, connector, mangaID)
 }
 
 // UpdateBookmarkTags replaces only the source tags and leaves bookmark title,

@@ -176,6 +176,10 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := store.migrateCanonicalTitleStorage(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return store, nil
 }
 
@@ -564,6 +568,9 @@ ON CONFLICT(connector,manga_id) DO UPDATE SET connector_name=excluded.connector_
 	for _, bookmark := range bookmarks {
 		if _, err := stmt.ExecContext(ctx, bookmark.Connector, bookmark.MangaID, bookmark.ConnectorName, bookmark.Title, now, bookmark.Connector, bookmark.MangaID); err != nil {
 			return 0, false, fmt.Errorf("import %s/%s: %w", bookmark.Connector, bookmark.MangaID, err)
+		}
+		if _, _, err := syncCanonicalTitleSourceTx(ctx, tx, bookmark.Connector, bookmark.MangaID); err != nil {
+			return 0, false, fmt.Errorf("index imported canonical title %s: %w", bookmark.Title, err)
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO imports(source,content_hash,imported_at,bookmark_count) VALUES(?,?,?,?)
@@ -1426,7 +1433,10 @@ func (s *Store) RecordDownloadedChapter(ctx context.Context, item ExistingChapte
 	_, err := s.db.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at,file_size_bytes)
 VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END,downloaded_at=excluded.downloaded_at,file_size_bytes=excluded.file_size_bytes`,
 		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, now, downloadedFileTimestamp(item.Path, now), downloadedFileSize(item.Path))
-	return err
+	if err != nil {
+		return err
+	}
+	return s.syncCanonicalTitleSource(ctx, item.Connector, item.MangaID)
 }
 
 func downloadedFileSize(path string) int64 {
@@ -1522,6 +1532,9 @@ func (s *Store) ReplaceChapterCache(ctx context.Context, connector, mangaID stri
 		if _, err := stmt.ExecContext(ctx, connector, mangaID, chapter.ID, chapter.Title, chapter.Language, checkedAt); err != nil {
 			return err
 		}
+	}
+	if _, _, err := syncCanonicalTitleSourceTx(ctx, tx, connector, mangaID); err != nil {
+		return fmt.Errorf("update canonical title source after chapter refresh: %w", err)
 	}
 	return tx.Commit()
 }

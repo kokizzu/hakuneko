@@ -76,60 +76,96 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 			return DownloadImportReport{}, err
 		}
 		for _, bookmark := range bookmarks {
-			mangaDir := baseDir
+			canonical, err := l.store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+			if err != nil {
+				return DownloadImportReport{}, fmt.Errorf("resolve canonical title for %s/%s: %w", bookmark.Connector, bookmark.MangaID, err)
+			}
+			canonicalRoot := CanonicalTitleSourceRoot(baseDir, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID)
+			type chapterDirectory struct {
+				path, language string
+				filesOnly      bool
+			}
+			sourceDirs := make([]chapterDirectory, 0, 4)
+			canonicalLanguages, err := os.ReadDir(canonicalRoot)
+			if err != nil && !os.IsNotExist(err) {
+				return DownloadImportReport{}, fmt.Errorf("read canonical title directory %q: %w", canonicalRoot, err)
+			}
+			for _, languageDir := range canonicalLanguages {
+				if languageDir.IsDir() {
+					sourceDirs = append(sourceDirs, chapterDirectory{path: filepath.Join(canonicalRoot, languageDir.Name()), language: languageDir.Name()})
+				}
+			}
+			legacyDir := baseDir
 			if useSubdirectory {
 				name := bookmark.ConnectorName
 				if name == "" {
 					name = bookmark.Connector
 				}
-				mangaDir = filepath.Join(mangaDir, sanitizeLegacyPath(name))
+				legacyDir = filepath.Join(legacyDir, sanitizeLegacyPath(name))
 			}
-			mangaDir = filepath.Join(mangaDir, sanitizeLegacyPath(bookmark.Title))
-			children, err := os.ReadDir(mangaDir)
-			if os.IsNotExist(err) {
-				continue
+			legacyDir = filepath.Join(legacyDir, sanitizeLegacyPath(bookmark.Title))
+			if legacyDir != canonicalRoot {
+				titleRoot := filepath.Join(baseDir, sanitizeLegacyPath(canonical.DirectoryName))
+				sourceDirs = append(sourceDirs, chapterDirectory{path: legacyDir, filesOnly: legacyDir == titleRoot})
 			}
-			if err != nil {
-				return DownloadImportReport{}, fmt.Errorf("read existing chapter directory: %w", err)
-			}
-			for _, child := range children {
-				chapterTitle := child.Name()
-				if !child.IsDir() {
-					if !strings.EqualFold(filepath.Ext(chapterTitle), chapterFormat) {
-						continue
-					}
-					chapterTitle = strings.TrimSuffix(chapterTitle, filepath.Ext(chapterTitle))
-				}
-				if bookmark.Connector == "mangatown" {
-					chapterTitle = stripMangaTitlePrefixFold(chapterTitle, bookmark.Title)
-				}
-				language := chapterLanguage(chapterTitle)
-				if language == "" && bookmark.Connector != "mangadex" {
-					language = "en"
-				}
-				titleKey := ChapterTitleKey(chapterTitle, language)
-				if titleKey == "" {
+			seenTitleKeys := make(map[string]struct{})
+			for _, sourceDir := range sourceDirs {
+				children, err := os.ReadDir(sourceDir.path)
+				if os.IsNotExist(err) {
 					continue
 				}
-				chapterPath := filepath.Join(mangaDir, child.Name())
-				pageCount := 0
-				existing, existingErr := l.store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
-				if existingErr == nil {
-					pageCount = existing.PageCount
-				} else if !errors.Is(existingErr, sql.ErrNoRows) && !errors.Is(existingErr, os.ErrNotExist) {
-					return DownloadImportReport{}, fmt.Errorf("inspect existing chapter metadata for %s: %w", chapterPath, existingErr)
+				if err != nil {
+					return DownloadImportReport{}, fmt.Errorf("read existing chapter directory %q: %w", sourceDir.path, err)
 				}
-				if pageCount == 0 {
-					pageCount, _ = CountCBZPages(chapterPath)
+				for _, child := range children {
+					if child.IsDir() && sourceDir.filesOnly {
+						continue
+					}
+					chapterTitle := child.Name()
+					if !child.IsDir() {
+						if !strings.EqualFold(filepath.Ext(chapterTitle), chapterFormat) {
+							continue
+						}
+						chapterTitle = strings.TrimSuffix(chapterTitle, filepath.Ext(chapterTitle))
+					}
+					if bookmark.Connector == "mangatown" {
+						chapterTitle = stripMangaTitlePrefixFold(chapterTitle, bookmark.Title)
+					}
+					language := chapterLanguage(chapterTitle)
+					if language == "" {
+						language = strings.ToLower(sourceDir.language)
+					}
+					if language == "" && bookmark.Connector != "mangadex" {
+						language = "en"
+					}
+					titleKey := ChapterTitleKey(chapterTitle, language)
+					if titleKey == "" {
+						continue
+					}
+					if _, duplicate := seenTitleKeys[titleKey]; duplicate {
+						continue
+					}
+					seenTitleKeys[titleKey] = struct{}{}
+					chapterPath := filepath.Join(sourceDir.path, child.Name())
+					pageCount := 0
+					existing, existingErr := l.store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+					if existingErr == nil {
+						pageCount = existing.PageCount
+					} else if !errors.Is(existingErr, sql.ErrNoRows) && !errors.Is(existingErr, os.ErrNotExist) {
+						return DownloadImportReport{}, fmt.Errorf("inspect existing chapter metadata for %s: %w", chapterPath, existingErr)
+					}
+					if pageCount == 0 {
+						pageCount, _ = CountCBZPages(chapterPath)
+					}
+					entries = append(entries, model.ExistingChapter{
+						Connector: bookmark.Connector,
+						MangaID:   bookmark.MangaID,
+						TitleKey:  titleKey,
+						Title:     chapterTitle,
+						Path:      chapterPath,
+						PageCount: pageCount,
+					})
 				}
-				entries = append(entries, model.ExistingChapter{
-					Connector: bookmark.Connector,
-					MangaID:   bookmark.MangaID,
-					TitleKey:  titleKey,
-					Title:     chapterTitle,
-					Path:      chapterPath,
-					PageCount: pageCount,
-				})
 			}
 		}
 		if offset+len(bookmarks) >= total || len(bookmarks) == 0 {

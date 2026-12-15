@@ -802,7 +802,7 @@ try {
       })()`);
       assert.equal(bookmarkCoverLink.tag, 'A', 'bookmark cover is a normal navigation link');
       assert.equal(bookmarkCoverLink.href, bookmarkCoverLink.titleHref, 'bookmark cover opens the same chapter list as the title link');
-      assert.equal(bookmarkCoverLink.cacheVersion, '2', 'cover URL bypasses browser cache from the old immutable cover endpoint');
+      assert.equal(bookmarkCoverLink.cacheVersion, '3', 'cover URL uses the current cache-busting version');
       await browserSession.evaluate(`document.querySelector('.coverViewToggle button:last-child')?.click()`);
       await browserSession.evaluate('new Promise((resolve) => requestAnimationFrame(resolve))');
       const bookmarkCardCoverLink = await browserSession.evaluate(`(() => {

@@ -14,6 +14,23 @@ The dashboard shows scan progress and errors. Connector coverage is available fr
 
 In **Bookmarks**, select a manga title to open its chapter list. Supported sources show their current chapters; downloaded chapters remain visible even when the source connector is unsupported or unavailable. Queued and currently downloading chapters are marked there and update without reloading the source. Filter by title, language, or regular expression; sort chapter titles; queue all matching downloads; or preview an available chapter before downloading it. Mark a chapter as the last read; that marker persists in the browser for the selected manga. The reader supports live source previews and downloaded CBZ files, previous/next page and chapter navigation, single-page or vertical scrolling, page sizing and spacing controls, and the left/right or Page Up/Page Down keys. Downloaded pages are read directly from the indexed archive without extracting it to disk.
 
+Bookmarks with the same title after Unicode composition, case folding, and whitespace normalization appear as one title with all source editions retained as alternates. The primary source is selected from successful source history and its latest naturally sorted chapter; tags, downloaded chapters, storage usage, ratings, and reading state are aggregated while each source keeps its own identity. New archives use `download-root/<title>/<connector>/<source-hash>/<language>/<chapter>.cbz`, so alternate editions remain separate under the shared title directory.
+
+To migrate existing archive paths, first build a durable plan and inspect its report:
+
+```sh
+make title-storage-plan TITLE_STORAGE_DOWNLOAD_ROOT=/path/to/Mangas
+make title-storage-report TITLE_STORAGE_DOWNLOAD_ROOT=/path/to/Mangas
+```
+
+Keep the generated SQLite manifest so the operation can resume or roll back. Apply only after every planned path is accounted for; the apply target refuses blocked paths, checks that the running service uses the requested database and download directory, stops the user service, creates and integrity-checks the requested SQLite backup, migrates files and database references, verifies the result, and restarts the service. Pass a unique backup path on the largest suitable mounted volume:
+
+```sh
+make title-storage-apply TITLE_STORAGE_DOWNLOAD_ROOT=/path/to/Mangas TITLE_STORAGE_BACKUP=/path/to/backup/hakuneko-before-title-storage.sqlite
+```
+
+`make title-storage-verify` checks the persisted manifest against the library and files. `make title-storage-rollback` requires a verified migration and creates a separate pre-rollback database backup before restoring exact original paths. Both operations restart the user service and verify its configured paths.
+
 The source pill in the library also shows connector history when available: `!` has one tooltip line per error category, and `✓` shows successful chapter-list checks. Each line contains the last local date and time, occurrence count, and error category or `OK`.
 
 The **Bookmarks** page includes a filterable directory of all indexed connectors, with language tags and source links. Paste one or more manga URLs from a registered source to add each title once and start an automatic scan. Catalog search has a persistent multi-select picker listing indexed sites. Select any combination of currently searchable adapters, or use **Select all searchable**. Results are cached in SQLite per site and query. Indexed sources without a verified catalog-search adapter remain visible but disabled until their adapter is implemented and verified or the site is accessible.
