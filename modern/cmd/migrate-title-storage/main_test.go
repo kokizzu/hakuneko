@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,6 +83,33 @@ func TestRecordedFileMismatchReportsChangedIdentityFields(t *testing.T) {
 			mutate(&changed)
 			if sameArchiveAfterRemount(info, changed) {
 				t.Fatalf("post-remount identity accepted changed %s", name)
+			}
+		})
+	}
+}
+
+func TestCanonicalPathReferenceErrorIdentifiesStoredDatabaseRow(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		table      string
+		keyLabel   string
+		wantFields []string
+	}{
+		{name: "downloaded archive", table: "downloaded_chapters", keyLabel: "titleKey", wantFields: []string{"connector=\"fixture\"", "mangaId=\"series-1\"", "titleKey=\"chapter 4 lang en\"", "language=\"en\""}},
+		{name: "chapter row", table: "chapters", keyLabel: "chapterId", wantFields: []string{"connector=\"fixture\"", "mangaId=\"series-1\"", "chapterId=\"chapter-4\"", "language=\"en\""}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := canonicalPathReferenceError(test.table, "fixture", "series-1", map[string]string{"downloaded_chapters": "chapter 4 lang en", "chapters": "chapter-4"}[test.table], "en", errors.New("bad archive path"))
+			for _, field := range test.wantFields {
+				if !strings.Contains(got.Error(), field) {
+					t.Errorf("canonical path error %q does not contain %q", got, field)
+				}
+			}
+			if !strings.Contains(got.Error(), "bad archive path") {
+				t.Errorf("canonical path error %q does not wrap the cause", got)
+			}
+			if !strings.Contains(got.Error(), test.keyLabel+"=") {
+				t.Errorf("canonical path error %q does not identify its row key", got)
 			}
 		})
 	}

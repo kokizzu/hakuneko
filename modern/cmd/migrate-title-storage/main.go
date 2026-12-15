@@ -1367,7 +1367,7 @@ WHERE d.download_path<>'' ORDER BY d.connector,d.manga_id,d.title_key`)
 		}
 		allowedDirs := directoriesFor(titleID, canonicalPathLanguage(titleKey, language))
 		if err := verifyCanonicalPath(root, checker, connector, mangaID, storedPath, directoryName, titleKey, language, allowedDirs...); err != nil {
-			return err
+			return canonicalPathReferenceError("downloaded_chapters", connector, mangaID, titleKey, language, err)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -1377,7 +1377,7 @@ WHERE d.download_path<>'' ORDER BY d.connector,d.manga_id,d.title_key`)
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	chapterRows, err := db.QueryContext(ctx, `SELECT c.connector,c.manga_id,c.download_path,t.directory_name,c.title,c.language,ts.title_id
+	chapterRows, err := db.QueryContext(ctx, `SELECT c.connector,c.manga_id,c.chapter_id,c.download_path,t.directory_name,c.title,c.language,ts.title_id
 FROM chapters c JOIN canonical_title_sources ts ON ts.connector=c.connector AND ts.manga_id=c.manga_id JOIN canonical_titles t ON t.title_id=ts.title_id
 WHERE c.download_path<>'' ORDER BY c.connector,c.manga_id,c.chapter_id,c.language`)
 	if err != nil {
@@ -1385,16 +1385,23 @@ WHERE c.download_path<>'' ORDER BY c.connector,c.manga_id,c.chapter_id,c.languag
 	}
 	defer chapterRows.Close()
 	for chapterRows.Next() {
-		var connector, mangaID, storedPath, directoryName, title, language, titleID string
-		if err := chapterRows.Scan(&connector, &mangaID, &storedPath, &directoryName, &title, &language, &titleID); err != nil {
+		var connector, mangaID, chapterID, storedPath, directoryName, title, language, titleID string
+		if err := chapterRows.Scan(&connector, &mangaID, &chapterID, &storedPath, &directoryName, &title, &language, &titleID); err != nil {
 			return err
 		}
 		allowedDirs := directoriesFor(titleID, language)
 		if err := verifyCanonicalPath(root, checker, connector, mangaID, storedPath, directoryName, "", language, allowedDirs...); err != nil {
-			return err
+			return canonicalPathReferenceError("chapters", connector, mangaID, chapterID, language, err)
 		}
 	}
 	return chapterRows.Err()
+}
+
+func canonicalPathReferenceError(table, connector, mangaID, key, language string, cause error) error {
+	if table == "downloaded_chapters" {
+		return fmt.Errorf("%s connector=%q mangaId=%q titleKey=%q language=%q: %w", table, connector, mangaID, key, language, cause)
+	}
+	return fmt.Errorf("%s connector=%q mangaId=%q chapterId=%q language=%q: %w", table, connector, mangaID, key, language, cause)
 }
 
 type canonicalTitleSource struct {
