@@ -47,6 +47,15 @@ func TestEncodeCoverJPEGResizesToThumbnailBounds(t *testing.T) {
 	}
 }
 
+func TestCoverSourceDimensionsAcceptsReportedHighResolutionPage(t *testing.T) {
+	if !coverSourceDimensionsAllowed(5082, 7200) {
+		t.Fatal("cover limit rejected the reported 5082x7200 source page")
+	}
+	if coverSourceDimensionsAllowed(7500, 7500) {
+		t.Fatal("cover limit accepted a source page above 50 megapixels")
+	}
+}
+
 func TestEncodeCoverJPEGCropsVeryTallCoverAtTop(t *testing.T) {
 	source := image.NewRGBA(image.Rect(0, 0, 100, 1000))
 	draw.Draw(source, image.Rect(0, 0, 100, 200), &image.Uniform{C: color.RGBA{R: 230, G: 30, B: 20, A: 255}}, image.Point{}, draw.Src)

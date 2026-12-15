@@ -27,7 +27,7 @@ const (
 	coverCacheVersion    = "cover-v3"
 	maxCoverWidth        = 320
 	maxCoverHeight       = 480
-	maxCoverSourcePixels = 32_000_000
+	maxCoverSourcePixels = 50_000_000
 	coverJPEGQuality     = 78
 	coverCacheTTL        = 24 * time.Hour
 	coverFailureCacheTTL = 2 * time.Minute
@@ -212,7 +212,7 @@ func encodeCoverJPEG(data []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode cover dimensions: %w", err)
 	}
-	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > maxCoverSourcePixels {
+	if !coverSourceDimensionsAllowed(config.Width, config.Height) {
 		return nil, fmt.Errorf("cover dimensions %dx%d exceed the supported image limit", config.Width, config.Height)
 	}
 	source, _, err := image.Decode(bytes.NewReader(data))
@@ -229,6 +229,10 @@ func encodeCoverJPEG(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("encode cover JPEG: %w", err)
 	}
 	return output.Bytes(), nil
+}
+
+func coverSourceDimensionsAllowed(width, height int) bool {
+	return width > 0 && height > 0 && int64(width)*int64(height) <= maxCoverSourcePixels
 }
 
 func cropTallCover(source image.Image) image.Image {
