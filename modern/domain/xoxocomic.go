@@ -143,7 +143,7 @@ func xoxocomicPages(ctx context.Context, client *http.Client, chapterURL string)
 		if err != nil {
 			return
 		}
-		pages = append(pages, Page{URL: absolute, Referer: chapterURL})
+		pages = append(pages, Page{URL: absolute, Referer: issueURI.String()})
 	})
 	pages = uniquePages(pages)
 	if len(pages) == 0 {
