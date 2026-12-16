@@ -9,6 +9,8 @@ func TestSameCanonicalChapterTitleRequiresCompatibleVariants(t *testing.T) {
 	}{
 		{name: "volume chapter versus plain chapter", left: "Vol.01 Ch.0001 (en) [7553500a-a00b-4464-9e4c-3f69fa18340b]", right: "Chapter 1", want: true},
 		{name: "latest chapter across formats", left: "Vol.06 Ch.0041 (en) [3cc5b54a-b20e-4fc5-b2aa-bb51fed328dc]", right: "Chapter 41", want: true},
+		{name: "bare numeric chapter versus chapter prefix", left: "1", right: "Chapter 1", want: true},
+		{name: "bare decimal chapter versus chapter prefix", left: "23.5", right: "Chapter 23.5", want: true},
 		{name: "different explicit volumes", left: "Vol.01 Ch.0001", right: "Vol.02 Ch.0001", want: false},
 		{name: "different chapter parts", left: "Vol.01 Ch.0001 Part 1", right: "Chapter 1 Part 2", want: false},
 		{name: "part versus whole chapter", left: "Chapter 1 Part 1", right: "Chapter 1", want: false},

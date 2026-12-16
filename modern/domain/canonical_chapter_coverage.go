@@ -10,9 +10,10 @@ import (
 )
 
 var (
-	canonicalChapterVolumePattern  = regexp.MustCompile(`(?i)\bvol(?:ume)?\.?\s*0*(\d+)\b`)
-	canonicalChapterPartPattern    = regexp.MustCompile(`(?i)\b(?:part|pt)\.?\s*0*(\d+)(?:\s*(?:of|/)\s*0*(\d+))?\b`)
-	canonicalChapterSpecialPattern = regexp.MustCompile(`(?i)\b(extra|special|side[\s-]?story|bonus|omake|prologue|epilogue|afterword|preview|one[\s-]?shot|oneshot)(?:\s*[.#-]?\s*([0-9]+))?\b`)
+	canonicalChapterBareNumberPattern = regexp.MustCompile(`^\s*([0-9]+(?:\.[0-9]+)?)\s*$`)
+	canonicalChapterVolumePattern     = regexp.MustCompile(`(?i)\bvol(?:ume)?\.?\s*0*(\d+)\b`)
+	canonicalChapterPartPattern       = regexp.MustCompile(`(?i)\b(?:part|pt)\.?\s*0*(\d+)(?:\s*(?:of|/)\s*0*(\d+))?\b`)
+	canonicalChapterSpecialPattern    = regexp.MustCompile(`(?i)\b(extra|special|side[\s-]?story|bonus|omake|prologue|epilogue|afterword|preview|one[\s-]?shot|oneshot)(?:\s*[.#-]?\s*([0-9]+))?\b`)
 )
 
 type canonicalChapterIdentity struct {
@@ -24,6 +25,11 @@ type canonicalChapterIdentity struct {
 
 func chapterIdentityForCoverage(title string) (canonicalChapterIdentity, bool) {
 	number := fallbackChapterNumber(title)
+	if number == "" {
+		if match := canonicalChapterBareNumberPattern.FindStringSubmatch(title); len(match) == 2 {
+			number = fallbackChapterNumber("Chapter " + match[1])
+		}
+	}
 	if number == "" {
 		return canonicalChapterIdentity{}, false
 	}

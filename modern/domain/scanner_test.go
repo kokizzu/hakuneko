@@ -364,6 +364,7 @@ func TestScannerSkipsChaptersCoveredByLinkedSource(t *testing.T) {
 
 	chapters := []Chapter{
 		{ID: "mp-ch1", Title: "Chapter 1", Language: "en"},
+		{ID: "mt-ch1", Title: "1", Language: "en"},
 		{ID: "mp-ch1p2", Title: "Chapter 1 Part 2", Language: "en"},
 		{ID: "mp-ch1special", Title: "Chapter 1 Special", Language: "en"},
 		{ID: "mp-ch2", Title: "Chapter 2", Language: "en"},
@@ -372,7 +373,7 @@ func TestScannerSkipsChaptersCoveredByLinkedSource(t *testing.T) {
 	}
 	scanner := NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
 	scanner.connectors = map[string]Connector{"mangapill": fixtureConnector{chapters: &chapters}}
-	selected := []string{"mp-ch1", "mp-ch1p2", "mp-ch1special", "mp-ch2", "mp-ch3", "mp-ch4"}
+	selected := []string{"mp-ch1", "mt-ch1", "mp-ch1p2", "mp-ch1special", "mp-ch2", "mp-ch3", "mp-ch4"}
 	queued, err := scanner.QueueMangaChapters(ctx, alternate, selected)
 	if err != nil {
 		t.Fatal(err)
@@ -386,6 +387,9 @@ func TestScannerSkipsChaptersCoveredByLinkedSource(t *testing.T) {
 	}
 	if _, exists := states["mp-ch1"]; exists {
 		t.Fatalf("duplicate Chapter 1 was queued: %+v", states["mp-ch1"])
+	}
+	if _, exists := states["mt-ch1"]; exists {
+		t.Fatalf("duplicate bare-number Chapter 1 was queued: %+v", states["mt-ch1"])
 	}
 	if _, exists := states["mp-ch3"]; exists {
 		t.Fatalf("chapter already queued on linked source was queued again: %+v", states["mp-ch3"])
