@@ -81,8 +81,8 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 		combined.SourceCount = len(group.members)
 
 		tagSet := make(map[string]string)
-		knownChapters := make(map[string]model.CachedChapter)
-		downloadedChapters := make(map[string]struct{})
+		knownChapters := newBookmarkChapterSet()
+		downloadedChapters := newBookmarkChapterSet()
 		readIndex := -1
 		for index, member := range group.members {
 			mapping := member.Sources[0]
@@ -143,22 +143,19 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 			}
 			usageKey := downloadUsageKey(member.Connector, member.MangaID)
 			for _, chapter := range cachedByTitle[usageKey] {
-				key := canonicalChapterIdentity(chapter.Title, chapter.Language)
-				if key != "" {
-					knownChapters[key] = chapter
-				}
+				knownChapters.add(chapter.Title, chapter.Language)
 			}
 			for chapterKey := range downloadedByTitle[usageKey] {
-				key := canonicalChapterIdentity(chapterKey, "")
+				title, language := bookmarkChapterKeyParts(chapterKey)
 				if strings.EqualFold(member.Connector, "nhentai") {
-					key = "oneshot"
+					title, language = "Oneshot", "en"
 				}
-				downloadedChapters[key] = struct{}{}
+				downloadedChapters.add(title, language)
 			}
 			if strings.EqualFold(member.Connector, "nhentai") {
-				knownChapters["oneshot"] = model.CachedChapter{Title: "Oneshot", Language: "en"}
+				knownChapters.add("Oneshot", "en")
 				if len(downloadedByTitle[usageKey]) > 0 {
-					downloadedChapters["oneshot"] = struct{}{}
+					downloadedChapters.add("Oneshot", "en")
 				}
 			}
 		}
@@ -172,17 +169,17 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 			combined.Tags = append(combined.Tags, tag)
 		}
 		sort.Slice(combined.Tags, func(i, j int) bool { return strings.ToLower(combined.Tags[i]) < strings.ToLower(combined.Tags[j]) })
-		combined.KnownChapters = len(knownChapters)
-		combined.DownloadedChapters = len(downloadedChapters)
+		combined.KnownChapters = knownChapters.count()
+		combined.DownloadedChapters = downloadedChapters.count()
 		if combined.Connector == "nhentai" {
 			combined.KnownChapters = 1
-			if len(downloadedChapters) > 0 {
+			if downloadedChapters.count() > 0 {
 				combined.DownloadedChapters = 1
 			}
 		}
 		matched := 0
-		for chapter := range downloadedChapters {
-			if _, ok := knownChapters[chapter]; ok {
+		for _, chapter := range knownChapters.items {
+			if downloadedChapters.contains(chapter.title, chapter.language) {
 				matched++
 			}
 		}
@@ -197,6 +194,86 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 		result = append(result, combined)
 	}
 	return result
+}
+
+type bookmarkChapter struct {
+	title    string
+	language string
+	number   string
+}
+
+type bookmarkChapterSet struct {
+	items    []bookmarkChapter
+	byExact  map[string]int
+	byNumber map[string][]int
+}
+
+func newBookmarkChapterSet() *bookmarkChapterSet {
+	return &bookmarkChapterSet{byExact: make(map[string]int), byNumber: make(map[string][]int)}
+}
+
+func (set *bookmarkChapterSet) add(title, language string) {
+	title = strings.TrimSpace(title)
+	language = strings.ToLower(strings.TrimSpace(language))
+	key := canonicalChapterIdentity(title, language)
+	if key == "" {
+		return
+	}
+	if _, found := set.byExact[key]; found {
+		return
+	}
+	number := domain.CanonicalChapterNumber(title)
+	if existing := set.matching(title, language, number); existing >= 0 {
+		return
+	}
+	index := len(set.items)
+	set.items = append(set.items, bookmarkChapter{title: title, language: language, number: number})
+	set.byExact[key] = index
+	if number != "" {
+		set.byNumber[number] = append(set.byNumber[number], index)
+	}
+}
+
+func (set *bookmarkChapterSet) contains(title, language string) bool {
+	title = strings.TrimSpace(title)
+	language = strings.ToLower(strings.TrimSpace(language))
+	key := canonicalChapterIdentity(title, language)
+	if _, found := set.byExact[key]; found && key != "" {
+		return true
+	}
+	return set.matching(title, language, domain.CanonicalChapterNumber(title)) >= 0
+}
+
+func (set *bookmarkChapterSet) matching(title, language, number string) int {
+	if number == "" {
+		return -1
+	}
+	match := -1
+	for _, index := range set.byNumber[number] {
+		candidate := set.items[index]
+		if candidate.language != language || !domain.SameCanonicalChapterTitle(candidate.title, title) {
+			continue
+		}
+		if match >= 0 {
+			// A volume-less chapter that could refer to multiple distinct
+			// volumes is deliberately left unmatched.
+			return -1
+		}
+		match = index
+	}
+	return match
+}
+
+func (set *bookmarkChapterSet) count() int {
+	return len(set.items)
+}
+
+func bookmarkChapterKeyParts(key string) (title, language string) {
+	key = strings.ToLower(strings.TrimSpace(key))
+	if title, language, found := strings.Cut(key, " lang "); found && language != "" {
+		return strings.TrimSpace(title), strings.TrimSpace(language)
+	}
+	return key, ""
 }
 
 func canonicalChapterIdentity(title, language string) string {

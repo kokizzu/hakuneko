@@ -59,6 +59,17 @@ func chapterIdentityForCoverage(title string) (canonicalChapterIdentity, bool) {
 	return identity, true
 }
 
+// CanonicalChapterNumber returns the parsed chapter number used to compare
+// chapter listings from different connectors. It returns an empty string when
+// the title has no reliable chapter number.
+func CanonicalChapterNumber(title string) string {
+	identity, ok := chapterIdentityForCoverage(title)
+	if !ok {
+		return ""
+	}
+	return identity.number
+}
+
 func normalizeChapterOrdinal(value string) string {
 	value = strings.TrimLeft(strings.TrimSpace(value), "0")
 	if value == "" {
@@ -67,9 +78,9 @@ func normalizeChapterOrdinal(value string) string {
 	return value
 }
 
-// sameCanonicalChapterTitle matches exact normalized titles or conservative
+// SameCanonicalChapterTitle matches exact normalized titles or conservative
 // chapter-number identities across connectors with different title formats.
-func sameCanonicalChapterTitle(left, right string) bool {
+func SameCanonicalChapterTitle(left, right string) bool {
 	leftNormalized, rightNormalized := NormalizeChapterTitle(left), NormalizeChapterTitle(right)
 	if leftNormalized != "" && leftNormalized == rightNormalized {
 		return true
@@ -91,7 +102,7 @@ func coveredByCanonicalChapter(chapter Chapter, language string, coverage []mode
 		if existingLanguage == "" {
 			existingLanguage = chapterLanguage(existing.Title)
 		}
-		if existingLanguage == "" || existingLanguage != normalizeLanguage(language) || !sameCanonicalChapterTitle(chapter.Title, existing.Title) {
+		if existingLanguage == "" || existingLanguage != normalizeLanguage(language) || !SameCanonicalChapterTitle(chapter.Title, existing.Title) {
 			continue
 		}
 		switch existing.State {

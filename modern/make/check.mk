@@ -111,7 +111,7 @@ test-title-storage-migration:
 
 .PHONY: test-canonical-title-storage
 test-canonical-title-storage:
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./model ./presentation -run '^(TestNormalizeLibraryTitleUsesUnicodeCaseFoldAndWhitespace|TestCanonicalTitleIndexGroupsExactNormalizedTitlesWithoutMergingSourceState|TestCanonicalTitlePrimaryUsesLatestKnownChapterAndKeepsAlternates|TestCanonicalTitlePromotesRemainingSourceWhenPrimaryIsRemoved|TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable)$$'
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestSameCanonicalChapterTitleRequiresCompatibleVariants|TestNormalizeLibraryTitleUsesUnicodeCaseFoldAndWhitespace|TestCanonicalTitleIndexGroupsExactNormalizedTitlesWithoutMergingSourceState|TestCanonicalTitlePrimaryUsesLatestKnownChapterAndKeepsAlternates|TestCanonicalTitlePromotesRemainingSourceWhenPrimaryIsRemoved|TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable|TestBookmarkRollupMergesCrossConnectorChapterVariants|TestBookmarkChapterSetKeepsLanguagesAndAmbiguousVolumesSeparate)$$'
 
 .PHONY: test-link-canonical-source
 test-link-canonical-source:

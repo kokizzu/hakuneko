@@ -23,8 +23,8 @@ func TestSameCanonicalChapterTitleRequiresCompatibleVariants(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := sameCanonicalChapterTitle(test.left, test.right); got != test.want {
-				t.Fatalf("sameCanonicalChapterTitle(%q, %q) = %v, want %v", test.left, test.right, got, test.want)
+			if got := SameCanonicalChapterTitle(test.left, test.right); got != test.want {
+				t.Fatalf("SameCanonicalChapterTitle(%q, %q) = %v, want %v", test.left, test.right, got, test.want)
 			}
 		})
 	}

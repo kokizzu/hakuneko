@@ -3,6 +3,7 @@ package presentation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -89,6 +90,74 @@ func TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable(t *testing.T
 	searched := request("/api/bookmarks?q=Fantasy")
 	if searched.Total != 1 || len(searched.Items) != 1 || len(searched.Items[0].Sources) != 2 {
 		t.Fatalf("alternate-source tag search = %+v; want one canonical title", searched)
+	}
+}
+
+func TestBookmarkRollupMergesCrossConnectorChapterVariants(t *testing.T) {
+	const titleID = "noisering"
+	const primaryID = "mangapill-noisering"
+	const alternateID = "comick-noisering"
+	sources := []model.CanonicalTitleSource{
+		{TitleID: titleID, Title: "Noisering", Connector: "mangapill", MangaID: primaryID, IsPrimary: true},
+		{TitleID: titleID, Title: "Noisering", Connector: "comick", MangaID: alternateID},
+	}
+	items := []model.Bookmark{
+		{Connector: "mangapill", MangaID: primaryID, Title: "Noisering"},
+		{Connector: "comick", MangaID: alternateID, Title: "Noisering"},
+	}
+	cachedByTitle := map[string][]model.CachedChapter{}
+	primaryKey := downloadUsageKey("mangapill", primaryID)
+	for chapter := 1; chapter <= 14; chapter++ {
+		cachedByTitle[primaryKey] = append(cachedByTitle[primaryKey], model.CachedChapter{
+			ID:       fmt.Sprintf("mangapill-%d", chapter),
+			Title:    fmt.Sprintf("Chapter %d", chapter),
+			Language: "en",
+		})
+	}
+	alternateTitles := []string{
+		"Ch.14 - Decision [MangaPlus]", "Ch.13 - Teeter [MangaPlus]", "Ch.12 - Tentacles [MangaPlus]",
+		"Ch.11 - Back Room [MangaPlus]", "Ch.10 - Suspicion [MangaPlus]", "Ch.9 - Unacquainted [MangaPlus]",
+		"Ch.8 - Darken [MangaPlus]", "Ch.8 - Darken [Official]", "Ch.7 - Starfish [MangaPlus]",
+		"Ch.6 - Negotiation [MangaPlus]", "Ch.6 - Negotiation [Official]", "Ch.5 - Gunfire [MangaPlus]",
+		"Ch.5 - Gunfire [Official]", "Ch.4 - Revelation [MangaPlus]", "Ch.3 - Grope [MangaPlus]",
+		"Ch.2 - Dive [MangaPlus]", "Ch.2 - Dive [Official]", "Vol.1 Ch.1 - Hell Sea [MangaPlus]",
+		"Ch.1 - Hell Sea [Official]",
+	}
+	alternateKey := downloadUsageKey("comick", alternateID)
+	for index, title := range alternateTitles {
+		cachedByTitle[alternateKey] = append(cachedByTitle[alternateKey], model.CachedChapter{
+			ID:       fmt.Sprintf("comick-%d", index+1),
+			Title:    title,
+			Language: "en",
+		})
+	}
+	downloadedByTitle := map[string]map[string]struct{}{primaryKey: {}}
+	for chapter := 1; chapter <= 14; chapter++ {
+		downloadedByTitle[primaryKey][domain.ChapterTitleKey(fmt.Sprintf("Chapter %d", chapter), "en")] = struct{}{}
+	}
+
+	got := groupCanonicalBookmarks(items, sources, cachedByTitle, downloadedByTitle, true)
+	if len(got) != 1 {
+		t.Fatalf("canonical titles = %d; want one", len(got))
+	}
+	if got[0].KnownChapters != 14 || got[0].DownloadedChapters != 14 || !got[0].FullyDownloaded {
+		t.Fatalf("Noisering download rollup = known %d, downloaded %d, fullyDownloaded %v; want 14/14 and finished", got[0].KnownChapters, got[0].DownloadedChapters, got[0].FullyDownloaded)
+	}
+}
+
+func TestBookmarkChapterSetKeepsLanguagesAndAmbiguousVolumesSeparate(t *testing.T) {
+	chapters := newBookmarkChapterSet()
+	chapters.add("Vol.1 Ch.1 - First", "en")
+	chapters.add("Vol.2 Ch.1 - First", "en")
+	chapters.add("Chapter 1 - First", "id")
+	if got := chapters.count(); got != 3 {
+		t.Fatalf("distinct chapter count = %d; want two volumes and one Indonesian chapter", got)
+	}
+	if chapters.contains("Chapter 1 - First", "en") {
+		t.Fatal("volume-less English chapter matched two different volumes; want ambiguous match rejected")
+	}
+	if !chapters.contains("Chapter 1 - First", "id") {
+		t.Fatal("same Indonesian chapter should still be found")
 	}
 }
 
