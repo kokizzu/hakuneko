@@ -300,6 +300,103 @@ func TestScannerQueuesSelectedChaptersAndPreviewsLivePages(t *testing.T) {
 	}
 }
 
+func TestScannerSkipsChaptersCoveredByLinkedSource(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	primary := model.Bookmark{Connector: "mangadex", MangaID: "d-genesis-mdx", Title: "D Genesis - Dungeon ga Dekite 3-nen"}
+	alternate := model.Bookmark{Connector: "mangapill", MangaID: "d-genesis-mp", Title: "D Genesis: Dungeon ga Dekite 3-nen"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{primary, alternate}); err != nil {
+		t.Fatal(err)
+	}
+
+	writeArchive := func(name string) string {
+		t.Helper()
+		path := filepath.Join(root, name+".cbz")
+		file, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive := zip.NewWriter(file)
+		entry, err := archive.Create("001.jpg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte{0xff, 0xd8, 0xff, 0xd9}); err != nil {
+			t.Fatal(err)
+		}
+		if err := archive.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	for _, chapter := range []struct {
+		title, language string
+	}{
+		{"Vol.01 Ch.0001 (en) [7553500a-a00b-4464-9e4c-3f69fa18340b]", "en"},
+		{"Vol.01 Ch.0002 (id) [001c6180-bcf5-45b4-8c0c-8ca7d4cafc7e]", "id"},
+	} {
+		key := ChapterTitleKey(chapter.title, chapter.language)
+		if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+			Connector: primary.Connector, MangaID: primary.MangaID, TitleKey: key, Title: chapter.title, Path: writeArchive(key), PageCount: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SaveChapter(ctx, primary.Connector, primary.MangaID, "mdx-ch3", "Vol.01 Ch.0003 (en)", "en", "queued", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, primary.Connector, primary.MangaID, "mdx-ch4", "Vol.01 Ch.0004 (en)", "en", "error", "", "offline"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LinkCanonicalTitleSource(ctx, alternate.Connector, alternate.MangaID, primary.Connector, primary.MangaID); err != nil {
+		t.Fatal(err)
+	}
+
+	chapters := []Chapter{
+		{ID: "mp-ch1", Title: "Chapter 1", Language: "en"},
+		{ID: "mp-ch1p2", Title: "Chapter 1 Part 2", Language: "en"},
+		{ID: "mp-ch1special", Title: "Chapter 1 Special", Language: "en"},
+		{ID: "mp-ch2", Title: "Chapter 2", Language: "en"},
+		{ID: "mp-ch3", Title: "Chapter 3", Language: "en"},
+		{ID: "mp-ch4", Title: "Chapter 4", Language: "en"},
+	}
+	scanner := NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	scanner.connectors = map[string]Connector{"mangapill": fixtureConnector{chapters: &chapters}}
+	selected := []string{"mp-ch1", "mp-ch1p2", "mp-ch1special", "mp-ch2", "mp-ch3", "mp-ch4"}
+	queued, err := scanner.QueueMangaChapters(ctx, alternate, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued != 4 {
+		t.Fatalf("QueueMangaChapters() queued %d, want 4 (skip downloaded Ch.1 and queued Ch.3 only)", queued)
+	}
+	states, err := store.ListChapterQueueStates(ctx, alternate.Connector, alternate.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := states["mp-ch1"]; exists {
+		t.Fatalf("duplicate Chapter 1 was queued: %+v", states["mp-ch1"])
+	}
+	if _, exists := states["mp-ch3"]; exists {
+		t.Fatalf("chapter already queued on linked source was queued again: %+v", states["mp-ch3"])
+	}
+	for _, id := range []string{"mp-ch1p2", "mp-ch1special", "mp-ch2", "mp-ch4"} {
+		if state, exists := states[id]; !exists || state.State != "queued" {
+			t.Errorf("alternate chapter %s state = %+v, exists %v; want queued", id, state, exists)
+		}
+	}
+}
+
 func TestQueueMangaChaptersRequeuesDownloadedRowsWithNoImagePages(t *testing.T) {
 	for _, archiveKind := range []string{"invalid zip", "valid zip without image pages"} {
 		t.Run(archiveKind, func(t *testing.T) {

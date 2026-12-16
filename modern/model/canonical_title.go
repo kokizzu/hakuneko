@@ -52,6 +52,18 @@ type CanonicalTitleSource struct {
 	IsPrimary          bool       `json:"isPrimary"`
 }
 
+// CanonicalChapterCoverage describes a chapter in a canonical title that may
+// already cover a selected chapter from one of its sources.
+type CanonicalChapterCoverage struct {
+	Connector string
+	MangaID   string
+	TitleKey  string
+	Title     string
+	Language  string
+	State     string
+	Path      string
+}
+
 type canonicalSourceCandidate struct {
 	connector, mangaID, sourceTitle, latestChapter string
 	lastSuccess, lastDownloaded, importedAt        int64
@@ -470,4 +482,51 @@ ORDER BY t.title COLLATE NOCASE,ts.connector,ts.manga_id`)
 		sources = append(sources, source)
 	}
 	return sources, rows.Err()
+}
+
+// ListCanonicalChapterCoverage returns downloaded and active chapters for a
+// canonical title. Failed chapters are intentionally excluded so a working
+// alternate connector can be queued.
+func (s *Store) ListCanonicalChapterCoverage(ctx context.Context, connector, mangaID string) ([]CanonicalChapterCoverage, error) {
+	connector = strings.ToLower(strings.TrimSpace(connector))
+	mangaID = strings.TrimSpace(mangaID)
+	if connector == "" || mangaID == "" {
+		return nil, errors.New("connector and manga ID are required for canonical chapter coverage")
+	}
+	rows, err := s.db.QueryContext(ctx, `
+WITH current_title AS (
+  SELECT title_id FROM canonical_title_sources WHERE connector=? AND manga_id=?
+), coverage AS (
+  SELECT d.connector,d.manga_id,d.title_key,d.title,
+         CASE WHEN d.title_key LIKE '% lang en' THEN 'en'
+              WHEN d.title_key LIKE '% lang id' THEN 'id'
+              WHEN lower(d.title) LIKE '%(en)%' OR lower(d.title) LIKE '%(english)%' THEN 'en'
+              WHEN lower(d.title) LIKE '%(id)%' OR lower(d.title) LIKE '%(indonesian)%' THEN 'id'
+              ELSE '' END AS language,
+         'downloaded' AS state,d.download_path
+  FROM current_title current
+  JOIN canonical_title_sources ts ON ts.title_id=current.title_id
+  JOIN downloaded_chapters d ON d.connector=ts.connector AND d.manga_id=ts.manga_id
+  UNION ALL
+  SELECT c.connector,c.manga_id,'' AS title_key,c.title,c.language,c.state,c.download_path
+  FROM current_title current
+  JOIN canonical_title_sources ts ON ts.title_id=current.title_id
+  JOIN chapters c ON c.connector=ts.connector AND c.manga_id=ts.manga_id
+  WHERE c.state IN ('queued','downloading')
+)
+SELECT connector,manga_id,title_key,title,language,state,download_path FROM coverage
+	ORDER BY connector,manga_id,title COLLATE CHAPTERNATURALNOCASE`, connector, mangaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	coverage := make([]CanonicalChapterCoverage, 0)
+	for rows.Next() {
+		var item CanonicalChapterCoverage
+		if err := rows.Scan(&item.Connector, &item.MangaID, &item.TitleKey, &item.Title, &item.Language, &item.State, &item.Path); err != nil {
+			return nil, err
+		}
+		coverage = append(coverage, item)
+	}
+	return coverage, rows.Err()
 }

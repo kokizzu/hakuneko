@@ -431,6 +431,20 @@ func (s *Scanner) queueSelectedMangaChapters(ctx context.Context, bookmark model
 	if err := s.rejectDeletedTitle(ctx, bookmark.Connector, bookmark.MangaID); err != nil {
 		return 0, err
 	}
+	canonicalTitle, canonicalErr := s.store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+	if canonicalErr != nil && !errors.Is(canonicalErr, sql.ErrNoRows) {
+		return 0, fmt.Errorf("read canonical title for queue deduplication: %w", canonicalErr)
+	}
+	lockKey := titleOperationKey(bookmark.Connector, bookmark.MangaID)
+	if canonicalTitle.ID != "" {
+		lockKey = titleOperationKey("canonical-queue", canonicalTitle.ID)
+	}
+	unlock := s.titleLocks.acquire(lockKey, true)
+	defer unlock()
+	coverage, err := s.store.ListCanonicalChapterCoverage(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		return 0, fmt.Errorf("read canonical chapter coverage: %w", err)
+	}
 	queued := 0
 	for _, chapter := range chapters {
 		if _, ok := selected[chapter.ID]; !ok {
@@ -458,9 +472,20 @@ func (s *Scanner) queueSelectedMangaChapters(ctx context.Context, bookmark model
 		if usable {
 			continue
 		}
+		covered, err := coveredByCanonicalChapter(chapter, language, coverage)
+		if err != nil {
+			return queued, err
+		}
+		if covered {
+			continue
+		}
 		if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, language, "queued", "", ""); err != nil {
 			return queued, fmt.Errorf("queue chapter %q: %w", chapter.Title, err)
 		}
+		coverage = append(coverage, model.CanonicalChapterCoverage{
+			Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey,
+			Title: chapter.Title, Language: language, State: "queued",
+		})
 		queued++
 	}
 	return queued, nil

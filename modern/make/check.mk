@@ -110,6 +110,10 @@ test-canonical-title-storage:
 test-link-canonical-source:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./model ./presentation -run '^(TestLinkCanonicalTitleSourcePreservesBookmarkAndTargetStorage|TestLinkCanonicalTitleSourcePreservesDownloadedAndReadData|TestLinkCanonicalTitleSourceRefusesInProgressDownload|TestLinkCanonicalTitleSourceRoute)$$'
 
+.PHONY: test-canonical-chapter-coverage
+test-canonical-chapter-coverage:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestScannerSkipsChaptersCoveredByLinkedSource|TestSameCanonicalChapterTitleRequiresCompatibleVariants)$$'
+
 .PHONY: title-storage-check
 title-storage-check:
 	sh -n ./scripts/title-storage-migration.sh
