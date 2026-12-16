@@ -55,7 +55,7 @@ func (s *Server) linkBookmarkSource(c *fiber.Ctx) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return fiber.NewError(fiber.StatusNotFound, "source or target bookmark was not found")
 	}
-	if errors.Is(err, model.ErrCanonicalTitleSourceActive) || errors.Is(err, model.ErrCanonicalTitleSourceHasData) {
+	if errors.Is(err, model.ErrCanonicalTitleSourceActive) {
 		return fiber.NewError(fiber.StatusConflict, err.Error())
 	}
 	if err != nil {

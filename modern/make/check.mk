@@ -108,7 +108,7 @@ test-canonical-title-storage:
 
 .PHONY: test-link-canonical-source
 test-link-canonical-source:
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./model ./presentation -run '^(TestLinkCanonicalTitleSourcePreservesBookmarkAndTargetStorage|TestLinkCanonicalTitleSourceRefusesDataOrInProgressReads|TestLinkCanonicalTitleSourceRoute)$$'
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./model ./presentation -run '^(TestLinkCanonicalTitleSourcePreservesBookmarkAndTargetStorage|TestLinkCanonicalTitleSourcePreservesDownloadedAndReadData|TestLinkCanonicalTitleSourceRefusesInProgressDownload|TestLinkCanonicalTitleSourceRoute)$$'
 
 .PHONY: title-storage-check
 title-storage-check:

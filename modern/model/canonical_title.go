@@ -17,8 +17,7 @@ import (
 )
 
 var (
-	ErrCanonicalTitleSourceHasData = errors.New("canonical title source has downloaded or read data")
-	ErrCanonicalTitleSourceActive  = errors.New("canonical title source has an active download")
+	ErrCanonicalTitleSourceActive = errors.New("canonical title source has an active download")
 )
 
 // CanonicalTitle is the title-level library identity. Source bookmarks remain
@@ -214,9 +213,9 @@ last_downloaded_at=MAX(canonical_title_sources.last_downloaded_at,excluded.last_
 }
 
 // LinkCanonicalTitleSource attaches an alternate bookmark to an existing
-// title-level identity without changing its source bookmark, files, or read
-// history. Linking is refused when the source already owns downloaded or read
-// data, or when one of its chapters is actively downloading.
+// title-level identity without changing its source bookmark, archive paths,
+// downloaded chapter records, or reading history. Linking is refused while a
+// chapter for the source is actively downloading.
 func (s *Store) LinkCanonicalTitleSource(ctx context.Context, sourceConnector, sourceMangaID, targetConnector, targetMangaID string) (CanonicalTitle, error) {
 	sourceConnector = strings.ToLower(strings.TrimSpace(sourceConnector))
 	sourceMangaID = strings.TrimSpace(sourceMangaID)
@@ -243,24 +242,12 @@ func (s *Store) LinkCanonicalTitleSource(ctx context.Context, sourceConnector, s
 		}
 		return s.CanonicalTitleForSource(ctx, sourceConnector, sourceMangaID)
 	}
-	var downloadedCount, readingCount, readChapterCount, activeCount int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM downloaded_chapters WHERE connector=? AND manga_id=?`, sourceConnector, sourceMangaID).Scan(&downloadedCount); err != nil {
-		return CanonicalTitle{}, err
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM reading_progress WHERE connector=? AND manga_id=?`, sourceConnector, sourceMangaID).Scan(&readingCount); err != nil {
-		return CanonicalTitle{}, err
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chapter_read_states WHERE connector=? AND manga_id=?`, sourceConnector, sourceMangaID).Scan(&readChapterCount); err != nil {
-		return CanonicalTitle{}, err
-	}
+	var activeCount int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chapters WHERE connector=? AND manga_id=? AND state='downloading'`, sourceConnector, sourceMangaID).Scan(&activeCount); err != nil {
 		return CanonicalTitle{}, err
 	}
 	if activeCount > 0 {
 		return CanonicalTitle{}, ErrCanonicalTitleSourceActive
-	}
-	if downloadedCount > 0 || readingCount > 0 || readChapterCount > 0 {
-		return CanonicalTitle{}, ErrCanonicalTitleSourceHasData
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE canonical_title_sources SET title_id=?,manual_link=1 WHERE connector=? AND manga_id=?`, targetTitleID, sourceConnector, sourceMangaID)
 	if err != nil {
