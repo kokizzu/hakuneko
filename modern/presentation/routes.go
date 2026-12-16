@@ -1129,6 +1129,12 @@ func (s *Server) readerArchive(c *fiber.Ctx) (model.DownloadedChapter, *zip.Read
 		return model.DownloadedChapter{}, nil, fiber.NewError(fiber.StatusBadRequest, "connector, mangaId, and titleKey are required")
 	}
 	chapter, err := s.store.GetDownloadedChapter(c.Context(), connector, mangaID, titleKey)
+	if errors.Is(err, os.ErrNotExist) {
+		// GetDownloadedChapter removes a stale DB row when its archive is gone.
+		// Drop the corresponding disk-usage cache too, so the library stops
+		// counting the missing chapter without waiting for the daily refresh.
+		s.invalidateDownloadUsage()
+	}
 	if (errors.Is(err, sql.ErrNoRows) || errors.Is(err, os.ErrNotExist)) && strings.EqualFold(connector, "nhentai") && strings.EqualFold(strings.TrimSpace(titleKey), "oneshot") {
 		chapter, err = s.resolveNHentaiOneshotArchive(c, mangaID)
 	}

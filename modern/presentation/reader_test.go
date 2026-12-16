@@ -275,3 +275,67 @@ func TestNHentaiReaderResolvesOneshotAliasToDownloadedChapter(t *testing.T) {
 		t.Fatalf("nHentai reader image status = %d, want 200", pageResponse.StatusCode)
 	}
 }
+
+func TestReaderMissingArchiveInvalidatesDownloadUsageAndPreservesProgress(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	downloadDir := filepath.Join(root, "downloads")
+	archivePath := filepath.Join(downloadDir, "Manga Alpha", "Chapter 1.cbz")
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archivePath, []byte("fixture archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	databasePath := filepath.Join(root, "library.sqlite")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Manga Alpha"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	const titleKey = "chapter 1 lang en"
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey,
+		Title: "Chapter 1", Path: archivePath, PageCount: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1", titleKey, "Chapter 1", 2); err != nil {
+		t.Fatal(err)
+	}
+	server := New(store, domain.NewLibrary(store, "legacy.json"), domain.NewScanner(store, downloadDir, false, ".cbz"), t.TempDir(), databasePath, downloadDir)
+	server.refreshDownloadUsage()
+	before := server.diskUsage.byTitle[downloadUsageKey(bookmark.Connector, bookmark.MangaID)]
+	if before.Chapters != 1 || before.Pages != 2 {
+		t.Fatalf("cached downloaded usage before archive disappears = %+v; want one chapter and two pages", before)
+	}
+	if err := os.Remove(archivePath); err != nil {
+		t.Fatal(err)
+	}
+	query := url.Values{"connector": {bookmark.Connector}, "mangaId": {bookmark.MangaID}, "titleKey": {titleKey}}
+	response, err := server.App().Test(httptest.NewRequest("GET", "/api/reader/pages?"+query.Encode(), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != 404 {
+		t.Fatalf("reader status = %d; want 404 for a missing archive", response.StatusCode)
+	}
+	if !server.diskUsage.loadedAt.IsZero() {
+		t.Fatalf("download usage cache remains valid at %s after stale archive cleanup", server.diskUsage.loadedAt)
+	}
+	progress, found, err := store.GetReadingProgress(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || progress.TitleKey != titleKey || progress.Page != 2 || progress.Status != model.ReadingStatusStarted {
+		t.Fatalf("reading progress after stale archive cleanup = %+v, found=%t; want the started marker on page 2", progress, found)
+	}
+	server.refreshDownloadUsage()
+	if usage := server.diskUsage.byTitle[downloadUsageKey(bookmark.Connector, bookmark.MangaID)]; usage.Chapters != 0 || usage.Pages != 0 {
+		t.Fatalf("download usage after stale archive cleanup = %+v; want zero chapters and pages", usage)
+	}
+}
