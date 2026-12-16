@@ -1,4 +1,4 @@
-.PHONY: build go-build frontend-build format-go
+.PHONY: build go-build frontend-build format-go clean-go-cache
 
 build: frontend-build go-build
 
@@ -10,6 +10,9 @@ frontend-build:
 
 format-go:
 	sh ./scripts/format-go.sh
+
+clean-go-cache:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go clean -cache
 
 .PHONY: report-connector-errors
 report-connector-errors:
