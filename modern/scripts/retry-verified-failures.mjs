@@ -1,10 +1,12 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { copyFile, lstat, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, resolve } from 'node:path';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const defaultBaseURL = process.env.HAKUNEKO_URL || 'http://127.0.0.1:4077';
 const queueLimit = 500;
+const retryArchiveDir = resolve(homedir(), '.local/state/codex/hakuneko-faulty-source-audit-20261215');
 
 function normalizeBaseURL(value) {
   const url = new URL(value);
@@ -17,6 +19,37 @@ function privatePlanPath(value) {
     throw new Error(`retry plan must be a named file directly under ${tmpdir()}`);
   }
   return path;
+}
+
+export async function archiveAndRemoveRetryPlan({ planPath, archivePath, archiveDir = retryArchiveDir }) {
+  const source = privatePlanPath(planPath);
+  const archive = resolve(archivePath || '');
+  const allowedArchiveDir = resolve(archiveDir);
+  if (dirname(archive) !== allowedArchiveDir || !/^retry-plan-[a-z0-9-]+\.json$/i.test(basename(archive))) {
+    throw new Error(`retry-plan archive must be named retry-plan-*.json directly under ${allowedArchiveDir}`);
+  }
+
+  const sourceStat = await lstat(source);
+  if (!sourceStat.isFile() || sourceStat.isSymbolicLink()) throw new Error('retry plan must be a regular, non-symlink file');
+  const sourceContents = await readFile(source);
+  let plan;
+  try {
+    plan = JSON.parse(sourceContents.toString('utf8'));
+  } catch {
+    throw new Error('retry plan is not valid JSON; keeping the /tmp file');
+  }
+  if (plan?.schemaVersion !== 1 || !plan.connector || !plan.errorPrefix || !Array.isArray(plan.candidates) || plan.candidates.length === 0 ||
+      plan.candidates.some((item) => item.connector !== plan.connector || !item.mangaId || !item.chapterId || !String(item.error || '').startsWith(plan.errorPrefix))) {
+    throw new Error('retry plan is incomplete or has an unsupported shape; keeping the /tmp file');
+  }
+
+  await copyFile(source, archive, constants.COPYFILE_EXCL);
+  const archivedContents = await readFile(archive);
+  if (!sourceContents.equals(archivedContents)) {
+    throw new Error('archived retry plan did not verify; keeping both copies for recovery');
+  }
+  await unlink(source);
+  return { planPath: source, archivePath: archive, bytes: sourceContents.length, connector: plan.connector, selected: plan.candidates.length };
 }
 
 async function getQueue(baseURL, query, fetchImpl) {
@@ -157,7 +190,13 @@ async function main(args) {
     process.stdout.write(`${JSON.stringify({ planPath: path, connector: plan.connector, errorPrefix: plan.errorPrefix, ...result }, null, 2)}\n`);
     return;
   }
-  throw new Error('usage: retry-verified-failures.mjs plan <connector> <error-prefix> <error-contains> <plan-path> | apply <plan-path>');
+  if (mode === 'archive-clean') {
+    const [planPath, archivePath] = values;
+    const result = await archiveAndRemoveRetryPlan({ planPath, archivePath });
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+  throw new Error('usage: retry-verified-failures.mjs plan <connector> <error-prefix> <error-contains> <plan-path> | apply <plan-path> | archive-clean <plan-path> <archive-path>');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

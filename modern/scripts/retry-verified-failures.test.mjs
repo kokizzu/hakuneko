@@ -1,6 +1,61 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import test from 'node:test';
-import { applyRetryPlan, buildRetryPlan } from './retry-verified-failures.mjs';
+import { applyRetryPlan, archiveAndRemoveRetryPlan, buildRetryPlan } from './retry-verified-failures.mjs';
+
+test('retry plan cleanup archives and verifies the plan before removing its temp copy', async () => {
+  const planPath = join(tmpdir(), `hakuneko-retry-cleanup-${randomUUID()}.json`);
+  const archiveDir = await mkdtemp(join(tmpdir(), 'hakuneko-retry-archive-test-'));
+  const archivePath = join(archiveDir, 'retry-plan-ocecomic-429.json');
+  const plan = {
+    schemaVersion: 1,
+    createdAt: '2026-12-16T11:26:03.286Z',
+    baseURL: 'http://127.0.0.1:4077',
+    connector: 'ocecomic',
+    errorPrefix: 'download page 8 returned HTTP 429',
+    errorContains: '',
+    queryRows: 1,
+    candidates: [{ connector: 'ocecomic', mangaId: '/manga', chapterId: '/chapter/7', error: 'download page 8 returned HTTP 429' }],
+  };
+  const contents = `${JSON.stringify(plan, null, 2)}\n`;
+  await writeFile(planPath, contents, { flag: 'wx', mode: 0o600 });
+  try {
+    const result = await archiveAndRemoveRetryPlan({ planPath, archivePath, archiveDir });
+    assert.equal(result.bytes, Buffer.byteLength(contents));
+    assert.deepEqual(await readFile(archivePath, 'utf8'), contents);
+    await assert.rejects(readFile(planPath), { code: 'ENOENT' });
+  } finally {
+    await rm(planPath, { force: true });
+    await rm(archiveDir, { recursive: true, force: true });
+  }
+});
+
+test('retry plan cleanup refuses to overwrite an archive and keeps the temp plan', async () => {
+  const planPath = join(tmpdir(), `hakuneko-retry-cleanup-${randomUUID()}.json`);
+  const archiveDir = await mkdtemp(join(tmpdir(), 'hakuneko-retry-archive-test-'));
+  const archivePath = join(archiveDir, 'retry-plan-existing.json');
+  const plan = {
+    schemaVersion: 1,
+    createdAt: '2026-12-16T11:26:03.286Z',
+    baseURL: 'http://127.0.0.1:4077',
+    connector: 'ocecomic',
+    errorPrefix: 'download page 8 returned HTTP 429',
+    candidates: [{ connector: 'ocecomic', mangaId: '/manga', chapterId: '/chapter/7', error: 'download page 8 returned HTTP 429' }],
+  };
+  await writeFile(planPath, JSON.stringify(plan), { flag: 'wx', mode: 0o600 });
+  await writeFile(archivePath, 'keep existing archive', { flag: 'wx', mode: 0o600 });
+  try {
+    await assert.rejects(archiveAndRemoveRetryPlan({ planPath, archivePath, archiveDir }));
+    assert.equal(JSON.parse(await readFile(planPath, 'utf8')).connector, 'ocecomic');
+    assert.equal(await readFile(archivePath, 'utf8'), 'keep existing archive');
+  } finally {
+    await rm(planPath, { force: true });
+    await rm(archiveDir, { recursive: true, force: true });
+  }
+});
 
 test('retry plan keeps only failed rows matching the exact connector and error prefix', async () => {
   const fetchImpl = async (url) => {

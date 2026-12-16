@@ -33,16 +33,23 @@ verify-running-reader:
 inspect-running-status:
 	node ./scripts/inspect-running-status.mjs
 
-.PHONY: retry-failed-plan retry-failed-apply
+.PHONY: retry-failed-plan retry-failed-apply retry-failed-clean-plan test-retry-failed
 RETRY_CONNECTOR ?=
 RETRY_ERROR_PREFIX ?= no page images found
 RETRY_ERROR_CONTAINS ?=
 RETRY_PLAN ?=
+RETRY_ARCHIVE ?=
 retry-failed-plan:
 	node ./scripts/retry-verified-failures.mjs plan "$(RETRY_CONNECTOR)" "$(RETRY_ERROR_PREFIX)" "$(RETRY_ERROR_CONTAINS)" "$(RETRY_PLAN)"
 
 retry-failed-apply:
 	node ./scripts/retry-verified-failures.mjs apply "$(RETRY_PLAN)"
+
+retry-failed-clean-plan:
+	node ./scripts/retry-verified-failures.mjs archive-clean "$(RETRY_PLAN)" "$(RETRY_ARCHIVE)"
+
+test-retry-failed:
+	node --test ./scripts/retry-verified-failures.test.mjs
 
 .PHONY: faulty-connectors-plan faulty-connectors-apply
 FAULTY_CONNECTOR_PLAN ?= /tmp/hakuneko-faulty-connectors-plan.json
