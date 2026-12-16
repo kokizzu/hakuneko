@@ -46,6 +46,9 @@ type CanonicalTitleSource struct {
 	SourceTitle        string     `json:"sourceTitle"`
 	LatestChapterTitle string     `json:"latestChapterTitle,omitempty"`
 	ChapterCount       int        `json:"chapterCount"`
+	DownloadedBytes    int64      `json:"downloadedBytes"`
+	DownloadedChapters int        `json:"downloadedChapters"`
+	DownloadedPages    int        `json:"downloadedPages"`
 	LastSuccessfulScan *time.Time `json:"lastSuccessfulScanAt,omitempty"`
 	LastDownloadedAt   *time.Time `json:"lastDownloadedAt,omitempty"`
 	ImportedAt         time.Time  `json:"importedAt"`

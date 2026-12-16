@@ -86,6 +86,9 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 		readIndex := -1
 		for index, member := range group.members {
 			mapping := member.Sources[0]
+			mapping.DownloadedBytes = member.DownloadedBytes
+			mapping.DownloadedChapters = member.DownloadedChapters
+			mapping.DownloadedPages = member.DownloadedPages
 			combined.Sources = append(combined.Sources, mapping)
 			if member.LastDownloadedAt != nil && (combined.LastDownloadedAt == nil || member.LastDownloadedAt.After(*combined.LastDownloadedAt)) {
 				value := *member.LastDownloadedAt

@@ -38,6 +38,54 @@ test('only empty titles with a same-title bookmark on another connector are dele
   assert.deepEqual(plan.keepDownloaded, [{ connector: 'dead', mangaId: 'broken-3', title: 'Already downloaded', downloadedChapters: 1, alternateSources: [] }]);
 });
 
+test('canonical bookmark groups inspect every source instead of only the primary connector', () => {
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'dead', outcome: 'error', count: 150 }],
+    bookmarks: [{
+      connector: 'working',
+      mangaId: 'working-id',
+      title: 'Shared Story',
+      downloadedChapters: 3,
+      sources: [
+        { connector: 'working', mangaId: 'working-id', sourceTitle: 'Shared Story', downloadedChapters: 3, isPrimary: true },
+        { connector: 'dead', mangaId: 'dead-id', sourceTitle: 'Shared Story', downloadedChapters: 0, isPrimary: false },
+      ],
+    }],
+  });
+
+  assert.deepEqual(plan.removeDuplicates, [{
+    connector: 'dead',
+    mangaId: 'dead-id',
+    title: 'Shared Story',
+    alternateSources: [{ connector: 'working', mangaId: 'working-id', title: 'Shared Story', downloadedChapters: 3 }],
+  }]);
+});
+
+test('canonical groups with missing source-level usage fail closed for removals', () => {
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'dead', outcome: 'error', count: 150 }],
+    bookmarks: [{
+      connector: 'working',
+      mangaId: 'working-id',
+      title: 'Shared Story',
+      downloadedChapters: 3,
+      sources: [
+        { connector: 'working', mangaId: 'working-id', sourceTitle: 'Shared Story', isPrimary: true },
+        { connector: 'dead', mangaId: 'dead-id', sourceTitle: 'Shared Story', isPrimary: false },
+      ],
+    }],
+  });
+
+  assert.deepEqual(plan.removeDuplicates, []);
+  assert.deepEqual(plan.reviewRequired, [{
+    connector: 'dead',
+    mangaId: 'dead-id',
+    title: 'Shared Story',
+    reason: 'source-level downloaded chapter count is unavailable',
+    alternateSources: [{ connector: 'working', mangaId: 'working-id', title: 'Shared Story', downloadedChapters: 0 }],
+  }]);
+});
+
 test('downloaded faulty titles report same-title alternatives without becoming deletion candidates', () => {
   const plan = buildFaultyConnectorPlan({
     outcomes: [{ connector: 'dead', outcome: 'error', count: 150 }],

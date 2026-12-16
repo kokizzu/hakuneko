@@ -93,6 +93,32 @@ func TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable(t *testing.T
 	}
 }
 
+func TestCanonicalBookmarkSourcesExposePerSourceDownloadUsage(t *testing.T) {
+	const titleID = "shared-title"
+	sources := []model.CanonicalTitleSource{
+		{TitleID: titleID, Title: "Shared Story", Connector: "working", MangaID: "working-id", SourceTitle: "Shared Story", IsPrimary: true},
+		{TitleID: titleID, Title: "Shared Story", Connector: "dead", MangaID: "dead-id", SourceTitle: "Shared Story"},
+	}
+	items := []model.Bookmark{
+		{Connector: "working", MangaID: "working-id", Title: "Shared Story", DownloadedBytes: 4096, DownloadedChapters: 3, DownloadedPages: 72},
+		{Connector: "dead", MangaID: "dead-id", Title: "Shared Story"},
+	}
+	grouped := groupCanonicalBookmarks(items, sources, map[string][]model.CachedChapter{}, map[string]map[string]struct{}{}, true)
+	if len(grouped) != 1 || len(grouped[0].Sources) != 2 {
+		t.Fatalf("canonical groups = %+v; want one title with both source records", grouped)
+	}
+	byConnector := make(map[string]model.CanonicalTitleSource, len(grouped[0].Sources))
+	for _, source := range grouped[0].Sources {
+		byConnector[source.Connector] = source
+	}
+	if got := byConnector["working"]; got.DownloadedBytes != 4096 || got.DownloadedChapters != 3 || got.DownloadedPages != 72 {
+		t.Fatalf("working source usage = %+v; want 4096 bytes, 3 chapters, 72 pages", got)
+	}
+	if got := byConnector["dead"]; got.DownloadedBytes != 0 || got.DownloadedChapters != 0 || got.DownloadedPages != 0 {
+		t.Fatalf("dead source usage = %+v; want zero source-level downloads", got)
+	}
+}
+
 func TestBookmarkRollupMergesCrossConnectorChapterVariants(t *testing.T) {
 	const titleID = "noisering"
 	const primaryID = "mangapill-noisering"

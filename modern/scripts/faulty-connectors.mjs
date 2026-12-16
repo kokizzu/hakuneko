@@ -15,6 +15,30 @@ export function normalizeMangaTitle(value) {
     .replace(/\s+/g, ' ');
 }
 
+function expandBookmarkSources(bookmarks) {
+  const sources = [];
+  for (const bookmark of bookmarks ?? []) {
+    const groupedSources = Array.isArray(bookmark.sources) && bookmark.sources.length > 0
+      ? bookmark.sources
+      : [bookmark];
+    for (const source of groupedSources) {
+      const rawDownloadedChapters = source.downloadedChapters
+        ?? (groupedSources.length === 1 ? bookmark.downloadedChapters : undefined);
+      sources.push({
+        ...bookmark,
+        connector: source.connector ?? bookmark.connector,
+        mangaId: source.mangaId ?? bookmark.mangaId,
+        title: source.sourceTitle ?? source.title ?? bookmark.title,
+        downloadedChapters: rawDownloadedChapters,
+        downloadStateKnown: rawDownloadedChapters !== undefined
+          && rawDownloadedChapters !== null
+          && Number.isFinite(Number(rawDownloadedChapters)),
+      });
+    }
+  }
+  return sources;
+}
+
 function normalizeBookmarkTitle(bookmark) {
   let title = String(bookmark?.title ?? '');
   const connector = String(bookmark?.connector ?? '').trim().toLowerCase();
@@ -71,8 +95,9 @@ export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = erro
     .filter((connector) => connector.errors > minErrors && connector.successes === 0)
     .sort((left, right) => right.errors - left.errors || left.connector.localeCompare(right.connector));
   const faultyIDs = new Set(faultyConnectors.map(({ connector }) => connector));
+  const sourceBookmarks = expandBookmarkSources(bookmarks);
   const byTitle = new Map();
-  for (const bookmark of bookmarks ?? []) {
+  for (const bookmark of sourceBookmarks) {
     const key = normalizeBookmarkTitle(bookmark);
     if (!key) continue;
     const matches = byTitle.get(key) ?? [];
@@ -83,7 +108,8 @@ export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = erro
   const removeCandidates = [];
   const findAlternates = [];
   const keepDownloaded = [];
-  for (const bookmark of bookmarks ?? []) {
+  const reviewRequired = [];
+  for (const bookmark of sourceBookmarks) {
     const connector = String(bookmark.connector ?? '').trim().toLowerCase();
     if (!faultyIDs.has(connector)) continue;
     const base = { connector, mangaId: bookmark.mangaId, title: bookmark.title };
@@ -97,8 +123,13 @@ export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = erro
         downloadedChapters: Number(alternate.downloadedChapters) || 0,
       }))
       .sort((left, right) => right.downloadedChapters - left.downloadedChapters || left.connector.localeCompare(right.connector) || left.mangaId.localeCompare(right.mangaId));
-    if ((Number(bookmark.downloadedChapters) || 0) > 0) {
-      keepDownloaded.push({ ...base, downloadedChapters: Number(bookmark.downloadedChapters), alternateSources });
+    if (!bookmark.downloadStateKnown) {
+      reviewRequired.push({ ...base, reason: 'source-level downloaded chapter count is unavailable', alternateSources });
+      continue;
+    }
+    const downloadedChapters = Number(bookmark.downloadedChapters) || 0;
+    if (downloadedChapters > 0) {
+      keepDownloaded.push({ ...base, downloadedChapters, alternateSources });
       continue;
     }
     if (alternateSources.length > 0) removeCandidates.push({ ...base, alternateSources });
@@ -116,7 +147,8 @@ export function buildFaultyConnectorPlan({ outcomes, bookmarks, minErrors = erro
   removeDuplicates.sort(byTitleAndId);
   findAlternates.sort(byTitleAndId);
   keepDownloaded.sort(byTitleAndId);
-  return { errorThreshold: minErrors, faultyConnectors, removeDuplicates, findAlternates, keepDownloaded };
+  reviewRequired.sort(byTitleAndId);
+  return { errorThreshold: minErrors, sourceBookmarks: sourceBookmarks.length, faultyConnectors, removeDuplicates, findAlternates, keepDownloaded, reviewRequired };
 }
 
 async function getJSON(path) {
@@ -150,7 +182,7 @@ async function createPlan(planPath) {
     ...buildFaultyConnectorPlan({ outcomes: status.connectorOutcomes, bookmarks }),
   };
   await writeFile(planPath, `${JSON.stringify(plan, null, 2)}\n`, { mode: 0o600 });
-  console.log(JSON.stringify({ planPath, baseURL, bookmarks: bookmarks.length, faultyConnectors: plan.faultyConnectors, removeDuplicates: plan.removeDuplicates, findAlternates: plan.findAlternates, keepDownloaded: plan.keepDownloaded }, null, 2));
+  console.log(JSON.stringify({ planPath, baseURL, canonicalTitles: bookmarks.length, sourceBookmarks: plan.sourceBookmarks, faultyConnectors: plan.faultyConnectors, removeDuplicates: plan.removeDuplicates, findAlternates: plan.findAlternates, keepDownloaded: plan.keepDownloaded, reviewRequired: plan.reviewRequired }, null, 2));
 }
 
 async function applyPlan(planPath) {
