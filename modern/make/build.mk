@@ -1,4 +1,4 @@
-.PHONY: build go-build frontend-build format-go clean-go-cache clean-go-cache-dir-plan clean-go-cache-dir-apply clean-task-scratch-plan clean-task-scratch-apply test-clean-task-scratch
+.PHONY: build go-build frontend-build format-go clean-go-cache clean-go-cache-dir-plan clean-go-cache-dir-apply clean-task-scratch-plan clean-task-scratch-apply test-clean-task-scratch test-clean-go-cache-dir
 
 build: frontend-build go-build
 
@@ -30,6 +30,9 @@ clean-task-scratch-apply:
 
 test-clean-task-scratch:
 	node --test ./scripts/clean-task-scratch.test.mjs
+
+test-clean-go-cache-dir:
+	node --test ./scripts/clean-go-cache-dir.test.mjs
 
 .PHONY: report-connector-errors
 report-connector-errors:
