@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-cover test-existing-download-importer test-faulty-connectors verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-comicextra test-cover test-existing-download-importer test-faulty-connectors verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -7,6 +7,9 @@ test-reader:
 
 test-ocecomic:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestOceComic'
+
+test-comicextra:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestComicExtraReportsJavaScriptInterstitial$$' -count=1
 
 test-existing-download-importer:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model -run '^(TestExistingDownloadsImporterSkipsCanonicalVariantContainer|TestForgetDownloadedChapterMappingRefusesChapterStateReferences)$$'

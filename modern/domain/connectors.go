@@ -220,6 +220,9 @@ func (c siteConnector) ListChapters(ctx context.Context, client *http.Client, bo
 	if err != nil {
 		return nil, err
 	}
+	if c.kind == "comicextra" && isJavaScriptRedirectInterstitial(doc) {
+		return nil, errors.New("ComicExtra returned a JavaScript redirect interstitial instead of a series page")
+	}
 	chapterDocs := []*html.Node{doc}
 	if c.kind == "webtoon" {
 		chapterDocs, err = webtoonChapterListDocs(ctx, client, uri, referer, doc)
@@ -2037,6 +2040,26 @@ func fetchHTML(ctx context.Context, client *http.Client, address, referer string
 		return nil, fmt.Errorf("parse HTML from %s: %w", address, err)
 	}
 	return doc, nil
+}
+
+func isJavaScriptRedirectInterstitial(doc *html.Node) bool {
+	title := descendant(doc, func(node *html.Node) bool {
+		return node.Type == html.ElementNode && node.DataAtom == atom.Title
+	})
+	if title == nil || !strings.EqualFold(strings.TrimSpace(cleanText(title)), "Loading...") {
+		return false
+	}
+	redirect := false
+	walk(doc, func(node *html.Node) {
+		if node.Type != html.ElementNode || node.DataAtom != atom.Script {
+			return
+		}
+		script := strings.ToLower(cleanText(node))
+		if strings.Contains(script, "window.location.replace(") {
+			redirect = true
+		}
+	})
+	return redirect
 }
 
 func fetchText(ctx context.Context, client *http.Client, address, referer string) (string, error) {
