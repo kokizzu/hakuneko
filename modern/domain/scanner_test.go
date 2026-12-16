@@ -218,6 +218,35 @@ func TestWriteCBZRejectsHTMLAndEmptyPageResponses(t *testing.T) {
 	}
 }
 
+func TestWriteCBZReportsCompletedPageProgress(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		_, _ = w.Write([]byte("page"))
+	}))
+	defer server.Close()
+
+	destination := filepath.Join(t.TempDir(), "chapter.cbz")
+	var progress [][2]int
+	err := writeCBZ(context.Background(), server.Client(), destination, []Page{
+		{URL: server.URL + "/1.jpg"},
+		{URL: server.URL + "/2.jpg"},
+	}, func(done, total int) {
+		progress = append(progress, [2]int{done, total})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][2]int{{1, 2}, {2, 2}}
+	if len(progress) != len(want) {
+		t.Fatalf("page progress = %v, want %v", progress, want)
+	}
+	for i := range want {
+		if progress[i] != want[i] {
+			t.Fatalf("page progress = %v, want %v", progress, want)
+		}
+	}
+}
+
 func TestListMangaChaptersPersistsAndIndexesFetchedMetadata(t *testing.T) {
 	ctx := context.Background()
 	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
