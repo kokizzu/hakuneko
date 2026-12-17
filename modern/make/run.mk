@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image
+.PHONY: web web-restart web-check inspect-library inspect-cbz audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -82,6 +82,18 @@ seed-manga-ad-image:
 	test -n "$(MANGA_AD_DIRECTORY)"
 	test -n "$(MANGA_AD_SAMPLE)"
 	go run ./cmd/manga-ad-catalog --database "$(MANGA_AD_DATABASE)" --ads-dir "$(MANGA_AD_DIRECTORY)" --sample "$(MANGA_AD_SAMPLE)"
+
+MANGA_AD_ROOT ?= /media/kyz/sshhlashtor/Manga
+MANGA_AD_INVENTORY ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/inventory.sqlite
+MANGA_AD_INVENTORY_PLAN ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/inventory-plan.json
+MANGA_AD_EXCLUDE_TITLE ?=
+MANGA_AD_LIMIT ?= 0
+MANGA_AD_PROGRESS_EVERY ?= 250
+manga-ad-inventory-scan:
+	go run ./cmd/manga-ad-inventory --mode scan --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)" --limit "$(MANGA_AD_LIMIT)" --progress-every "$(MANGA_AD_PROGRESS_EVERY)"
+
+manga-ad-inventory-report:
+	go run ./cmd/manga-ad-inventory --mode report --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)"
 
 CBZ_AUDIT_REPORT ?=
 audit-cbz-image-types:

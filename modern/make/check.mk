@@ -21,6 +21,10 @@ test-cover:
 test-manga-ad-filter:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestWriteCBZWithAdFilterSkipsExactConfirmedImageAndCountsRetainedPages|TestWriteCBZWithAdFilterDoesNotInstallArchiveWhenRestoreRecordFails|TestScannerSkipsConfirmedAdPageUpdatesCountsCoverAndRestoreManifest|TestFetchMangaCoverImageSkipsConfirmedAdvertisementPage|TestDownloadedAdPageInvalidatesCachedMangaCover)$$'
 
+.PHONY: test-manga-ad-inventory
+test-manga-ad-inventory:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./cmd/manga-ad-inventory
+
 test-faulty-connectors:
 	node --test ./scripts/faulty-connectors.test.mjs
 
