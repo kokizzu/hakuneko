@@ -82,10 +82,13 @@ extract-cbz-entry:
 MANGA_AD_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
 MANGA_AD_DIRECTORY ?=
 MANGA_AD_SAMPLE ?=
+MANGA_AD_DESCRIPTION ?= Translator or fansubber promotional image confirmed from the user-provided example
+MANGA_AD_SOURCE ?=
+MANGA_AD_EVIDENCE ?= provided example image inspected by the user and assistant
 seed-manga-ad-image:
 	test -n "$(MANGA_AD_DIRECTORY)"
 	test -n "$(MANGA_AD_SAMPLE)"
-	go run ./cmd/manga-ad-catalog --database "$(MANGA_AD_DATABASE)" --ads-dir "$(MANGA_AD_DIRECTORY)" --sample "$(MANGA_AD_SAMPLE)"
+	go run ./cmd/manga-ad-catalog --database "$(MANGA_AD_DATABASE)" --ads-dir "$(MANGA_AD_DIRECTORY)" --sample "$(MANGA_AD_SAMPLE)" --description "$(MANGA_AD_DESCRIPTION)" --source "$(MANGA_AD_SOURCE)" --evidence "$(MANGA_AD_EVIDENCE)"
 
 MANGA_AD_ROOT ?= /media/kyz/sshhlashtor/Manga
 MANGA_AD_INVENTORY ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/inventory.sqlite

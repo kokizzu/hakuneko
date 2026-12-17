@@ -18,6 +18,8 @@ import (
 )
 
 const restoreManifestVersion = 1
+const defaultAdDescription = "Translator or fansubber promotional image confirmed from the user-provided example"
+const defaultAdEvidence = "provided example image inspected by the user and assistant"
 
 type restoreManifest = model.AdImageRestoreManifest
 type knownAdImage = model.AdImageRestoreKnown
@@ -26,16 +28,29 @@ func main() {
 	database := flag.String("database", "", "HakuNeko SQLite database")
 	adsDir := flag.String("ads-dir", "", "directory for ad image copies and restore-manifest.json")
 	sample := flag.String("sample", "", "user-provided ad image to register as confirmed")
+	description := flag.String("description", defaultAdDescription, "why the image is classified as an advertisement")
+	source := flag.String("source", "", "where the sample image was found (defaults to the sample filename)")
+	evidence := flag.String("evidence", defaultAdEvidence, "review evidence supporting the classification")
 	flag.Parse()
-	if err := seedImage(context.Background(), *database, *adsDir, *sample); err != nil {
+	if err := seedImageWithMetadata(context.Background(), *database, *adsDir, *sample, *description, *source, *evidence); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
 func seedImage(ctx context.Context, databasePath, adsDir, samplePath string) error {
+	return seedImageWithMetadata(ctx, databasePath, adsDir, samplePath, defaultAdDescription, "user-provided image: "+filepath.Base(samplePath), defaultAdEvidence)
+}
+
+func seedImageWithMetadata(ctx context.Context, databasePath, adsDir, samplePath, description, source, evidence string) error {
 	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(adsDir) == "" || strings.TrimSpace(samplePath) == "" {
 		return errors.New("--database, --ads-dir, and --sample are required")
+	}
+	if strings.TrimSpace(description) == "" || strings.TrimSpace(evidence) == "" {
+		return errors.New("--description and --evidence must be non-empty")
+	}
+	if strings.TrimSpace(source) == "" {
+		source = "sample file: " + filepath.Base(samplePath)
 	}
 	info, err := os.Stat(samplePath)
 	if err != nil {
@@ -70,8 +85,8 @@ func seedImage(ctx context.Context, databasePath, adsDir, samplePath string) err
 		return err
 	}
 	signature.Classification = "confirmed-ad"
-	signature.Description = "Translator or fansubber promotional image confirmed from the user-provided example"
-	signature.Source = "user-provided image: " + filepath.Base(samplePath)
+	signature.Description = strings.TrimSpace(description)
+	signature.Source = strings.TrimSpace(source)
 	signature.CopyPath = copyName
 
 	store, err := model.Open(databasePath)
@@ -92,7 +107,7 @@ func seedImage(ctx context.Context, databasePath, adsDir, samplePath string) err
 		PerceptualAlgo: signature.PerceptualAlgo, PerceptualHash: signature.PerceptualHash,
 		Width: signature.Width, Height: signature.Height, Format: signature.Format,
 		Classification: signature.Classification, Description: signature.Description,
-		Evidence: "provided example image inspected by the user and assistant",
+		Evidence: strings.TrimSpace(evidence),
 		CopyPath: copyName, RecordedAt: now,
 	}
 	replaced := false

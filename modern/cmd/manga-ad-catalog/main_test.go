@@ -103,6 +103,41 @@ func TestSeedImageRefusesToOverwriteHashBoundCopy(t *testing.T) {
 	}
 }
 
+func TestSeedImagePersistsSpecificAdvertisementEvidence(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	adsDir := filepath.Join(root, "Manga", "_ads")
+	samplePath := filepath.Join(root, "sample.png")
+	seedFixturePNG(t, samplePath)
+
+	if err := seedImageWithMetadata(context.Background(), databasePath, adsDir, samplePath, "Casino banner ad", "KomikIndoID Chapter 4", "Visually verified as a gambling banner in repeated first pages"); err != nil {
+		t.Fatalf("seedImageWithMetadata() error = %v", err)
+	}
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ads, err := store.ListAdImageSignatures(context.Background(), "confirmed-ad")
+	if err != nil || len(ads) != 1 {
+		t.Fatalf("read confirmed signature = %+v, err=%v", ads, err)
+	}
+	if ads[0].Description != "Casino banner ad" || ads[0].Source != "KomikIndoID Chapter 4" {
+		t.Fatalf("signature metadata = %+v", ads[0])
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(adsDir, "restore-manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest restoreManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.KnownAds) != 1 || manifest.KnownAds[0].Evidence != "Visually verified as a gambling banner in repeated first pages" {
+		t.Fatalf("restore manifest evidence = %+v", manifest.KnownAds)
+	}
+}
+
 func seedFixturePNG(t *testing.T, path string) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 320, 180))
