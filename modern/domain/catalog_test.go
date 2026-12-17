@@ -382,7 +382,7 @@ func TestAdditionalSiteCatalogSearchAdapters(t *testing.T) {
 			html: `<div id="book_list"><section><h3><a href="/manga/alpha-story.123">Alpha Story</a></h3><a href="/chapter/alpha-story.123">Chapter 1</a></section></div><aside><h3><a href="/manga/unrelated.456">Unrelated Hot Manga</a></h3></aside>`,
 		},
 		{
-			name: "XComic", kind: "xcomic", path: "/search", queryKey: "keyword", queryValue: "Alpha Story",
+			name: "XComic", kind: "xcomic", path: "/search", queryKey: "word", queryValue: "Alpha Story",
 			html: `<div><a href="/title/alpha">Alpha Story</a><a href="/title/alpha"><img alt="Alpha Story"></a><a href="/chapter/alpha-1">Chapter 1</a></div>`,
 		},
 		{

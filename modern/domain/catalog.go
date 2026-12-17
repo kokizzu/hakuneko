@@ -264,7 +264,7 @@ func (c siteConnector) SearchManga(ctx context.Context, client *http.Client, que
 		params.Set("search", query)
 	case "xcomic":
 		searchURL.Path = "/search"
-		params.Set("keyword", query)
+		params.Set("word", query)
 	case "mangafreak":
 		rawPath := "/Find/" + url.PathEscape(strings.ToLower(query))
 		decodedPath, pathErr := url.PathUnescape(rawPath)

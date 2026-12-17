@@ -20,6 +20,7 @@ help:
 	@printf '%s\n' '  make test-faulty-connectors run faulty-source alternate matching regression tests'
 	@printf '%s\n' '  make test-comicextra run the ComicExtra JavaScript-interstitial regression'
 	@printf '%s\n' '  make test-reader run focused downloaded-reader regressions'
+	@printf '%s\n' '  make test-catalog run focused catalog-search adapter regressions'
 	@printf '%s\n' '  make test-existing-download-importer run the canonical archive importer regression'
 	@printf '%s\n' '  make user-service-stage  build and install ~/go/bin binary and user unit without restarting' '  make publish-stage-isolated  stage the modern app without unrelated index changes' '  make publish-review-isolated review the isolated staged paths' '  make publish-commit-isolated commit only the isolated modern app paths'
 	@printf '%s\n' '  make backfill-page-counts preview downloaded archive page counts' '  make backfill-page-counts-apply count and persist missing chapter page totals'
