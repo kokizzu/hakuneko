@@ -107,7 +107,7 @@ func seedImageWithMetadata(ctx context.Context, databasePath, adsDir, samplePath
 		PerceptualAlgo: signature.PerceptualAlgo, PerceptualHash: signature.PerceptualHash,
 		Width: signature.Width, Height: signature.Height, Format: signature.Format,
 		Classification: signature.Classification, Description: signature.Description,
-		Evidence: strings.TrimSpace(evidence),
+		Source: signature.Source, Evidence: strings.TrimSpace(evidence),
 		CopyPath: copyName, RecordedAt: now,
 	}
 	replaced := false

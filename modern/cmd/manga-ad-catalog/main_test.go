@@ -133,7 +133,7 @@ func TestSeedImagePersistsSpecificAdvertisementEvidence(t *testing.T) {
 	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if len(manifest.KnownAds) != 1 || manifest.KnownAds[0].Evidence != "Visually verified as a gambling banner in repeated first pages" {
+	if len(manifest.KnownAds) != 1 || manifest.KnownAds[0].Source != "KomikIndoID Chapter 4" || manifest.KnownAds[0].Evidence != "Visually verified as a gambling banner in repeated first pages" {
 		t.Fatalf("restore manifest evidence = %+v", manifest.KnownAds)
 	}
 }

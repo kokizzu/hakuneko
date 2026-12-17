@@ -42,6 +42,7 @@ type AdImageRestoreKnown struct {
 	Format         string    `json:"format"`
 	Classification string    `json:"classification"`
 	Description    string    `json:"description"`
+	Source         string    `json:"source,omitempty"`
 	Evidence       string    `json:"evidence"`
 	CopyPath       string    `json:"copyPath"`
 	RecordedAt     time.Time `json:"recordedAt"`
