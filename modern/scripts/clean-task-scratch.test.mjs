@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import test from 'node:test';
-import { applyScratchCleanup, applyTmpFileCleanup, planScratchCleanup, planTmpFileCleanup } from './clean-task-scratch.mjs';
+import { applyScratchCleanup, applyTmpFileArchive, applyTmpFileCleanup, planScratchCleanup, planTmpFileArchive, planTmpFileCleanup, verifyTmpFileArchive } from './clean-task-scratch.mjs';
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'hakuneko-clean-test-'));
@@ -129,5 +129,57 @@ test('exact tmp file cleanup rejects paths outside /tmp and symlinks', async () 
     await rm(linkPath, { force: true });
     await rm(scratchDir, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('tmp file archive copies exact reviewed files to durable storage and verifies their hashes', async () => {
+  const durableRoot = await mkdtemp(join(homedir(), '.local/state/codex/hakuneko-archive-test-'));
+  const unique = randomUUID();
+  const first = join(tmpdir(), `xoxocomic-${unique}-one.html`);
+  const second = join(tmpdir(), `xoxocomic-${unique}-two.bin`);
+  const manifestPath = join(durableRoot, 'paths.json');
+  const archiveDir = join(durableRoot, 'archive');
+  const planPath = join(durableRoot, 'archive-plan.json');
+  try {
+    await writeFile(first, 'first\n');
+    await writeFile(second, 'second\n');
+    await writeFile(manifestPath, JSON.stringify([first, second]));
+    const plan = await planTmpFileArchive({ manifestPath, archiveDir, planPath });
+    assert.equal(plan.files.length, 2);
+    assert.equal(plan.totalBytes, 13);
+    const applied = await applyTmpFileArchive({ planPath });
+    assert.deepEqual(applied, { archiveDir, verifiedFiles: 2, verifiedBytes: 13 });
+    assert.deepEqual(await verifyTmpFileArchive({ planPath }), applied);
+    assert.equal(await readFile(join(archiveDir, 'xoxocomic-' + unique + '-one.html'), 'utf8'), 'first\n');
+    assert.equal(await readFile(first, 'utf8'), 'first\n');
+    await writeFile(join(archiveDir, 'xoxocomic-' + unique + '-two.bin'), 'changed\n');
+    await assert.rejects(verifyTmpFileArchive({ planPath }), /failed integrity verification/);
+  } finally {
+    await rm(first, { force: true });
+    await rm(second, { force: true });
+    await rm(durableRoot, { recursive: true, force: true });
+  }
+});
+
+test('tmp file archive refuses changed sources, existing destinations, and /tmp destinations', async () => {
+  const durableRoot = await mkdtemp(join(homedir(), '.local/state/codex/hakuneko-archive-test-'));
+  const unique = randomUUID();
+  const scratchPath = join(tmpdir(), `xoxocomic-${unique}-source.html`);
+  const manifestPath = join(durableRoot, 'paths.json');
+  const archiveDir = join(durableRoot, 'archive');
+  const planPath = join(durableRoot, 'archive-plan.json');
+  try {
+    await writeFile(scratchPath, 'original\n');
+    await writeFile(manifestPath, JSON.stringify([scratchPath]));
+    await assert.rejects(planTmpFileArchive({ manifestPath, archiveDir: join(tmpdir(), 'unsafe-archive'), planPath }), /outside/);
+    await planTmpFileArchive({ manifestPath, archiveDir, planPath });
+    await writeFile(scratchPath, 'changed\n');
+    await assert.rejects(applyTmpFileArchive({ planPath }), /changed since the archive plan/);
+    await assert.rejects(readFile(archiveDir), { code: 'ENOENT' });
+    await mkdir(archiveDir);
+    await assert.rejects(planTmpFileArchive({ manifestPath, archiveDir, planPath: join(durableRoot, 'second-plan.json') }), /overwrite/);
+  } finally {
+    await rm(scratchPath, { force: true });
+    await rm(durableRoot, { recursive: true, force: true });
   }
 });

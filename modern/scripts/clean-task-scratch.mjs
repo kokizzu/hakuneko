@@ -1,10 +1,14 @@
-import { createHash } from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, unlink, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-const maxFiles = 128;
+const maxFiles = 256;
+const maxArchiveFiles = 512;
 const maxBytes = 100 * 1024 * 1024;
+const archiveRoot = join(homedir(), '.local', 'state', 'codex');
 
 function validateScratchDir(rawPath) {
   if (!rawPath || !rawPath.startsWith('/')) throw new Error('scratch directory must be an absolute path');
@@ -90,8 +94,31 @@ function validateTmpFilePath(rawPath) {
   return filePath;
 }
 
-async function inventoryTmpFiles(paths) {
-  if (!Array.isArray(paths) || paths.length === 0 || paths.length > maxFiles) throw new Error(`scratch file manifest must contain 1–${maxFiles} paths`);
+function validateArchiveDir(rawPath) {
+  if (!rawPath || !rawPath.startsWith('/')) throw new Error('archive directory must be an absolute path');
+  const archiveDir = resolve(rawPath);
+  if (archiveDir !== rawPath || !archiveDir.startsWith(`${archiveRoot}/`) || archiveDir.startsWith('/tmp/')) {
+    throw new Error(`refusing archive directory outside ${archiveRoot}`);
+  }
+  return archiveDir;
+}
+
+async function validateArchiveParent(archiveDir) {
+  const parent = dirname(archiveDir);
+  const metadata = await lstat(parent);
+  if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error('archive parent must be a real directory');
+  if (await realpath(parent) !== parent) throw new Error('archive parent resolves through a symlink');
+  return parent;
+}
+
+async function validateArchivePath(archiveDir) {
+  const metadata = await lstat(archiveDir);
+  if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw new Error('archive path must be a real directory');
+  if (await realpath(archiveDir) !== archiveDir) throw new Error('archive path resolves through a symlink');
+}
+
+async function inventoryTmpFiles(paths, limit = maxFiles) {
+  if (!Array.isArray(paths) || paths.length === 0 || paths.length > limit) throw new Error(`scratch file manifest must contain 1–${limit} paths`);
   const uniquePaths = [...new Set(paths.map(validateTmpFilePath))].sort();
   if (uniquePaths.length !== paths.length) throw new Error('scratch file manifest contains duplicate paths');
   let totalBytes = 0;
@@ -120,6 +147,94 @@ export async function planTmpFileCleanup({ manifestPath: rawManifestPath, planPa
   return { planPath, files, totalBytes: files.reduce((sum, file) => sum + file.bytes, 0) };
 }
 
+export async function planTmpFileArchive({ manifestPath: rawManifestPath, archiveDir: rawArchiveDir, planPath: rawPlanPath }) {
+  const manifestPath = validateManifestPath(rawManifestPath);
+  const archiveDir = validateArchiveDir(rawArchiveDir);
+  const planPath = validatePlanPath(rawPlanPath, '/tmp');
+  if (planPath === archiveDir || planPath.startsWith(`${archiveDir}/`)) throw new Error('archive plan must be outside the archive directory');
+  const manifestStat = await lstat(manifestPath);
+  if (!manifestStat.isFile() || manifestStat.isSymbolicLink()) throw new Error('refusing missing or symlinked scratch file manifest');
+  const paths = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const files = await inventoryTmpFiles(paths, maxArchiveFiles);
+  await validateArchiveParent(archiveDir);
+  try {
+    await lstat(archiveDir);
+    throw new Error('refusing to overwrite an existing archive directory');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const plan = { schemaVersion: 1, archiveDir, files };
+  await writeFile(planPath, `${JSON.stringify(plan, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+  return { planPath, archiveDir, files, totalBytes: files.reduce((sum, file) => sum + file.bytes, 0) };
+}
+
+async function readTmpFileArchivePlan(rawPlanPath) {
+  const planPath = validatePlanPath(rawPlanPath, '/tmp');
+  const planStat = await lstat(planPath);
+  if (!planStat.isFile() || planStat.isSymbolicLink()) throw new Error('refusing missing or symlinked archive plan');
+  const plan = JSON.parse(await readFile(planPath, 'utf8'));
+  if (plan.schemaVersion !== 1 || !Array.isArray(plan.files)) throw new Error('scratch file archive plan is invalid');
+  plan.archiveDir = validateArchiveDir(plan.archiveDir);
+  if (plan.files.length === 0 || plan.files.length > maxArchiveFiles) throw new Error(`archive plan must contain 1–${maxArchiveFiles} files`);
+  return { planPath, plan };
+}
+
+async function verifyArchiveContents(directory, plan) {
+  const manifestPath = join(directory, 'archive-manifest.json');
+  const archiveManifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  const expectedManifest = { schemaVersion: 1, archiveDir: plan.archiveDir, files: plan.files };
+  if (JSON.stringify(archiveManifest) !== JSON.stringify(expectedManifest)) throw new Error('archive manifest does not match the reviewed plan');
+  let totalBytes = 0;
+  for (const file of plan.files) {
+    const archivedPath = join(directory, basename(file.path));
+    const metadata = await lstat(archivedPath);
+    if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error(`archive entry is not a regular file: ${basename(file.path)}`);
+    const contents = await readFile(archivedPath);
+    const sha256 = createHash('sha256').update(contents).digest('hex');
+    if (metadata.size !== file.bytes || sha256 !== file.sha256) throw new Error(`archive entry failed integrity verification: ${basename(file.path)}`);
+    totalBytes += metadata.size;
+  }
+  return { archiveDir: plan.archiveDir, verifiedFiles: plan.files.length, verifiedBytes: totalBytes };
+}
+
+export async function applyTmpFileArchive({ planPath: rawPlanPath }) {
+  const { plan } = await readTmpFileArchivePlan(rawPlanPath);
+  const current = await inventoryTmpFiles(plan.files.map((file) => file.path), maxArchiveFiles);
+  if (JSON.stringify(current) !== JSON.stringify(plan.files)) throw new Error('scratch files changed since the archive plan; nothing archived');
+  const parent = await validateArchiveParent(plan.archiveDir);
+  try {
+    await lstat(plan.archiveDir);
+    throw new Error('refusing to overwrite an existing archive directory');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+  }
+  const stagingDir = join(parent, `.${basename(plan.archiveDir)}.staging-${randomUUID()}`);
+  await mkdir(stagingDir, { mode: 0o700 });
+  try {
+    for (const file of plan.files) {
+      const destination = join(stagingDir, basename(file.path));
+      const sourceMetadata = await lstat(file.path);
+      await copyFile(file.path, destination, constants.COPYFILE_EXCL);
+      await chmod(destination, sourceMetadata.mode & 0o777);
+      await utimes(destination, sourceMetadata.atime, sourceMetadata.mtime);
+    }
+    await writeFile(join(stagingDir, 'archive-manifest.json'), `${JSON.stringify({ schemaVersion: 1, archiveDir: plan.archiveDir, files: plan.files }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
+    await verifyArchiveContents(stagingDir, plan);
+    await rename(stagingDir, plan.archiveDir);
+    await validateArchivePath(plan.archiveDir);
+    return verifyArchiveContents(plan.archiveDir, plan);
+  } catch (error) {
+    await rm(stagingDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export async function verifyTmpFileArchive({ planPath: rawPlanPath }) {
+  const { plan } = await readTmpFileArchivePlan(rawPlanPath);
+  await validateArchivePath(plan.archiveDir);
+  return verifyArchiveContents(plan.archiveDir, plan);
+}
+
 export async function applyTmpFileCleanup({ planPath: rawPlanPath }) {
   const planPath = validatePlanPath(rawPlanPath, '/tmp');
   const planStat = await lstat(planPath);
@@ -133,7 +248,7 @@ export async function applyTmpFileCleanup({ planPath: rawPlanPath }) {
 }
 
 async function main(args) {
-  const [mode, scratchDir, planPath] = args;
+  const [mode, scratchDir, planPath, extraPlanPath] = args;
   if (mode === 'plan') {
     process.stdout.write(`${JSON.stringify(await planScratchCleanup({ scratchDir, planPath }), null, 2)}\n`);
     return;
@@ -150,7 +265,19 @@ async function main(args) {
     process.stdout.write(`${JSON.stringify(await applyTmpFileCleanup({ planPath: scratchDir }), null, 2)}\n`);
     return;
   }
-  throw new Error('usage: clean-task-scratch.mjs plan|apply /tmp/hakuneko-or-codex-* <durable-plan.json> | files-plan <durable-path-manifest.json> <durable-plan.json> | files-apply <durable-plan.json>');
+  if (mode === 'files-archive-plan') {
+    process.stdout.write(`${JSON.stringify(await planTmpFileArchive({ manifestPath: scratchDir, archiveDir: planPath, planPath: extraPlanPath }), null, 2)}\n`);
+    return;
+  }
+  if (mode === 'files-archive-apply') {
+    process.stdout.write(`${JSON.stringify(await applyTmpFileArchive({ planPath: scratchDir }), null, 2)}\n`);
+    return;
+  }
+  if (mode === 'files-archive-verify') {
+    process.stdout.write(`${JSON.stringify(await verifyTmpFileArchive({ planPath: scratchDir }), null, 2)}\n`);
+    return;
+  }
+  throw new Error('usage: clean-task-scratch.mjs plan|apply /tmp/hakuneko-or-codex-* <durable-plan.json> | files-plan <durable-path-manifest.json> <durable-plan.json> | files-apply <durable-plan.json> | files-archive-plan <durable-path-manifest.json> <durable-archive-dir> <durable-plan.json> | files-archive-apply|files-archive-verify <durable-plan.json>');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
