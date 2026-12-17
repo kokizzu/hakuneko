@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -74,6 +74,10 @@ inspect-library:
 
 inspect-cbz:
 	sh ./scripts/inspect-cbz.sh "$(ARCHIVE)" "$(ENTRY)" "$(PATTERN)"
+
+CBZ_OUTPUT ?=
+extract-cbz-entry:
+	sh ./scripts/extract-cbz-entry.sh "$(ARCHIVE)" "$(ENTRY)" "$(CBZ_OUTPUT)"
 
 MANGA_AD_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
 MANGA_AD_DIRECTORY ?=
