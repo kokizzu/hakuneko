@@ -215,7 +215,7 @@ try {
       assert.ok(bookmarkLink, 'bookmark table renders a row for cover-link verification');
       assert.equal(bookmarkLink.tag, 'A', 'bookmark table cover is a normal navigation link');
       assert.equal(bookmarkLink.href, bookmarkLink.titleHref, 'bookmark cover opens the same chapter list as its title link');
-      assert.equal(bookmarkLink.cacheVersion, '3', 'bookmark cover uses the refreshed browser cache key');
+      assert.equal(bookmarkLink.cacheVersion, '4', 'bookmark cover uses the refreshed browser cache key');
       const thumbnail = await evaluate(`(() => {
         const cover = document.querySelector('.coverThumbnail--row');
         if (!cover) return null;
@@ -257,7 +257,7 @@ try {
       assert.ok(preview.maxImageHeight >= preview.viewportHeight * 0.79, `hover preview uses approximately 80vh: ${JSON.stringify(preview)}`);
       process.stdout.write(`bookmarks cover: ${thumbnail.width}×${thumbnail.height} row thumbnail; ${preview.width}×${preview.height} hover preview\n`);
       const coverCacheControl = await evaluate(`fetch(document.querySelector('.coverThumbnail--row').dataset.coverSrc).then((response) => response.headers.get('cache-control'))`);
-      assert.equal(coverCacheControl, 'private, max-age=86400', 'browser cover cache matches the persistent one-day cover.jpg cache');
+      assert.equal(coverCacheControl, 'private, no-cache', 'cover requests revalidate so refreshed cover.jpg files appear immediately');
 
       await evaluate(`(() => {
         const input = document.querySelector('input[placeholder="Search title or ID"]');
