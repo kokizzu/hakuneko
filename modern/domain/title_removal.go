@@ -206,7 +206,11 @@ func (s *Scanner) DeleteDownloadedChapterFiles(ctx context.Context, connector, m
 			return 0, nil, err
 		}
 	}
-	count, err := s.store.DeleteDownloadedChapterFiles(ctx, connector, mangaID, expected, reason)
+	skippedChapters, err := s.chapterSkipsForDownloadedFiles(ctx, connector, mangaID, expected)
+	if err != nil {
+		return 0, nil, err
+	}
+	count, err := s.store.DeleteDownloadedChapterFiles(ctx, connector, mangaID, expected, reason, skippedChapters)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -221,6 +225,65 @@ func (s *Scanner) DeleteDownloadedChapterFiles(ctx context.Context, connector, m
 		}
 	}
 	return count, cleanupErrors, nil
+}
+
+func (s *Scanner) chapterSkipsForDownloadedFiles(ctx context.Context, connector, mangaID string, paths []string) ([]model.DownloadedChapterSkip, error) {
+	downloaded, err := s.store.ListDownloadedChapters(ctx, connector, mangaID)
+	if err != nil {
+		return nil, fmt.Errorf("match selected files to downloaded chapters: %w", err)
+	}
+	downloadedByPath := make(map[string][]model.DownloadedChapter, len(downloaded))
+	for _, chapter := range downloaded {
+		absolute, err := filepath.Abs(chapter.Path)
+		if err != nil {
+			return nil, fmt.Errorf("resolve downloaded chapter path: %w", err)
+		}
+		path := filepath.Clean(absolute)
+		downloadedByPath[path] = append(downloadedByPath[path], chapter)
+	}
+	cached, err := s.store.ListCachedChapters(ctx, connector, mangaID)
+	if err != nil {
+		return nil, fmt.Errorf("read cached source chapters for deletion: %w", err)
+	}
+	cachedByTitleKey := make(map[string][]model.CachedChapter, len(cached))
+	for _, chapter := range cached {
+		titleKey := ChapterTitleKey(chapter.Title, chapter.Language)
+		if titleKey != "" {
+			cachedByTitleKey[titleKey] = append(cachedByTitleKey[titleKey], chapter)
+		}
+	}
+	skippedByIdentity := make(map[string]model.DownloadedChapterSkip)
+	for _, selectedPath := range paths {
+		path := filepath.Clean(selectedPath)
+		archives := downloadedByPath[path]
+		if len(archives) == 0 {
+			return nil, fmt.Errorf("selected chapter file %q has no downloaded chapter metadata", filepath.Base(path))
+		}
+		for _, archive := range archives {
+			chapters := cachedByTitleKey[archive.TitleKey]
+			if len(chapters) == 0 {
+				return nil, fmt.Errorf("source chapter for %q is not cached; refresh its chapter list before deleting it", filepath.Base(path))
+			}
+			for _, chapter := range chapters {
+				state, _, found, err := s.store.ChapterState(ctx, connector, mangaID, chapter.ID, chapter.Language)
+				if err != nil {
+					return nil, fmt.Errorf("check selected chapter state: %w", err)
+				}
+				if found && state == "downloading" {
+					return nil, fmt.Errorf("selected chapter %q currently has an active download", chapter.Title)
+				}
+				identity := chapter.ID + "\x00" + chapter.Language + "\x00" + archive.TitleKey
+				skippedByIdentity[identity] = model.DownloadedChapterSkip{
+					ID: chapter.ID, Title: chapter.Title, Language: chapter.Language, TitleKey: archive.TitleKey,
+				}
+			}
+		}
+	}
+	skipped := make([]model.DownloadedChapterSkip, 0, len(skippedByIdentity))
+	for _, chapter := range skippedByIdentity {
+		skipped = append(skipped, chapter)
+	}
+	return skipped, nil
 }
 
 func (s *Scanner) rejectDeletedTitle(ctx context.Context, connector, mangaID string) error {

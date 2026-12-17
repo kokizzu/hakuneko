@@ -155,6 +155,7 @@ func TestDeleteDownloadedChapterFilesPreservesSelectedArchivesAndReadProgress(t 
 		"Chapter 57.1": filepath.Join(downloadDir, "Loner Life", "Chapter 57.1.cbz"),
 		"Chapter 10":   filepath.Join(downloadDir, "Loner Life", "Chapter 10.cbz"),
 	}
+	cached := make([]model.CachedChapter, 0, len(paths))
 	for title, path := range paths {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
@@ -164,6 +165,7 @@ func TestDeleteDownloadedChapterFilesPreservesSelectedArchivesAndReadProgress(t 
 		}
 		chapterID := "chapter-" + strings.TrimPrefix(title, "Chapter ")
 		titleKey := strings.ToLower(title) + " lang en"
+		cached = append(cached, model.CachedChapter{ID: chapterID, Title: title, Language: "en"})
 		if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapterID, title, "en", "downloaded", path, ""); err != nil {
 			t.Fatal(err)
 		}
@@ -172,6 +174,9 @@ func TestDeleteDownloadedChapterFilesPreservesSelectedArchivesAndReadProgress(t 
 		}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := store.ReplaceChapterCache(ctx, bookmark.Connector, bookmark.MangaID, cached); err != nil {
+		t.Fatal(err)
 	}
 	scanner := NewScanner(store, downloadDir, false, ".cbz")
 	_, allPaths, err := scanner.PreviewBookmarkRemoval(ctx, bookmark.Connector, bookmark.MangaID)
@@ -210,6 +215,66 @@ func TestDeleteDownloadedChapterFilesPreservesSelectedArchivesAndReadProgress(t 
 	progress, found, err := store.GetReadingProgress(ctx, bookmark.Connector, bookmark.MangaID)
 	if err != nil || !found || progress.ChapterID != "chapter-56-1" || progress.Page != 4 || progress.Status != model.ReadingStatusStarted {
 		t.Fatalf("reading progress = %+v, found=%v, err=%v; want unchanged Chapter 56.1 page 4", progress, found, err)
+	}
+}
+
+func TestDeleteDownloadedChapterFilesSkipsCachedChapterWhenImportedArchiveHasNoQueueRow(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "mangahere", MangaID: "/manga/beast-tamer/", Title: "Beast Tamer"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "downloads", "Beast Tamer", "Ch.017.cbz")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: "ch 017 lang en", Title: "Ch.017", Path: path,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const chapterID = "https://www.mangahere.cc/manga/beast-tamer/c017/1.html"
+	if err := store.ReplaceChapterCache(ctx, bookmark.Connector, bookmark.MangaID, []model.CachedChapter{{
+		ID: chapterID, Title: "Ch.017", Language: "en",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	const reason = "zero-byte archive; matching English chapter already exists on another source"
+	scanner := NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	deleted, cleanupErrors, err := scanner.DeleteDownloadedChapterFiles(ctx, bookmark.Connector, bookmark.MangaID, []string{path}, reason)
+	if err != nil || deleted != 1 {
+		t.Fatalf("DeleteDownloadedChapterFiles() = %d, %v; want one deleted archive", deleted, err)
+	}
+	if len(cleanupErrors) != 0 {
+		t.Fatalf("cleanup errors = %v", cleanupErrors)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("deleted zero-byte archive still exists; stat error = %v", err)
+	}
+	state, downloadPath, found, err := store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, chapterID, "en")
+	if err != nil || !found || state != "skipped" || downloadPath != "" {
+		t.Fatalf("deleted chapter state = %q, %q, found=%v, err=%v; want persisted skipped state", state, downloadPath, found, err)
+	}
+	states, err := store.ListChapterQueueStates(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil || states[chapterID].State != "skipped" || states[chapterID].Error != reason {
+		t.Fatalf("deleted chapter queue state = %+v, err=%v; want reason-bearing skip", states[chapterID], err)
+	}
+	status := model.ScanStatus{}
+	if err := scanner.queueChapter(ctx, bookmark, Chapter{ID: chapterID, Title: "Ch.017", Language: "en"}, &status); err != nil {
+		t.Fatal(err)
+	}
+	if status.Queued != 0 {
+		t.Fatalf("automatic scan requeued skipped chapter: status = %+v", status)
 	}
 }
 

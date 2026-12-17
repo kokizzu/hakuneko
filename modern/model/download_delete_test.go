@@ -69,7 +69,9 @@ func TestDeleteDownloadedChapterFilesSkipsOnlySelectedRows(t *testing.T) {
 	}
 
 	const reason = "Only Chapters 56.1 and 57.1 were requested"
-	deleted, err := store.DeleteDownloadedChapterFiles(ctx, bookmark.Connector, bookmark.MangaID, []string{paths["Chapter 10"]}, reason)
+	deleted, err := store.DeleteDownloadedChapterFiles(ctx, bookmark.Connector, bookmark.MangaID, []string{paths["Chapter 10"]}, reason, []DownloadedChapterSkip{{
+		ID: "chapter-Chapter 10", Title: "Chapter 10", Language: "en", TitleKey: "Chapter 10 lang en",
+	}})
 	if err != nil || deleted != 1 {
 		t.Fatalf("DeleteDownloadedChapterFiles() = %d, %v; want one deleted chapter", deleted, err)
 	}
@@ -127,7 +129,9 @@ func TestDeleteDownloadedChapterFilesRejectsSharedPath(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.DeleteDownloadedChapterFiles(ctx, "fixture", "alpha", []string{path}, "remove duplicate"); err == nil {
+	if _, err := store.DeleteDownloadedChapterFiles(ctx, "fixture", "alpha", []string{path}, "remove duplicate", []DownloadedChapterSkip{{
+		ID: "chapter-1", Title: "Chapter 1", Language: "en", TitleKey: "chapter 1 lang en",
+	}}); err == nil {
 		t.Fatal("DeleteDownloadedChapterFiles() accepted a path shared with another bookmark")
 	}
 	if _, err := os.Stat(path); err != nil {
