@@ -3,8 +3,8 @@ package model
 import (
 	"bytes"
 	"context"
-	"encoding/csv"
 	"database/sql"
+	"encoding/csv"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -152,6 +152,9 @@ INSERT INTO reading_progress(connector,manga_id,chapter_title,status,page_number
 	}
 	if _, err := store.MangaRatingDatasetHashes(context.Background()); err != nil {
 		t.Fatalf("rating dataset schema missing after migration: %v", err)
+	}
+	if _, err := store.ListAdImageSignatures(context.Background(), ""); err != nil {
+		t.Fatalf("ad image signature schema missing after migration: %v", err)
 	}
 }
 

@@ -315,6 +315,22 @@ CREATE TABLE IF NOT EXISTS manga_ratings (
   FOREIGN KEY (connector, manga_id) REFERENCES bookmarks(connector, manga_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_manga_ratings_rating ON manga_ratings(rating);
+CREATE TABLE IF NOT EXISTS ad_image_signatures (
+  sha256 TEXT PRIMARY KEY,
+  byte_size INTEGER NOT NULL CHECK(byte_size >= 0),
+  perceptual_algorithm TEXT NOT NULL DEFAULT 'phash64-v1',
+  perceptual_hash TEXT NOT NULL,
+  width INTEGER NOT NULL CHECK(width > 0),
+  height INTEGER NOT NULL CHECK(height > 0),
+  format TEXT NOT NULL DEFAULT '',
+  classification TEXT NOT NULL CHECK(classification IN ('candidate','confirmed-ad','not-ad')),
+  description TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '',
+  copy_path TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ad_image_signatures_match ON ad_image_signatures(classification,perceptual_hash);
 CREATE TABLE IF NOT EXISTS manga_rating_dataset_cache (
   dataset TEXT PRIMARY KEY,
   etag TEXT NOT NULL DEFAULT '',

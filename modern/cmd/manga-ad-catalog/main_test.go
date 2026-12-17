@@ -1,0 +1,131 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kokizzu/hakuneko-modern/model"
+)
+
+func TestSeedImageStoresConfirmedSignatureCopyAndRestoreManifest(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	adsDir := filepath.Join(root, "Manga", "_ads")
+	samplePath := filepath.Join(root, "sample.png")
+	contents := seedFixturePNG(t, samplePath)
+
+	if err := seedImage(context.Background(), databasePath, adsDir, samplePath); err != nil {
+		t.Fatalf("seedImage() error = %v", err)
+	}
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ads, err := store.ListAdImageSignatures(context.Background(), "confirmed-ad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ads) != 1 || ads[0].Width != 320 || ads[0].Height != 180 || ads[0].Format != "png" {
+		t.Fatalf("database ad signatures = %+v; want one confirmed 320x180 PNG", ads)
+	}
+	copyPath := filepath.Join(adsDir, ads[0].CopyPath)
+	copyContents, err := os.ReadFile(copyPath)
+	if err != nil {
+		t.Fatalf("read preserved image copy: %v", err)
+	}
+	if !bytes.Equal(copyContents, contents) {
+		t.Fatal("preserved image copy does not match the sample bytes")
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(adsDir, "restore-manifest.json"))
+	if err != nil {
+		t.Fatalf("read restore manifest: %v", err)
+	}
+	var manifest restoreManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatalf("decode restore manifest: %v", err)
+	}
+	if manifest.FormatVersion != restoreManifestVersion || len(manifest.KnownAds) != 1 || manifest.KnownAds[0].SHA256 != ads[0].SHA256 || manifest.KnownAds[0].CopyPath != ads[0].CopyPath {
+		t.Fatalf("restore manifest = %+v; want one hash-bound image copy", manifest)
+	}
+	if len(manifest.RemovedPages) != 0 {
+		t.Fatalf("seed manifest has %d removed archive entries; want none", len(manifest.RemovedPages))
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := seedImage(context.Background(), databasePath, adsDir, samplePath); err != nil {
+		t.Fatalf("repeat seedImage() error = %v", err)
+	}
+	store, err = model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ads, err = store.ListAdImageSignatures(context.Background(), "confirmed-ad")
+	if err != nil || len(ads) != 1 {
+		t.Fatalf("repeat seed created duplicate rows: ads=%+v err=%v", ads, err)
+	}
+}
+
+func TestSeedImageRefusesToOverwriteHashBoundCopy(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	adsDir := filepath.Join(root, "Manga", "_ads")
+	samplePath := filepath.Join(root, "sample.png")
+	seedFixturePNG(t, samplePath)
+	if err := seedImage(context.Background(), databasePath, adsDir, samplePath); err != nil {
+		t.Fatal(err)
+	}
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ads, err := store.ListAdImageSignatures(context.Background(), "confirmed-ad")
+	if err != nil || len(ads) != 1 {
+		t.Fatalf("read seeded signature = %+v, err=%v", ads, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adsDir, ads[0].CopyPath), []byte("wrong copy"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedImage(context.Background(), databasePath, adsDir, samplePath); err == nil {
+		t.Fatal("seedImage() overwrote a mismatching hash-bound copy")
+	}
+}
+
+func seedFixturePNG(t *testing.T, path string) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 320, 180))
+	for y := 0; y < 180; y++ {
+		for x := 0; x < 320; x++ {
+			shade := uint8((x + y) % 255)
+			img.SetRGBA(x, y, color.RGBA{R: shade, G: 255 - shade, B: 40, A: 255})
+		}
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, img); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return contents
+}
