@@ -100,6 +100,52 @@ func TestMangaChapterRouteFallsBackToSQLiteSourceCache(t *testing.T) {
 	}
 }
 
+func TestMangaChapterRouteCanReturnCachedChaptersWithoutWaitingForSource(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	legacy := []byte(`[{"title":{"connector":"Fixture","manga":"Manga Alpha"},"key":{"connector":"fixture","manga":"alpha"}}]`)
+	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "alpha", []model.CachedChapter{{ID: "chapter-1", Title: "Chapter 1", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := domain.NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	app := New(store, domain.NewLibrary(store, "legacy.json"), scanner, t.TempDir(), filepath.Join(root, "library.sqlite"), filepath.Join(root, "downloads")).App()
+
+	response, err := app.Test(httptest.NewRequest("GET", "/api/manga/chapters?connector=fixture&mangaId=alpha&cached=1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != 200 {
+		t.Fatalf("cached chapter list status = %d", response.StatusCode)
+	}
+	defer response.Body.Close()
+	var result struct {
+		SourceError string `json:"sourceError"`
+		CacheUsed   bool   `json:"cacheUsed"`
+		Refreshing  bool   `json:"refreshing"`
+		Chapters    []struct {
+			ID           string `json:"id"`
+			Downloadable bool   `json:"downloadable"`
+		} `json:"chapters"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result.SourceError != "" || !result.CacheUsed || !result.Refreshing {
+		t.Fatalf("cached response flags = source error %q, cache %v, refreshing %v; want cached data without a source error while refresh is pending", result.SourceError, result.CacheUsed, result.Refreshing)
+	}
+	if len(result.Chapters) != 1 || result.Chapters[0].ID != "chapter-1" || result.Chapters[0].Downloadable {
+		t.Fatalf("cached chapters = %+v; want the stored row, temporarily not downloadable", result.Chapters)
+	}
+}
+
 func writeTestCBZ(path string, names []string) error {
 	file, err := os.Create(path)
 	if err != nil {

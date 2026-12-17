@@ -626,10 +626,15 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
+	cacheOnly := c.Query("cached") == "1"
 	sourceError := ""
-	remote, sourceErr := s.scanner.ListMangaChapters(ctx, bookmark)
-	if sourceErr != nil {
-		sourceError = sourceErr.Error()
+	var remote []domain.Chapter
+	var sourceErr error
+	if !cacheOnly {
+		remote, sourceErr = s.scanner.ListMangaChapters(ctx, bookmark)
+		if sourceErr != nil {
+			sourceError = sourceErr.Error()
+		}
 	}
 	canonicalTitleKey, canonicalChapterID := "", ""
 	if connector == "nhentai" {
@@ -666,7 +671,7 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 		}
 		lastRead = &lastReadValue
 	}
-	if sourceErr != nil {
+	if cacheOnly || sourceErr != nil {
 		for _, chapter := range cached {
 			titleKey := domain.ChapterTitleKey(chapter.Title, chapter.Language)
 			if titleKey == "" {
@@ -733,7 +738,7 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{
 		"bookmark": bookmark, "chapters": chapters, "sourceError": sourceError, "lastRead": lastRead,
-		"cacheUsed": sourceErr != nil && len(cached) > 0, "total": len(chapters),
+		"cacheUsed": (cacheOnly || sourceErr != nil) && len(cached) > 0, "refreshing": cacheOnly, "total": len(chapters),
 		"downloadedCount": downloadedCount, "availableCount": len(chapters) - downloadedCount,
 		"downloadedPageCount": downloadedPageCount, "pageCountsReady": pageCountsReady,
 	})

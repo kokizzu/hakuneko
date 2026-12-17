@@ -17,8 +17,10 @@
   let chapterCounts = { total: 0, downloaded: 0, available: 0, pages: 0, pagesReady: false };
   let sourceError = '';
   let cacheUsed = false;
+  let sourceRefreshing = false;
   let error = '';
   let loading = true;
+  let loadGeneration = 0;
   let downloading = '';
   let chapterSearch = '';
   let regexSearch = false;
@@ -37,29 +39,65 @@
   let removalError = '';
   let removalNotice = '';
 
-  async function load() {
-    loading = true;
-    error = '';
+  function applyChapterResult(result) {
+    bookmark = result.bookmark;
+    chapters = result.chapters || [];
+    lastReadMarker = result.lastRead || null;
+    chapterCounts = {
+      total: result.total ?? chapters.length,
+      downloaded: result.downloadedCount ?? chapters.filter((chapter) => chapter.downloaded).length,
+      available: result.availableCount ?? chapters.filter((chapter) => !chapter.downloaded).length,
+      pages: result.downloadedPageCount ?? 0,
+      pagesReady: result.pageCountsReady ?? false,
+    };
+    sourceError = result.sourceError || '';
+    cacheUsed = Boolean(result.cacheUsed);
+  }
+
+  async function refreshLiveChapters(query, generation) {
     try {
-      const query = new URLSearchParams({ connector, mangaId });
       const response = await fetch(`/api/manga/chapters?${query}`);
       if (!response.ok) throw new Error(`Chapter request failed (${response.status})`);
       const result = await response.json();
-      bookmark = result.bookmark;
-      chapters = result.chapters || [];
-      lastReadMarker = result.lastRead || null;
-      chapterCounts = {
-        total: result.total ?? chapters.length,
-        downloaded: result.downloadedCount ?? chapters.filter((chapter) => chapter.downloaded).length,
-        available: result.availableCount ?? chapters.filter((chapter) => !chapter.downloaded).length,
-        pages: result.downloadedPageCount ?? 0,
-        pagesReady: result.pageCountsReady ?? false,
-      };
-      sourceError = result.sourceError || '';
-      cacheUsed = Boolean(result.cacheUsed);
+      if (generation !== loadGeneration) return;
+      applyChapterResult(result);
     } catch (cause) {
-      error = cause.message || String(cause);
+      if (generation !== loadGeneration) return;
+      sourceError = cause.message || String(cause);
+      cacheUsed = chapters.length > 0;
+      if (!chapters.length) error = sourceError;
     } finally {
+      if (generation === loadGeneration) {
+        sourceRefreshing = false;
+        loading = false;
+      }
+    }
+  }
+
+  async function load() {
+    const generation = ++loadGeneration;
+    loading = true;
+    sourceRefreshing = false;
+    sourceError = '';
+    error = '';
+    const query = new URLSearchParams({ connector, mangaId });
+    try {
+      const cachedQuery = new URLSearchParams({ connector, mangaId, cached: '1' });
+      const response = await fetch(`/api/manga/chapters?${cachedQuery}`);
+      if (!response.ok) throw new Error(`Chapter request failed (${response.status})`);
+      const result = await response.json();
+      if (generation !== loadGeneration) return;
+      applyChapterResult(result);
+      if (result.refreshing) {
+        sourceRefreshing = true;
+        loading = false;
+        void refreshLiveChapters(query, generation);
+      } else {
+        loading = false;
+      }
+    } catch (cause) {
+      if (generation !== loadGeneration) return;
+      error = cause.message || String(cause);
       loading = false;
     }
   }
@@ -373,6 +411,7 @@
   {#if removalNotice}<div class="alert info" role="status">{removalNotice} <a href={libraryHref}>Your library</a></div>{/if}
   {#if progressError}<div class="alert error">Reading progress could not be saved: {progressError}</div>{/if}
   {#if readStateError}<div class="alert error" role="alert">Chapter read state could not be saved: {readStateError}</div>{/if}
+  {#if sourceRefreshing}<p class="smallMuted" role="status">Refreshing the live chapter list; saved chapters are shown meanwhile.</p>{/if}
   {#if sourceError}<div class="alert info">Live chapter list unavailable: {sourceError}. {cacheUsed ? 'Showing the last chapter list saved in SQLite; downloads are disabled until the source responds.' : 'Showing downloaded chapters from SQLite.'}</div>{/if}
 
   <section class="card mangaChapterCard">
@@ -504,6 +543,8 @@
         </div>
       {/if}
       {:else}<p class="emptyState">No chapters match these filters.</p>{/if}
+    {:else if sourceRefreshing}
+      <p class="emptyState">Checking the source for chapters…</p>
     {:else}
       <p class="emptyState">No chapters were found for this bookmark.</p>
     {/if}

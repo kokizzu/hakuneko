@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-comicextra test-cover test-existing-download-importer test-faulty-connectors test-catalog verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-comicextra test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-catalog verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -19,6 +19,9 @@ test-existing-download-importer:
 
 test-cover:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestCompareChapterTitlesUsesNaturalNumbers|TestFetchMangaCoverImageUsesFirstNaturalChapterWithoutChangingBookmark|TestFetchMangaCoverImageIgnoresStaleCachedChaptersWhenLiveTitleIsMissing|TestFetchMangaCoverImageUsesDownloadedFirstChapterWithoutNetwork|TestFetchMangaCoverImageFallsBackToDownloadedChapterWhenFirstChapterHasNoPages|TestFetchMangaCoverImageSkipsConfirmedAdvertisementPage|TestEncodeCoverJPEGResizesToThumbnailBounds|TestCoverSourceDimensionsAcceptsReportedHighResolutionPage|TestEncodeCoverJPEGCropsVeryTallCoverAtTop|TestEncodeCoverJPEGRejectsNonImageData|TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest|TestDownloadedAdPageInvalidatesCachedMangaCover|TestMangaCoverBackfillUsesLocalArchiveAndPreservesReadProgress|TestCoverCacheExpiresAndMissingSourcesAreRecognized|TestChapterArchiveFilenameTruncatesLongTitlesWithoutCollisions|TestScannerDownloadsChapterWithLongTitleUsingBoundedFilename)$$'
+
+test-manga-chapter-cache:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./presentation -run '^TestMangaChapterRoute(CanReturnCachedChaptersWithoutWaitingForSource|FallsBackToSQLiteSourceCache)$$' -count=1
 
 .PHONY: test-manga-ad-filter
 test-manga-ad-filter:

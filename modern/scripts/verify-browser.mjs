@@ -471,6 +471,7 @@ try {
         window.__connectorHealthFaultTest = new URL(location.href).searchParams.has('faultyConnectorTest');
         window.__legacyApiTest = new URL(location.href).searchParams.has('legacyApiTest');
         window.__catalogMultiTest = new URL(location.href).searchParams.has('catalogMultiTest');
+        window.__chapterCacheFirstTest = new URL(location.href).searchParams.has('chapterCacheFirstTest');
         if (new URL(location.href).searchParams.has('catalogLegacySelectionTest')) {
           localStorage.removeItem('hakuneko:catalog-sources:v2');
           localStorage.setItem('hakuneko:catalog-sources:v1', '["mangadex"]');
@@ -585,6 +586,15 @@ try {
           if (requestURL.includes('/api/manga/queue-status')) {
             const items = Object.fromEntries(queueItems.map((item) => [item.chapterId, { state: item.state, error: item.error || '' }]));
             return new Response(JSON.stringify({ items }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+          }
+          if (requestURL.includes('/api/manga/chapters')) {
+            const params = new URL(requestURL, location.href).searchParams;
+            const cached = params.get('cached') === '1';
+            window.__mangaChapterRequests = [...(window.__mangaChapterRequests || []), cached ? 'cached' : 'live'];
+            if (window.__chapterCacheFirstTest && !cached) {
+              window.__liveChapterRequestStartedAt = Date.now();
+              await new Promise((resolve) => setTimeout(resolve, 1500));
+            }
           }
           const response = await originalFetch(...args);
           if (requestURL.includes('/api/manga/chapters')) {
@@ -1022,6 +1032,21 @@ try {
       assert.match(manga, /Downloaded/, 'downloaded chapters appear in the manga list');
       assert.match(manga, /Queued/, 'queued chapter status appears beside the chapter title');
       assert.match(manga, /Read/, 'downloaded chapters have a reader link');
+
+      await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha&chapterCacheFirstTest=1` });
+      const cachedManga = await waitForBody(browserSession, (body) => body.includes('Chapter 1') && body.includes('Refreshing the live chapter list'), 'Cached chapter list before slow live refresh');
+      assert.match(cachedManga, /Downloaded/, 'saved chapter statuses appear while the source refresh is still pending');
+      const cachedFirstTiming = await browserSession.evaluate(`({
+        requests: window.__mangaChapterRequests || [],
+        liveElapsed: Date.now() - (window.__liveChapterRequestStartedAt || Date.now()),
+      })`);
+      assert.deepEqual(cachedFirstTiming.requests, ['cached', 'live'], 'the page loads SQLite chapters before requesting the live source');
+      assert.ok(cachedFirstTiming.liveElapsed < 1200, `saved chapters render while live refresh is delayed (${cachedFirstTiming.liveElapsed} ms)`);
+      const refreshedCachedManga = await waitForBody(browserSession, (body) => !body.includes('Refreshing the live chapter list') && body.includes('Chapter 1'), 'Cached chapter list after live refresh completes');
+      assert.match(refreshedCachedManga, /Downloaded/, 'the chapter list remains visible after the live refresh completes');
+
+      await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha` });
+      await waitForBody(browserSession, (body) => body.includes('Chapter 1'), 'Restored manga chapter list');
       const downloadedSummary = await browserSession.evaluate('document.querySelector(".chapterTotals")?.innerText.replace(/\\s+/g, " ").trim() || ""');
       assert.match(downloadedSummary, /Downloaded 1\/4 chapters · 42 pages/, 'manga list shows downloaded chapter progress and total pages');
       const mangaHeaderLayout = await browserSession.evaluate(`(() => {
