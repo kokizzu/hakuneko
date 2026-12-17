@@ -76,8 +76,7 @@ func (s *Server) invalidateMangaCoverAfterAdFilter(item model.ExistingChapter, r
 	if removedPages <= 0 {
 		return
 	}
-	cachePath, _ := s.mangaCoverCachePath(item.Connector, item.MangaID, "")
-	if err := os.Remove(cachePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := InvalidateMangaCoverCache(s.databasePath, item.Connector, item.MangaID); err != nil {
 		logger := s.logger
 		if logger == nil {
 			logger = slog.Default()
@@ -101,10 +100,27 @@ func coverSourceMissing(err error) bool {
 }
 
 func (s *Server) mangaCoverCachePath(connector, mangaID, chapterID string) (string, string) {
+	return mangaCoverCachePath(s.coverCacheDir, connector, mangaID, chapterID)
+}
+
+func mangaCoverCachePath(cacheDirectory, connector, mangaID, chapterID string) (string, string) {
 	key := strings.Join([]string{coverCacheVersion, connector, mangaID, chapterID}, "\x00")
 	digest := sha256.Sum256([]byte(key))
 	name := hex.EncodeToString(digest[:])
-	return filepath.Join(s.coverCacheDir, name[:2], name, "cover.jpg"), name
+	return filepath.Join(cacheDirectory, name[:2], name, "cover.jpg"), name
+}
+
+// InvalidateMangaCoverCache removes the cached first-chapter thumbnail after a
+// downloaded archive is changed by a confirmed-ad cleanup.
+func InvalidateMangaCoverCache(databasePath, connector, mangaID string) error {
+	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(connector) == "" || strings.TrimSpace(mangaID) == "" {
+		return errors.New("database path, connector, and manga ID are required to invalidate a cover")
+	}
+	cachePath, _ := mangaCoverCachePath(filepath.Join(filepath.Dir(databasePath), "covers"), connector, mangaID, "")
+	if err := os.Remove(cachePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (s *Server) ensureMangaCoverCached(ctx context.Context, key, cachePath string, bookmark model.Bookmark, chapterID string) error {

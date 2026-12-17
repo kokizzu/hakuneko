@@ -28,6 +28,10 @@ test-manga-ad-inventory:
 test-manga-ad-inventory-race:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -race -count=1 ./cmd/manga-ad-inventory
 
+.PHONY: test-manga-ad-cleanup
+test-manga-ad-cleanup:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/manga-ad-cleanup
+
 test-faulty-connectors:
 	node --test ./scripts/faulty-connectors.test.mjs
 

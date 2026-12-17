@@ -1423,7 +1423,7 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 		return fmt.Errorf("load confirmed ad image signatures: %w", err)
 	}
 	archiveResult, err := writeCBZWithAdFilterBeforeInstall(ctx, client, output, pages, adSignatures, func(archiveHash string, removed []model.AdImageRemovedPage) error {
-		return s.appendRemovedAdPageRecords(output, archiveHash, removed)
+		return s.appendRemovedAdPageRecords(ctx, output, archiveHash, removed)
 	}, func(done, total int) {
 		progress.PagesDone = done
 		progress.PagesTotal = total

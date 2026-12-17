@@ -1,0 +1,952 @@
+package main
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/model"
+	"github.com/kokizzu/hakuneko-modern/presentation"
+)
+
+const cleanupPlanVersion = 1
+
+type inventoryPlanDocument struct {
+	Version                  int                 `json:"version"`
+	Root                     string              `json:"root"`
+	Complete                 bool                `json:"complete"`
+	ConfirmedAdCatalogSHA256 string              `json:"confirmedAdCatalogSha256"`
+	ExactConfirmedMatches    []inventoryMatchDoc `json:"exactConfirmedMatches"`
+}
+
+type inventoryMatchDoc struct {
+	ArchivePath        string `json:"archivePath"`
+	ArchiveSize        int64  `json:"archiveSize"`
+	ArchiveModTimeNS   int64  `json:"archiveModTimeNs"`
+	EntryIndex         int    `json:"entryIndex"`
+	EntryName          string `json:"entryName"`
+	EntryCRC32         uint32 `json:"entryCrc32"`
+	EntrySize          int64  `json:"entrySize"`
+	SHA256             string `json:"sha256"`
+	ConfirmedAdSHA256  string `json:"confirmedAdSha256"`
+	ConfirmedAdCopy    string `json:"confirmedAdCopy"`
+	ConfirmedAdSummary string `json:"confirmedAdSummary"`
+}
+
+type cleanupPlan struct {
+	Version                  int               `json:"version"`
+	Root                     string            `json:"root"`
+	InventoryPath            string            `json:"inventoryPath"`
+	InventorySHA256          string            `json:"inventorySha256"`
+	ConfirmedAdCatalogSHA256 string            `json:"confirmedAdCatalogSha256"`
+	GeneratedAt              time.Time         `json:"generatedAt"`
+	ReviewedAt               time.Time         `json:"reviewedAt,omitempty"`
+	CompletedAt              time.Time         `json:"completedAt,omitempty"`
+	Items                    []archivePlanItem `json:"items"`
+}
+
+type restoreManifestDocument struct {
+	FormatVersion int                         `json:"formatVersion"`
+	KnownAds      []model.AdImageRestoreKnown `json:"knownAds"`
+	RemovedPages  []model.AdImageRemovedPage  `json:"removedPages"`
+}
+
+type adFingerprintRow struct {
+	SHA256         string `json:"sha256"`
+	ByteSize       int64  `json:"byteSize"`
+	PerceptualAlgo string `json:"perceptualAlgorithm"`
+	PerceptualHash string `json:"perceptualHash"`
+	CopyPath       string `json:"copyPath"`
+}
+
+func main() {
+	mode := flag.String("mode", "", "plan, review, apply, verify, or restore")
+	databasePath := flag.String("database", "", "existing HakuNeko library SQLite database")
+	root := flag.String("root", "", "mounted manga archive root")
+	inventoryPath := flag.String("inventory", "", "completed inventory plan JSON")
+	planPath := flag.String("plan", "", "durable ad-removal plan JSON")
+	archive := flag.String("archive", "", "archive path to restore from the ad restore manifest")
+	restoreAll := flag.Bool("all", false, "restore every currently unrestored archive in the manifest")
+	flag.Parse()
+
+	if strings.TrimSpace(*mode) == "" || strings.TrimSpace(*databasePath) == "" || strings.TrimSpace(*root) == "" {
+		fatal("--mode, --database, and --root are required")
+	}
+	if (*mode == "plan" || *mode == "review" || *mode == "apply") && (strings.TrimSpace(*inventoryPath) == "" || strings.TrimSpace(*planPath) == "") {
+		fatal("--inventory and --plan are required for plan, review, and apply")
+	}
+	if *mode == "verify" && strings.TrimSpace(*planPath) == "" {
+		fatal("--plan is required for verify")
+	}
+	ctx := context.Background()
+	store, err := model.OpenExisting(*databasePath)
+	if err != nil {
+		fatal("open existing library database without migrations: %v", err)
+	}
+	defer store.Close()
+
+	switch *mode {
+	case "plan":
+		plan, err := createCleanupPlan(ctx, store, *root, *inventoryPath)
+		if err != nil {
+			fatal("create ad-removal plan: %v", err)
+		}
+		if err := writeCleanupPlan(*planPath, plan); err != nil {
+			fatal("write ad-removal plan: %v", err)
+		}
+		fmt.Printf("planned %d exact confirmed ad entries in %d archives; %d linked chapter rows; no archive changed\n", countPlanEntries(plan), len(plan.Items), countChapterRefs(plan))
+	case "review":
+		plan, err := readCleanupPlan(*planPath)
+		if err != nil {
+			fatal("read ad-removal plan: %v", err)
+		}
+		if err := reviewCleanupPlan(ctx, store, *root, *inventoryPath, &plan); err != nil {
+			fatal("review ad-removal plan: %v", err)
+		}
+		plan.ReviewedAt = time.Now().UTC()
+		if err := writeCleanupPlan(*planPath, plan); err != nil {
+			fatal("save reviewed ad-removal plan: %v", err)
+		}
+		fmt.Printf("reviewed %d exact ad entries in %d archives; %d linked chapter rows; no archive changed\n", countPlanEntries(plan), len(plan.Items), countChapterRefs(plan))
+	case "apply":
+		plan, err := readCleanupPlan(*planPath)
+		if err != nil {
+			fatal("read ad-removal plan: %v", err)
+		}
+		if err := applyCleanupPlan(ctx, store, *databasePath, *root, *inventoryPath, *planPath, &plan); err != nil {
+			fatal("apply ad-removal plan: %v", err)
+		}
+		fmt.Printf("applied ad-page cleanup to %d archives; removed %d exact ad entries; retained chapter rows updated=%d\n", countAppliedArchives(plan), countPlanEntries(plan), countChapterRefs(plan))
+	case "verify":
+		summary, err := verifyCleanupResults(ctx, store, *root, *planPath)
+		if err != nil {
+			fatal("verify ad-page cleanup: %v", err)
+		}
+		fmt.Printf("verified %d cleaned archives, %d preserved restore images, and %d downloaded chapter rows; reading state was not inspected or changed\n", summary.Archives, summary.RestoreImages, summary.ChapterRows)
+	case "restore":
+		if err := restoreRemovedAds(ctx, store, *databasePath, *root, *archive, *restoreAll); err != nil {
+			fatal("restore ad pages: %v", err)
+		}
+	default:
+		fatal("unsupported mode %q", *mode)
+	}
+}
+
+func createCleanupPlan(ctx context.Context, store *model.Store, root, inventoryPath string) (cleanupPlan, error) {
+	rootPath, err := canonicalDirectory(root)
+	if err != nil {
+		return cleanupPlan{}, fmt.Errorf("resolve download root: %w", err)
+	}
+	inventoryBytes, err := os.ReadFile(inventoryPath)
+	if err != nil {
+		return cleanupPlan{}, fmt.Errorf("read inventory plan: %w", err)
+	}
+	var inventory inventoryPlanDocument
+	if err := json.Unmarshal(inventoryBytes, &inventory); err != nil {
+		return cleanupPlan{}, fmt.Errorf("decode inventory plan: %w", err)
+	}
+	if inventory.Version != 1 || !inventory.Complete {
+		return cleanupPlan{}, errors.New("ad-removal requires a completed inventory plan version 1")
+	}
+	inventoryRoot, err := canonicalDirectory(inventory.Root)
+	if err != nil || inventoryRoot != rootPath {
+		return cleanupPlan{}, errors.New("inventory root does not match the requested download root")
+	}
+	ads, fingerprint, err := loadConfirmedAds(ctx, store, rootPath)
+	if err != nil {
+		return cleanupPlan{}, err
+	}
+	if fingerprint != inventory.ConfirmedAdCatalogSHA256 {
+		return cleanupPlan{}, errors.New("confirmed-ad catalog changed since inventory scan; rescan before planning removals")
+	}
+	if len(inventory.ExactConfirmedMatches) == 0 {
+		return cleanupPlan{}, errors.New("completed inventory contains no exact confirmed ad matches")
+	}
+	adsByHash := make(map[string]model.AdImageSignature, len(ads))
+	for _, ad := range ads {
+		adsByHash[ad.SHA256] = ad
+	}
+	chapterRefs, err := chapterReferencesByArchive(ctx, store, rootPath)
+	if err != nil {
+		return cleanupPlan{}, fmt.Errorf("map archive records to database rows: %w", err)
+	}
+	itemsByPath := make(map[string]*archivePlanItem)
+	for index, occurrence := range inventory.ExactConfirmedMatches {
+		ad, found := adsByHash[strings.ToLower(occurrence.ConfirmedAdSHA256)]
+		if !found || occurrence.ConfirmedAdCopy != ad.CopyPath || occurrence.SHA256 != ad.SHA256 {
+			return cleanupPlan{}, fmt.Errorf("inventory match %d does not map to the current confirmed-ad catalog", index+1)
+		}
+		archivePath, info, err := safeArchivePath(rootPath, occurrence.ArchivePath)
+		if err != nil {
+			return cleanupPlan{}, fmt.Errorf("inventory match %d archive: %w", index+1, err)
+		}
+		if occurrence.ArchiveSize != info.Size() || occurrence.ArchiveModTimeNS != info.ModTime().UnixNano() {
+			return cleanupPlan{}, fmt.Errorf("inventory match %d archive changed since scan: %s", index+1, archivePath)
+		}
+		item := itemsByPath[archivePath]
+		if item == nil {
+			archiveHash, err := fileSHA256(archivePath)
+			if err != nil {
+				return cleanupPlan{}, fmt.Errorf("hash %s: %w", archivePath, err)
+			}
+			beforePages, err := domain.CountCBZPages(archivePath)
+			if err != nil {
+				return cleanupPlan{}, fmt.Errorf("count pages in %s: %w", archivePath, err)
+			}
+			item = &archivePlanItem{
+				ArchivePath: archivePath, ArchiveSHA256: archiveHash, ArchiveBytes: info.Size(), ArchiveModTimeNS: info.ModTime().UnixNano(),
+				BeforePageCount: beforePages, State: "pending", DatabaseRefs: chapterRefs[archivePath], Matches: []removalEntry{},
+			}
+			itemsByPath[archivePath] = item
+		}
+		item.Matches = append(item.Matches, removalEntry{
+			Index: occurrence.EntryIndex, Name: occurrence.EntryName, CRC32: occurrence.EntryCRC32,
+			Size: occurrence.EntrySize, SHA256: occurrence.SHA256, CopyPath: ad.CopyPath,
+		})
+	}
+	items := make([]archivePlanItem, 0, len(itemsByPath))
+	for archivePath, item := range itemsByPath {
+		if item.BeforePageCount-len(item.Matches) < 1 {
+			return cleanupPlan{}, fmt.Errorf("refuse to leave no image pages in %s", archivePath)
+		}
+		if err := populateArchiveEntryMetadata(rootPath, item); err != nil {
+			return cleanupPlan{}, fmt.Errorf("validate exact ad matches in %s: %w", archivePath, err)
+		}
+		item.AfterPageCount = item.BeforePageCount - len(item.Matches)
+		items = append(items, *item)
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].ArchivePath < items[j].ArchivePath })
+	if err := refuseExistingUnrestoredRemovalRecords(rootPath, items); err != nil {
+		return cleanupPlan{}, err
+	}
+	absoluteInventory, err := filepath.Abs(inventoryPath)
+	if err != nil {
+		return cleanupPlan{}, err
+	}
+	return cleanupPlan{
+		Version: cleanupPlanVersion, Root: rootPath, InventoryPath: absoluteInventory,
+		InventorySHA256: bytesSHA256(inventoryBytes), ConfirmedAdCatalogSHA256: fingerprint,
+		GeneratedAt: time.Now().UTC(), Items: items,
+	}, nil
+}
+
+func reviewCleanupPlan(ctx context.Context, store *model.Store, root, inventoryPath string, plan *cleanupPlan) error {
+	if plan == nil || plan.Version != cleanupPlanVersion || len(plan.Items) == 0 {
+		return errors.New("cleanup plan has an unsupported version or no archive items")
+	}
+	rootPath, err := canonicalDirectory(root)
+	if err != nil || rootPath != plan.Root {
+		return errors.New("requested download root does not match the cleanup plan")
+	}
+	inventoryBytes, err := os.ReadFile(inventoryPath)
+	if err != nil {
+		return fmt.Errorf("read inventory plan: %w", err)
+	}
+	if bytesSHA256(inventoryBytes) != plan.InventorySHA256 {
+		return errors.New("inventory plan changed after cleanup planning")
+	}
+	ads, fingerprint, err := loadConfirmedAds(ctx, store, rootPath)
+	if err != nil {
+		return err
+	}
+	if fingerprint != plan.ConfirmedAdCatalogSHA256 {
+		return errors.New("confirmed-ad catalog changed after cleanup planning")
+	}
+	if err := refuseExistingUnrestoredRemovalRecords(rootPath, plan.Items); err != nil {
+		return err
+	}
+	adsByHash := make(map[string]model.AdImageSignature, len(ads))
+	for _, ad := range ads {
+		adsByHash[ad.SHA256] = ad
+	}
+	for index := range plan.Items {
+		item := &plan.Items[index]
+		if item.State != "pending" || item.AfterArchiveSHA256 != "" {
+			return fmt.Errorf("item %d is no longer a fresh pending plan", index+1)
+		}
+		if err := validateArchivePlanItem(rootPath, *item, adsByHash); err != nil {
+			return fmt.Errorf("item %d %s: %w", index+1, item.ArchivePath, err)
+		}
+	}
+	return nil
+}
+
+func applyCleanupPlan(ctx context.Context, store *model.Store, databasePath, root, inventoryPath, planPath string, plan *cleanupPlan) error {
+	if plan == nil || plan.Version != cleanupPlanVersion || plan.ReviewedAt.IsZero() {
+		return errors.New("apply requires a reviewed cleanup plan")
+	}
+	rootPath, err := canonicalDirectory(root)
+	if err != nil || rootPath != plan.Root {
+		return errors.New("requested download root does not match the reviewed plan")
+	}
+	inventoryBytes, err := os.ReadFile(inventoryPath)
+	if err != nil {
+		return fmt.Errorf("read inventory plan: %w", err)
+	}
+	if bytesSHA256(inventoryBytes) != plan.InventorySHA256 {
+		return errors.New("inventory plan changed after review")
+	}
+	ads, fingerprint, err := loadConfirmedAds(ctx, store, rootPath)
+	if err != nil {
+		return err
+	}
+	if fingerprint != plan.ConfirmedAdCatalogSHA256 {
+		return errors.New("confirmed-ad catalog changed after review")
+	}
+	adsByHash := make(map[string]model.AdImageSignature, len(ads))
+	for _, ad := range ads {
+		adsByHash[ad.SHA256] = ad
+	}
+	for index := range plan.Items {
+		item := &plan.Items[index]
+		if item.State == "applied" {
+			continue
+		}
+		relative, _ := filepath.Rel(rootPath, item.ArchivePath)
+		started := time.Now()
+		fmt.Printf("applying ad cleanup %d/%d: %s (%d to %d pages)\n", index+1, len(plan.Items), filepath.ToSlash(relative), item.BeforePageCount, item.AfterPageCount)
+		if err := applyCleanupArchive(ctx, store, databasePath, rootPath, planPath, plan, item, adsByHash); err != nil {
+			return fmt.Errorf("archive %d/%d %s: %w", index+1, len(plan.Items), item.ArchivePath, err)
+		}
+		fmt.Printf("applied ad cleanup %d/%d: %s in %s\n", index+1, len(plan.Items), filepath.ToSlash(relative), time.Since(started).Round(time.Second))
+	}
+	plan.CompletedAt = time.Now().UTC()
+	return writeCleanupPlan(planPath, *plan)
+}
+
+func applyCleanupArchive(ctx context.Context, store *model.Store, databasePath, root, planPath string, plan *cleanupPlan, item *archivePlanItem, adsByHash map[string]model.AdImageSignature) error {
+	if err := validateArchivePlanItem(root, *item, adsByHash); err != nil {
+		currentHash, hashErr := fileSHA256(item.ArchivePath)
+		if hashErr == nil && item.AfterArchiveSHA256 != "" && currentHash == item.AfterArchiveSHA256 {
+			return finishAppliedArchive(ctx, store, databasePath, planPath, plan, item)
+		}
+		return err
+	}
+	currentHash, err := fileSHA256(item.ArchivePath)
+	if err != nil {
+		return err
+	}
+	if item.AfterArchiveSHA256 != "" && currentHash == item.AfterArchiveSHA256 {
+		return finishAppliedArchive(ctx, store, databasePath, planPath, plan, item)
+	}
+	if currentHash != item.ArchiveSHA256 {
+		return errors.New("archive hash no longer matches the reviewed plan")
+	}
+	result, err := stagedOrRewriteArchive(root, item)
+	if err != nil {
+		return err
+	}
+	item.AfterArchiveSHA256 = result.ArchiveSHA256
+	item.AfterArchiveBytes = result.ArchiveBytes
+	item.StagedPath = result.TempPath
+	if err := writeCleanupPlan(planPath, *plan); err != nil {
+		return fmt.Errorf("checkpoint staged archive: %w", err)
+	}
+	records := removalRecords(root, *item, result)
+	if err := domain.AppendAdImageRestoreRecords(ctx, store, root, item.ArchivePath, result.ArchiveSHA256, records); err != nil {
+		return fmt.Errorf("write hash-bound restore manifest: %w", err)
+	}
+	currentHash, err = fileSHA256(item.ArchivePath)
+	if err != nil || currentHash != item.ArchiveSHA256 {
+		return errors.New("source archive changed immediately before atomic replacement")
+	}
+	if err := os.Rename(result.TempPath, item.ArchivePath); err != nil {
+		return fmt.Errorf("atomically replace archive: %w", err)
+	}
+	item.StagedPath = ""
+	if err := writeCleanupPlan(planPath, *plan); err != nil {
+		return fmt.Errorf("checkpoint replaced archive: %w", err)
+	}
+	return finishAppliedArchive(ctx, store, databasePath, planPath, plan, item)
+}
+
+func finishAppliedArchive(ctx context.Context, store *model.Store, databasePath, planPath string, plan *cleanupPlan, item *archivePlanItem) error {
+	currentHash, err := fileSHA256(item.ArchivePath)
+	if err != nil {
+		return err
+	}
+	if item.AfterArchiveSHA256 == "" || currentHash != item.AfterArchiveSHA256 {
+		return errors.New("archive does not match the staged post-cleanup hash")
+	}
+	pageCount, err := domain.CountCBZPages(item.ArchivePath)
+	if err != nil || pageCount != item.AfterPageCount {
+		return fmt.Errorf("post-cleanup page count verification failed: got %d, expected %d (%v)", pageCount, item.AfterPageCount, err)
+	}
+	info, err := os.Stat(item.ArchivePath)
+	if err != nil || info.Size() != item.AfterArchiveBytes {
+		return fmt.Errorf("post-cleanup size verification failed: %v", err)
+	}
+	if len(item.DatabaseRefs) > 0 {
+		updates := make([]model.DownloadedChapterArchiveStats, 0, len(item.DatabaseRefs))
+		for _, ref := range item.DatabaseRefs {
+			updates = append(updates, model.DownloadedChapterArchiveStats{
+				Connector: ref.Connector, MangaID: ref.MangaID, TitleKey: ref.TitleKey,
+				Path: ref.Path, PageCount: pageCount, FileSizeBytes: info.Size(),
+			})
+		}
+		updateErr := store.UpdateDownloadedChapterArchiveStats(ctx, updates)
+		if updateErr != nil && !errors.Is(updateErr, sql.ErrNoRows) {
+			return fmt.Errorf("update downloaded chapter page counts and sizes: %w", updateErr)
+		}
+		if errors.Is(updateErr, sql.ErrNoRows) {
+			item.DatabaseUpdateNote = "database row disappeared after review; no reading state was changed"
+		} else {
+			for _, ref := range item.DatabaseRefs {
+				if err := presentation.InvalidateMangaCoverCache(databasePath, ref.Connector, ref.MangaID); err != nil {
+					return fmt.Errorf("invalidate cached manga cover %s/%s: %w", ref.Connector, ref.MangaID, err)
+				}
+			}
+		}
+	}
+	item.State = "applied"
+	item.StagedPath = ""
+	return writeCleanupPlan(planPath, *plan)
+}
+
+type cleanupVerificationSummary struct {
+	Archives      int
+	RestoreImages int
+	ChapterRows   int
+}
+
+func verifyCleanupResults(ctx context.Context, store *model.Store, root, planPath string) (cleanupVerificationSummary, error) {
+	var summary cleanupVerificationSummary
+	rootPath, err := canonicalDirectory(root)
+	if err != nil {
+		return summary, fmt.Errorf("resolve download root: %w", err)
+	}
+	plan, err := readCleanupPlan(planPath)
+	if err != nil {
+		return summary, fmt.Errorf("read cleanup plan: %w", err)
+	}
+	planRoot, err := canonicalDirectory(plan.Root)
+	if err != nil || planRoot != rootPath {
+		return summary, errors.New("cleanup plan root does not match the requested download root")
+	}
+	if plan.CompletedAt.IsZero() || len(plan.Items) == 0 {
+		return summary, errors.New("cleanup plan is incomplete or empty")
+	}
+
+	manifestPath := filepath.Join(rootPath, "_ads", "restore-manifest.json")
+	manifestBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return summary, fmt.Errorf("read restore manifest: %w", err)
+	}
+	var manifest model.AdImageRestoreManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		return summary, fmt.Errorf("decode restore manifest: %w", err)
+	}
+	if manifest.FormatVersion != 1 {
+		return summary, fmt.Errorf("unsupported restore manifest version %d", manifest.FormatVersion)
+	}
+	recordsByArchive := make(map[string][]model.AdImageRemovedPage)
+	for _, record := range manifest.RemovedPages {
+		recordsByArchive[filepath.ToSlash(filepath.Clean(filepath.FromSlash(record.ArchivePath)))] = append(recordsByArchive[filepath.ToSlash(filepath.Clean(filepath.FromSlash(record.ArchivePath)))], record)
+	}
+
+	downloadedFiles, err := store.ListDownloadedChapterFiles(ctx)
+	if err != nil {
+		return summary, fmt.Errorf("read downloaded chapter archive metadata: %w", err)
+	}
+	downloadedByArchive := make(map[string]model.DownloadedChapterFile, len(downloadedFiles))
+	for _, downloaded := range downloadedFiles {
+		downloadedByArchive[downloadedChapterArchiveKey(downloaded.Connector, downloaded.MangaID, downloaded.TitleKey, downloaded.Path)] = downloaded
+	}
+
+	for itemIndex, item := range plan.Items {
+		if item.State != "applied" {
+			return summary, fmt.Errorf("archive %d/%d is %q, not applied", itemIndex+1, len(plan.Items), item.State)
+		}
+		if err := verifyAppliedArchive(rootPath, item); err != nil {
+			return summary, fmt.Errorf("archive %d/%d %s: %w", itemIndex+1, len(plan.Items), item.ArchivePath, err)
+		}
+		relative, err := filepath.Rel(rootPath, item.ArchivePath)
+		if err != nil {
+			return summary, fmt.Errorf("resolve archive relative path: %w", err)
+		}
+		relative = filepath.ToSlash(relative)
+		archiveRecords := recordsByArchive[relative]
+		matchedRecords := make(map[int]bool, len(item.Matches))
+		for _, match := range item.Matches {
+			recordMatches := 0
+			for _, record := range archiveRecords {
+				if record.EntryIndex != match.Index || record.EntryName != match.Name || record.ImageSHA256 != match.SHA256 {
+					continue
+				}
+				if record.ArchiveAfterSHA256 != item.AfterArchiveSHA256 || !record.RestoredAt.IsZero() {
+					return summary, fmt.Errorf("restore record for %s entry %d does not describe the cleaned archive", relative, match.Index)
+				}
+				if err := verifyRestoreImage(rootPath, record); err != nil {
+					return summary, fmt.Errorf("preserved image for %s entry %d: %w", relative, match.Index, err)
+				}
+				recordMatches++
+			}
+			if recordMatches != 1 || matchedRecords[match.Index] {
+				return summary, fmt.Errorf("expected one unique restore record for %s entry %d; found %d", relative, match.Index, recordMatches)
+			}
+			matchedRecords[match.Index] = true
+			summary.RestoreImages++
+		}
+		if len(matchedRecords) != len(item.Matches) {
+			return summary, fmt.Errorf("restore manifest entries do not match the reviewed entries for %s", relative)
+		}
+
+		if item.DatabaseUpdateNote == "" {
+			for _, reference := range item.DatabaseRefs {
+				key := downloadedChapterArchiveKey(reference.Connector, reference.MangaID, reference.TitleKey, reference.Path)
+				downloaded, found := downloadedByArchive[key]
+				if !found {
+					return summary, fmt.Errorf("downloaded chapter row is missing for %s", reference.Path)
+				}
+				if downloaded.PageCount != item.AfterPageCount || downloaded.FileSizeBytes != item.AfterArchiveBytes {
+					return summary, fmt.Errorf("downloaded chapter stats for %s are %d pages/%d bytes; want %d pages/%d bytes", reference.Path, downloaded.PageCount, downloaded.FileSizeBytes, item.AfterPageCount, item.AfterArchiveBytes)
+				}
+				summary.ChapterRows++
+			}
+		}
+		summary.Archives++
+	}
+	if summary.RestoreImages != countPlanEntries(plan) {
+		return summary, fmt.Errorf("verified %d of %d preserved ad images", summary.RestoreImages, countPlanEntries(plan))
+	}
+	return summary, nil
+}
+
+func verifyAppliedArchive(root string, item archivePlanItem) error {
+	if item.AfterArchiveSHA256 == "" || item.AfterArchiveBytes <= 0 || item.AfterPageCount < 1 || len(item.Matches) == 0 {
+		return errors.New("applied archive verification metadata is incomplete")
+	}
+	archivePath, info, err := safeArchivePath(root, item.ArchivePath)
+	if err != nil {
+		return fmt.Errorf("resolve cleaned archive: %w", err)
+	}
+	if info.Size() != item.AfterArchiveBytes {
+		return fmt.Errorf("archive size is %d bytes; want %d", info.Size(), item.AfterArchiveBytes)
+	}
+	hash, err := fileSHA256(archivePath)
+	if err != nil {
+		return fmt.Errorf("hash cleaned archive: %w", err)
+	}
+	if hash != item.AfterArchiveSHA256 {
+		return errors.New("archive bytes differ from the verified post-cleanup hash")
+	}
+	pages, err := domain.CountCBZPages(archivePath)
+	if err != nil {
+		return fmt.Errorf("count cleaned archive pages: %w", err)
+	}
+	if pages != item.AfterPageCount {
+		return fmt.Errorf("archive has %d pages; want %d", pages, item.AfterPageCount)
+	}
+	opened, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return fmt.Errorf("open cleaned archive: %w", err)
+	}
+	if err := opened.Close(); err != nil {
+		return fmt.Errorf("close cleaned archive: %w", err)
+	}
+	for _, match := range item.Matches {
+		copyPath, err := safeAdCopyPath(root, match.CopyPath)
+		if err != nil {
+			return fmt.Errorf("resolve preserved ad copy: %w", err)
+		}
+		copyInfo, err := os.Lstat(copyPath)
+		if err != nil {
+			return fmt.Errorf("inspect preserved ad copy: %w", err)
+		}
+		if !copyInfo.Mode().IsRegular() || copyInfo.Size() != match.Size {
+			return errors.New("preserved ad copy has unexpected file type or size")
+		}
+		copyHash, err := fileSHA256(copyPath)
+		if err != nil {
+			return fmt.Errorf("hash preserved ad copy: %w", err)
+		}
+		if copyHash != match.SHA256 {
+			return errors.New("preserved ad copy differs from the reviewed image hash")
+		}
+	}
+	return nil
+}
+
+func downloadedChapterArchiveKey(connector, mangaID, titleKey, path string) string {
+	return strings.Join([]string{connector, mangaID, titleKey, path}, "\x00")
+}
+
+func stagedOrRewriteArchive(root string, item *archivePlanItem) (archiveRewriteResult, error) {
+	if item.StagedPath != "" {
+		stagedPath := filepath.Clean(item.StagedPath)
+		if filepath.Dir(stagedPath) != filepath.Dir(item.ArchivePath) || !strings.HasPrefix(filepath.Base(stagedPath), ".hakuneko-ad-cleanup-") || !strings.HasSuffix(stagedPath, ".tmp") {
+			return archiveRewriteResult{}, errors.New("checkpointed staged path is outside the archive directory or has an unexpected name")
+		}
+		info, err := os.Lstat(stagedPath)
+		if err == nil {
+			if !info.Mode().IsRegular() || item.AfterArchiveSHA256 == "" || info.Size() != item.AfterArchiveBytes {
+				return archiveRewriteResult{}, errors.New("checkpointed staged archive is not a verified regular file")
+			}
+			hash, err := fileSHA256(stagedPath)
+			if err != nil || hash != item.AfterArchiveSHA256 {
+				return archiveRewriteResult{}, errors.New("checkpointed staged archive hash changed")
+			}
+			pages, err := domain.CountCBZPages(stagedPath)
+			if err != nil || pages != item.AfterPageCount {
+				return archiveRewriteResult{}, errors.New("checkpointed staged archive page count changed")
+			}
+			stageInfo, _ := os.Stat(stagedPath)
+			return archiveRewriteResult{TempPath: stagedPath, ArchiveSHA256: hash, ArchiveBytes: stageInfo.Size(), PageCount: pages, RemovedCount: len(item.Matches), RemovedEntries: item.Matches}, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return archiveRewriteResult{}, fmt.Errorf("inspect checkpointed staged archive: %w", err)
+		}
+	}
+	result, err := rewriteArchiveWithoutAds(root, *item)
+	if err != nil {
+		return result, err
+	}
+	if item.AfterArchiveSHA256 != "" && result.ArchiveSHA256 != item.AfterArchiveSHA256 {
+		_ = os.Remove(result.TempPath)
+		return archiveRewriteResult{}, errors.New("re-created staged archive differs from the checkpointed post-cleanup hash")
+	}
+	return result, nil
+}
+
+func validateArchivePlanItem(root string, item archivePlanItem, adsByHash map[string]model.AdImageSignature) error {
+	archivePath, info, err := safeArchivePath(root, item.ArchivePath)
+	if err != nil {
+		return err
+	}
+	if archivePath != item.ArchivePath {
+		return errors.New("archive path is not canonical")
+	}
+	hash, err := fileSHA256(archivePath)
+	if err != nil {
+		return err
+	}
+	if hash != item.ArchiveSHA256 {
+		return errors.New("archive hash differs from the reviewed source hash")
+	}
+	if (item.ArchiveBytes > 0 && info.Size() != item.ArchiveBytes) || (item.ArchiveModTimeNS != 0 && info.ModTime().UnixNano() != item.ArchiveModTimeNS) {
+		return errors.New("archive size or modification time differs from the reviewed plan")
+	}
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	seen := make(map[int]struct{}, len(item.Matches))
+	for _, match := range item.Matches {
+		if _, duplicate := seen[match.Index]; duplicate {
+			return fmt.Errorf("entry index %d is duplicated", match.Index)
+		}
+		seen[match.Index] = struct{}{}
+		if match.Index < 0 || match.Index >= len(archive.File) {
+			return fmt.Errorf("entry index %d is outside archive", match.Index)
+		}
+		entry := archive.File[match.Index]
+		if entry.Name != match.Name || entry.CRC32 != match.CRC32 || int64(entry.UncompressedSize64) != match.Size {
+			return fmt.Errorf("entry %d metadata differs from the reviewed plan", match.Index)
+		}
+		ad, ok := adsByHash[match.SHA256]
+		if !ok || ad.CopyPath != match.CopyPath || ad.ByteSize != match.Size {
+			return fmt.Errorf("entry %d does not map to a current confirmed-ad signature", match.Index)
+		}
+		if err := verifyPlannedAdEntry(root, entry, match); err != nil {
+			return fmt.Errorf("entry %d: %w", match.Index, err)
+		}
+	}
+	pages, err := domain.CountCBZPages(archivePath)
+	if err != nil {
+		return fmt.Errorf("count archive pages: %w", err)
+	}
+	if pages != item.BeforePageCount || pages-len(item.Matches) != item.AfterPageCount || item.AfterPageCount < 1 {
+		return fmt.Errorf("page count changed or removal would leave no pages: before=%d current=%d removed=%d after=%d", item.BeforePageCount, pages, len(item.Matches), item.AfterPageCount)
+	}
+	return nil
+}
+
+func populateArchiveEntryMetadata(root string, item *archivePlanItem) error {
+	archive, err := zip.OpenReader(item.ArchivePath)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	seen := make(map[int]struct{}, len(item.Matches))
+	for index := range item.Matches {
+		match := &item.Matches[index]
+		if _, duplicate := seen[match.Index]; duplicate || match.Index < 0 || match.Index >= len(archive.File) {
+			return fmt.Errorf("invalid or duplicate entry index %d", match.Index)
+		}
+		seen[match.Index] = struct{}{}
+		entry := archive.File[match.Index]
+		if entry.Name != match.Name || entry.CRC32 != match.CRC32 || int64(entry.UncompressedSize64) != match.Size {
+			return fmt.Errorf("entry %d metadata differs from inventory", match.Index)
+		}
+		if err := verifyPlannedAdEntry(root, entry, *match); err != nil {
+			return err
+		}
+		match.Metadata = metadataFromZipHeader(entry.FileHeader)
+	}
+	return nil
+}
+
+func metadataFromZipHeader(header zip.FileHeader) entryMetadata {
+	modifiedUnix := int64(0)
+	if !header.Modified.IsZero() {
+		modifiedUnix = header.Modified.Unix()
+	}
+	return entryMetadata{
+		Method: header.Method, ModifiedUnix: modifiedUnix, ModifiedDate: header.ModifiedDate, ModifiedTime: header.ModifiedTime,
+		Comment: header.Comment, Extra: append([]byte(nil), header.Extra...), NonUTF8: header.NonUTF8,
+		CreatorVersion: header.CreatorVersion, ReaderVersion: header.ReaderVersion, Flags: header.Flags, ExternalAttrs: header.ExternalAttrs,
+	}
+}
+
+func removalRecords(root string, item archivePlanItem, result archiveRewriteResult) []model.AdImageRemovedPage {
+	relative, _ := filepath.Rel(root, item.ArchivePath)
+	records := make([]model.AdImageRemovedPage, 0, len(result.RemovedEntries))
+	for _, entry := range result.RemovedEntries {
+		modified := time.Time{}
+		if entry.Metadata.ModifiedUnix != 0 {
+			modified = time.Unix(entry.Metadata.ModifiedUnix, 0).UTC()
+		}
+		records = append(records, model.AdImageRemovedPage{
+			ArchivePath: filepath.ToSlash(relative), ArchiveSHA256: item.ArchiveSHA256, ArchiveAfterSHA256: result.ArchiveSHA256,
+			EntryName: entry.Name, EntryIndex: entry.Index, EntryCRC32: entry.CRC32,
+			EntryMetadata: model.AdImageEntryMetadata{
+				Method: entry.Metadata.Method, Modified: modified,
+				ModifiedDate: entry.Metadata.ModifiedDate, ModifiedTime: entry.Metadata.ModifiedTime,
+				Comment: entry.Metadata.Comment, Extra: entry.Metadata.Extra, NonUTF8: entry.Metadata.NonUTF8,
+				CreatorVersion: entry.Metadata.CreatorVersion, ReaderVersion: entry.Metadata.ReaderVersion,
+				Flags: entry.Metadata.Flags, ExternalAttrs: entry.Metadata.ExternalAttrs,
+			},
+			ImageSHA256: entry.SHA256, CopyPath: entry.CopyPath, RemovedAt: time.Now().UTC(),
+		})
+	}
+	return records
+}
+
+func loadConfirmedAds(ctx context.Context, store *model.Store, root string) ([]model.AdImageSignature, string, error) {
+	ads, err := store.ListAdImageSignatures(ctx, "confirmed-ad")
+	if err != nil {
+		return nil, "", err
+	}
+	for _, ad := range ads {
+		if filepath.Base(ad.CopyPath) != ad.CopyPath || ad.CopyPath == "." || ad.CopyPath == "" {
+			return nil, "", fmt.Errorf("confirmed ad %s has an unsafe copy path", ad.SHA256)
+		}
+		copyPath, err := safeAdCopyPath(root, ad.CopyPath)
+		if err != nil {
+			return nil, "", fmt.Errorf("confirmed ad %s: %w", ad.SHA256, err)
+		}
+		info, err := os.Lstat(copyPath)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != ad.ByteSize {
+			return nil, "", fmt.Errorf("confirmed ad %s copy is unavailable or has the wrong size: %v", ad.SHA256, err)
+		}
+		hash, err := fileSHA256(copyPath)
+		if err != nil || hash != ad.SHA256 {
+			return nil, "", fmt.Errorf("confirmed ad %s preserved copy hash mismatch: %v", ad.SHA256, err)
+		}
+	}
+	return ads, adCatalogFingerprint(ads), nil
+}
+
+func adCatalogFingerprint(ads []model.AdImageSignature) string {
+	rows := make([]adFingerprintRow, 0, len(ads))
+	for _, ad := range ads {
+		rows = append(rows, adFingerprintRow{SHA256: ad.SHA256, ByteSize: ad.ByteSize, PerceptualAlgo: ad.PerceptualAlgo, PerceptualHash: ad.PerceptualHash, CopyPath: ad.CopyPath})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].SHA256 < rows[j].SHA256 })
+	encoded, _ := json.Marshal(rows)
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
+func chapterReferencesByArchive(ctx context.Context, store *model.Store, root string) (map[string][]chapterReference, error) {
+	files, err := store.ListDownloadedChapterFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := make(map[string][]chapterReference)
+	seen := make(map[string]struct{})
+	for _, file := range files {
+		path := file.Path
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(root, path)
+		}
+		path = filepath.Clean(path)
+		key := path + "\x00" + file.Connector + "\x00" + file.MangaID + "\x00" + file.TitleKey
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		result[path] = append(result[path], chapterReference{Connector: file.Connector, MangaID: file.MangaID, TitleKey: file.TitleKey, Path: file.Path})
+	}
+	return result, nil
+}
+
+func refuseExistingUnrestoredRemovalRecords(root string, items []archivePlanItem) error {
+	manifestPath := filepath.Join(root, "_ads", "restore-manifest.json")
+	info, err := os.Lstat(manifestPath)
+	if err != nil {
+		return fmt.Errorf("inspect ad restore manifest: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("ad restore manifest is not a regular file")
+	}
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return err
+	}
+	var manifest restoreManifestDocument
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return fmt.Errorf("decode ad restore manifest: %w", err)
+	}
+	if manifest.FormatVersion != 1 {
+		return fmt.Errorf("unsupported restore manifest version %d", manifest.FormatVersion)
+	}
+	targets := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		relative, err := filepath.Rel(root, item.ArchivePath)
+		if err != nil {
+			return err
+		}
+		targets[filepath.ToSlash(relative)] = struct{}{}
+	}
+	for _, record := range manifest.RemovedPages {
+		if _, targeted := targets[filepath.ToSlash(filepath.Clean(filepath.FromSlash(record.ArchivePath)))]; targeted && record.RestoredAt.IsZero() {
+			return fmt.Errorf("archive already has an unrestored ad-removal record: %s", record.ArchivePath)
+		}
+	}
+	return nil
+}
+
+func safeArchivePath(root, path string) (string, os.FileInfo, error) {
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return "", nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return "", nil, err
+	}
+	if filepath.Clean(resolved) != filepath.Clean(absPath) {
+		return "", nil, errors.New("archive path traverses a symbolic link")
+	}
+	relative, err := filepath.Rel(root, resolved)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) || filepath.IsAbs(relative) {
+		return "", nil, errors.New("archive path is outside the manga download root")
+	}
+	info, err := os.Lstat(resolved)
+	if err != nil {
+		return "", nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, errors.New("archive is not a regular file")
+	}
+	return resolved, info, nil
+}
+
+func canonicalDirectory(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("directory path is required")
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+func readCleanupPlan(path string) (cleanupPlan, error) {
+	var plan cleanupPlan
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return plan, err
+	}
+	if err := json.Unmarshal(data, &plan); err != nil {
+		return plan, err
+	}
+	if plan.Version != cleanupPlanVersion {
+		return plan, fmt.Errorf("unsupported cleanup plan version %d", plan.Version)
+	}
+	return plan, nil
+}
+
+func writeCleanupPlan(path string, plan cleanupPlan) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(plan, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".manga-ad-removal-plan-*.tmp")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer func() { _ = temporary.Close(); _ = os.Remove(temporaryPath) }()
+	if err := temporary.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := temporary.Write(data); err != nil {
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporaryPath, path)
+}
+
+func countPlanEntries(plan cleanupPlan) int {
+	count := 0
+	for _, item := range plan.Items {
+		count += len(item.Matches)
+	}
+	return count
+}
+
+func countChapterRefs(plan cleanupPlan) int {
+	count := 0
+	for _, item := range plan.Items {
+		count += len(item.DatabaseRefs)
+	}
+	return count
+}
+
+func countAppliedArchives(plan cleanupPlan) int {
+	count := 0
+	for _, item := range plan.Items {
+		if item.State == "applied" {
+			count++
+		}
+	}
+	return count
+}
+
+func bytesSHA256(contents []byte) string {
+	sum := sha256.Sum256(contents)
+	return hex.EncodeToString(sum[:])
+}
+
+func fatal(format string, values ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", values...)
+	os.Exit(1)
+}

@@ -49,15 +49,63 @@ type AdImageRestoreKnown struct {
 }
 
 type AdImageRemovedPage struct {
-	ArchivePath        string    `json:"archivePath"`
-	ArchiveSHA256      string    `json:"archiveSha256"`
-	ArchiveAfterSHA256 string    `json:"archiveAfterSha256"`
-	EntryName          string    `json:"entryName"`
-	EntryIndex         int       `json:"entryIndex"`
-	EntryCRC32         uint32    `json:"entryCrc32"`
-	ImageSHA256        string    `json:"imageSha256"`
-	CopyPath           string    `json:"copyPath"`
-	RemovedAt          time.Time `json:"removedAt"`
+	ArchivePath                 string               `json:"archivePath"`
+	ArchiveSHA256               string               `json:"archiveSha256"`
+	ArchiveAfterSHA256          string               `json:"archiveAfterSha256"`
+	EntryName                   string               `json:"entryName"`
+	EntryIndex                  int                  `json:"entryIndex"`
+	EntryCRC32                  uint32               `json:"entryCrc32"`
+	EntryMetadata               AdImageEntryMetadata `json:"entryMetadata,omitempty"`
+	ImageSHA256                 string               `json:"imageSha256"`
+	CopyPath                    string               `json:"copyPath"`
+	RemovedAt                   time.Time            `json:"removedAt"`
+	RestorePendingArchiveSHA256 string               `json:"restorePendingArchiveSha256,omitempty"`
+	RestorePendingPath          string               `json:"restorePendingPath,omitempty"`
+	RestoredAt                  time.Time            `json:"restoredAt,omitempty"`
+	RestoredArchiveSHA256       string               `json:"restoredArchiveSha256,omitempty"`
+}
+
+type AdImageEntryMetadata struct {
+	Method         uint16    `json:"method,omitempty"`
+	Modified       time.Time `json:"modified,omitempty"`
+	ModifiedDate   uint16    `json:"modifiedDate,omitempty"`
+	ModifiedTime   uint16    `json:"modifiedTime,omitempty"`
+	Comment        string    `json:"comment,omitempty"`
+	Extra          []byte    `json:"extra,omitempty"`
+	NonUTF8        bool      `json:"nonUtf8,omitempty"`
+	CreatorVersion uint16    `json:"creatorVersion,omitempty"`
+	ReaderVersion  uint16    `json:"readerVersion,omitempty"`
+	Flags          uint16    `json:"flags,omitempty"`
+	ExternalAttrs  uint32    `json:"externalAttrs,omitempty"`
+}
+
+// WithAdImageRestoreManifestLock serializes manifest updates across the live
+// service and maintenance commands. The no-op row update acquires SQLite's
+// writer reservation without changing catalog data.
+func (s *Store) WithAdImageRestoreManifestLock(ctx context.Context, update func() error) error {
+	if update == nil {
+		return errors.New("ad restore manifest update callback is required")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE ad_image_signatures SET updated_at=updated_at WHERE sha256=(SELECT sha256 FROM ad_image_signatures WHERE classification='confirmed-ad' ORDER BY sha256 LIMIT 1)`)
+	if err != nil {
+		return fmt.Errorf("acquire ad restore manifest lock: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("verify ad restore manifest lock: %w", err)
+	}
+	if rows == 0 {
+		return errors.New("cannot lock ad restore manifest without a confirmed ad signature")
+	}
+	if err := update(); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) SaveAdImageSignature(ctx context.Context, signature AdImageSignature) error {

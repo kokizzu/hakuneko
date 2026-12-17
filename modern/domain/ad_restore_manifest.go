@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,13 +18,30 @@ import (
 
 const adRestoreManifestVersion = 1
 
-func (s *Scanner) appendRemovedAdPageRecords(archivePath, archiveAfterSHA256 string, removed []model.AdImageRemovedPage) error {
+func (s *Scanner) appendRemovedAdPageRecords(ctx context.Context, archivePath, archiveAfterSHA256 string, removed []model.AdImageRemovedPage) error {
 	if len(removed) == 0 {
 		return nil
 	}
-	root, err := filepath.Abs(s.downloadDir)
+
+	s.adManifestMu.Lock()
+	defer s.adManifestMu.Unlock()
+	return AppendAdImageRestoreRecords(ctx, s.store, s.downloadDir, archivePath, archiveAfterSHA256, removed)
+}
+
+func AppendAdImageRestoreRecords(ctx context.Context, store *model.Store, downloadRoot, archivePath, archiveAfterSHA256 string, removed []model.AdImageRemovedPage) error {
+	if len(removed) == 0 {
+		return nil
+	}
+	if store == nil {
+		return errors.New("library store is required to lock the ad restore manifest")
+	}
+	root, err := filepath.Abs(downloadRoot)
 	if err != nil {
 		return fmt.Errorf("resolve manga download root: %w", err)
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("resolve manga download root symlinks: %w", err)
 	}
 	archivePath, err = filepath.Abs(archivePath)
 	if err != nil {
@@ -33,59 +51,78 @@ func (s *Scanner) appendRemovedAdPageRecords(archivePath, archiveAfterSHA256 str
 	if err != nil || relativeArchivePath == ".." || strings.HasPrefix(relativeArchivePath, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("archive path is outside the manga download root: %s", archivePath)
 	}
-	manifestPath := filepath.Join(root, "_ads", "restore-manifest.json")
-
-	s.adManifestMu.Lock()
-	defer s.adManifestMu.Unlock()
-	info, err := os.Lstat(manifestPath)
-	if err != nil {
-		return fmt.Errorf("inspect ad restore manifest: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("ad restore manifest is not a regular file: %s", manifestPath)
-	}
-	contents, err := os.ReadFile(manifestPath)
-	if err != nil {
-		return fmt.Errorf("read ad restore manifest: %w", err)
-	}
-	var manifest model.AdImageRestoreManifest
-	if err := json.Unmarshal(contents, &manifest); err != nil {
-		return fmt.Errorf("decode ad restore manifest: %w", err)
-	}
-	if manifest.FormatVersion != adRestoreManifestVersion {
-		return fmt.Errorf("unsupported ad restore manifest version %d", manifest.FormatVersion)
-	}
-	if manifest.KnownAds == nil {
-		manifest.KnownAds = []model.AdImageRestoreKnown{}
-	}
-	if manifest.RemovedPages == nil {
-		manifest.RemovedPages = []model.AdImageRemovedPage{}
-	}
 	relativeArchivePath = filepath.ToSlash(relativeArchivePath)
-	for _, record := range removed {
-		if err := verifyAdBackupCopy(root, record); err != nil {
-			return fmt.Errorf("verify preserved ad image copy: %w", err)
-		}
-		record.ArchivePath = relativeArchivePath
-		record.ArchiveAfterSHA256 = archiveAfterSHA256
-		duplicateIndex := -1
-		for index, existing := range manifest.RemovedPages {
-			if existing.ArchivePath == record.ArchivePath && existing.EntryIndex == record.EntryIndex && existing.ImageSHA256 == record.ImageSHA256 {
-				duplicateIndex = index
-				break
+	return UpdateAdImageRestoreManifest(ctx, store, root, func(manifest *model.AdImageRestoreManifest) error {
+		for _, record := range removed {
+			if err := verifyAdBackupCopy(root, record); err != nil {
+				return fmt.Errorf("verify preserved ad image copy: %w", err)
+			}
+			record.ArchivePath = relativeArchivePath
+			record.ArchiveAfterSHA256 = archiveAfterSHA256
+			duplicateIndex := -1
+			for index, existing := range manifest.RemovedPages {
+				if existing.ArchivePath == record.ArchivePath && existing.EntryIndex == record.EntryIndex && existing.ImageSHA256 == record.ImageSHA256 {
+					duplicateIndex = index
+					break
+				}
+			}
+			if duplicateIndex >= 0 {
+				manifest.RemovedPages[duplicateIndex] = record
+			} else {
+				manifest.RemovedPages = append(manifest.RemovedPages, record)
 			}
 		}
-		if duplicateIndex >= 0 {
-			manifest.RemovedPages[duplicateIndex] = record
-		} else {
-			manifest.RemovedPages = append(manifest.RemovedPages, record)
+		return nil
+	})
+}
+
+// UpdateAdImageRestoreManifest applies a small manifest mutation while holding
+// the library's SQLite writer lock, so the live downloader cannot overwrite a
+// concurrent maintenance update.
+func UpdateAdImageRestoreManifest(ctx context.Context, store *model.Store, downloadRoot string, update func(*model.AdImageRestoreManifest) error) error {
+	if store == nil || update == nil {
+		return errors.New("library store and manifest update callback are required")
+	}
+	root, err := filepath.Abs(downloadRoot)
+	if err != nil {
+		return fmt.Errorf("resolve manga download root: %w", err)
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("resolve manga download root symlinks: %w", err)
+	}
+	manifestPath := filepath.Join(root, "_ads", "restore-manifest.json")
+	return store.WithAdImageRestoreManifestLock(ctx, func() error {
+		info, err := os.Lstat(manifestPath)
+		if err != nil {
+			return fmt.Errorf("inspect ad restore manifest: %w", err)
 		}
-	}
-	manifest.UpdatedAt = time.Now().UTC()
-	if err := writeAdRestoreManifest(manifestPath, manifest); err != nil {
-		return err
-	}
-	return nil
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("ad restore manifest is not a regular file: %s", manifestPath)
+		}
+		contents, err := os.ReadFile(manifestPath)
+		if err != nil {
+			return fmt.Errorf("read ad restore manifest: %w", err)
+		}
+		var manifest model.AdImageRestoreManifest
+		if err := json.Unmarshal(contents, &manifest); err != nil {
+			return fmt.Errorf("decode ad restore manifest: %w", err)
+		}
+		if manifest.FormatVersion != adRestoreManifestVersion {
+			return fmt.Errorf("unsupported ad restore manifest version %d", manifest.FormatVersion)
+		}
+		if manifest.KnownAds == nil {
+			manifest.KnownAds = []model.AdImageRestoreKnown{}
+		}
+		if manifest.RemovedPages == nil {
+			manifest.RemovedPages = []model.AdImageRemovedPage{}
+		}
+		if err := update(&manifest); err != nil {
+			return err
+		}
+		manifest.UpdatedAt = time.Now().UTC()
+		return writeAdRestoreManifest(manifestPath, manifest)
+	})
 }
 
 func verifyAdBackupCopy(downloadRoot string, record model.AdImageRemovedPage) error {

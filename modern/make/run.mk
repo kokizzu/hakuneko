@@ -103,6 +103,28 @@ manga-ad-inventory-scan:
 manga-ad-inventory-report:
 	go run ./cmd/manga-ad-inventory --mode report --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)"
 
+MANGA_AD_CLEANUP_PLAN ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/removal-plan.json
+.PHONY: manga-ad-cleanup-plan manga-ad-cleanup-review manga-ad-cleanup-apply manga-ad-cleanup-verify manga-ad-cleanup-restore-one manga-ad-cleanup-restore-all
+manga-ad-cleanup-plan:
+	go run ./cmd/manga-ad-cleanup --mode plan --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --inventory "$(MANGA_AD_INVENTORY_PLAN)" --plan "$(MANGA_AD_CLEANUP_PLAN)"
+
+manga-ad-cleanup-review:
+	go run ./cmd/manga-ad-cleanup --mode review --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --inventory "$(MANGA_AD_INVENTORY_PLAN)" --plan "$(MANGA_AD_CLEANUP_PLAN)"
+
+manga-ad-cleanup-apply:
+	go run ./cmd/manga-ad-cleanup --mode apply --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --inventory "$(MANGA_AD_INVENTORY_PLAN)" --plan "$(MANGA_AD_CLEANUP_PLAN)"
+
+manga-ad-cleanup-verify:
+	go run ./cmd/manga-ad-cleanup --mode verify --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_CLEANUP_PLAN)"
+
+MANGA_AD_RESTORE_ARCHIVE ?=
+manga-ad-cleanup-restore-one:
+	test -n "$(MANGA_AD_RESTORE_ARCHIVE)"
+	go run ./cmd/manga-ad-cleanup --mode restore --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --archive "$(MANGA_AD_RESTORE_ARCHIVE)"
+
+manga-ad-cleanup-restore-all:
+	go run ./cmd/manga-ad-cleanup --mode restore --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --all
+
 CBZ_AUDIT_REPORT ?=
 audit-cbz-image-types:
 	sh ./scripts/audit-cbz-image-types.sh "$(CBZ_AUDIT_REPORT)"

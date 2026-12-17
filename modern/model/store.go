@@ -1517,6 +1517,48 @@ func (s *Store) UpdateDownloadedChapterPageCount(ctx context.Context, connector,
 	return nil
 }
 
+// UpdateDownloadedChapterArchiveStats updates only archive-derived metadata for
+// exact downloaded-file records. It leaves the download timestamp and reading
+// history untouched, and refreshes canonical source summaries in the same
+// transaction.
+func (s *Store) UpdateDownloadedChapterArchiveStats(ctx context.Context, updates []DownloadedChapterArchiveStats) error {
+	if len(updates) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	updatedSources := make(map[string]struct{})
+	for _, update := range updates {
+		if update.Connector == "" || update.MangaID == "" || update.TitleKey == "" || update.Path == "" || update.PageCount < 1 || update.FileSizeBytes < 0 {
+			return errors.New("archive stats require a chapter identity, path, positive page count, and non-negative size")
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE downloaded_chapters SET page_count=?,file_size_bytes=? WHERE connector=? AND manga_id=? AND title_key=? AND download_path=?`,
+			update.PageCount, update.FileSizeBytes, update.Connector, update.MangaID, update.TitleKey, update.Path)
+		if err != nil {
+			return err
+		}
+		rows, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if rows == 0 {
+			return sql.ErrNoRows
+		}
+		updatedSources[update.Connector+"\x00"+update.MangaID] = struct{}{}
+	}
+	for key := range updatedSources {
+		separator := strings.IndexByte(key, 0)
+		connector, mangaID := key[:separator], key[separator+1:]
+		if _, _, err := syncCanonicalTitleSourceTx(ctx, tx, connector, mangaID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 type CachedChapter struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
