@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,7 +8,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,20 +204,29 @@ func ensureImageCopy(path string, contents []byte, expectedSHA256 string) error 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("inspect ad image copy path: %w", err)
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), ".ad-image-copy-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temporary ad image copy: %w", err)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return ensureImageCopy(path, contents, expectedSHA256)
 	}
-	temporary := file.Name()
+	if err != nil {
+		return fmt.Errorf("create ad image copy without overwriting: %w", err)
+	}
+	complete := false
 	defer func() {
 		_ = file.Close()
-		_ = os.Remove(temporary)
+		if !complete {
+			_ = os.Remove(path)
+		}
 	}()
 	if err := file.Chmod(0o644); err != nil {
 		return fmt.Errorf("set ad image copy mode: %w", err)
 	}
-	if _, err := io.Copy(file, bytes.NewReader(contents)); err != nil {
+	written, err := file.Write(contents)
+	if err != nil {
 		return fmt.Errorf("write ad image copy: %w", err)
+	}
+	if written != len(contents) {
+		return fmt.Errorf("write ad image copy: wrote %d of %d bytes", written, len(contents))
 	}
 	if err := file.Sync(); err != nil {
 		return fmt.Errorf("sync ad image copy: %w", err)
@@ -227,15 +234,17 @@ func ensureImageCopy(path string, contents []byte, expectedSHA256 string) error 
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("close ad image copy: %w", err)
 	}
-	if err := os.Link(temporary, path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return ensureImageCopy(path, contents, expectedSHA256)
-		}
-		return fmt.Errorf("install ad image copy without overwriting: %w", err)
+	stored, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("verify ad image copy: %w", err)
+	}
+	if imageSHA256(stored) != expectedSHA256 {
+		return fmt.Errorf("written ad image copy has a different SHA-256: %s", path)
 	}
 	if err := syncDirectory(filepath.Dir(path)); err != nil {
 		return fmt.Errorf("sync ad image copy directory: %w", err)
 	}
+	complete = true
 	return nil
 }
 
