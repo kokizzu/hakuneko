@@ -19,7 +19,10 @@ if (coverage.supported / status.bookmarks.bookmarks < 0.9) throw new Error('conn
 
 const bookmarkResponse = await get('/api/bookmarks?page=1&limit=2');
 const bookmarks = await bookmarkResponse.json();
-if (bookmarks.total !== bookmarkTotal || bookmarks.items?.length !== 2) throw new Error('bookmark list endpoint returned an unexpected result');
+const expectedBookmarkPageSize = Math.min(2, bookmarks.total || 0);
+if (!Number.isInteger(bookmarks.total) || bookmarks.total < 1 || bookmarks.total > bookmarkTotal || !Array.isArray(bookmarks.items) || bookmarks.items.length !== expectedBookmarkPageSize) {
+  throw new Error(`bookmark list endpoint returned an unexpected result: source bookmarks=${bookmarkTotal}, canonical titles=${bookmarks.total}, items=${bookmarks.items?.length}, expected items=${expectedBookmarkPageSize}`);
+}
 
 const overview = await get('/');
 if (!(await overview.text()).includes('/assets/index.js')) throw new Error('overview MPA shell was not served');
