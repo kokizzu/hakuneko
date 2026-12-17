@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"hash/crc32"
 	"io"
 	"os"
@@ -221,6 +222,119 @@ func TestRewriteArchiveWithRestoredAdsInsertsOriginalImageAtRecordedPosition(t *
 	closeErr := reader.Close()
 	if readErr != nil || closeErr != nil || !bytes.Equal(got, ad) {
 		t.Fatalf("restored ad content mismatch: read=%v close=%v", readErr, closeErr)
+	}
+}
+
+func TestRewriteArchiveRestoresSequentialAdRemovalsInOriginalOrder(t *testing.T) {
+	root := t.TempDir()
+	archivePath := filepath.Join(root, "chapter.cbz")
+	firstAd := []byte("first advertisement")
+	secondAd := []byte("second advertisement")
+	page := []byte("manga page")
+	writeCleanupArchive(t, archivePath, []struct {
+		name string
+		data []byte
+	}{{"002.jpg", page}})
+	if err := os.MkdirAll(filepath.Join(root, "_ads"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"first.jpg": firstAd, "second.jpg": secondAd} {
+		if err := os.WriteFile(filepath.Join(root, "_ads", name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finalHash := cleanupFileSHA256(t, archivePath)
+	records := []model.AdImageRemovedPage{
+		{ArchiveAfterSHA256: finalHash, EntryName: "001.jpg", EntryIndex: 0, EntryCRC32: crc32.ChecksumIEEE(firstAd), ImageSHA256: cleanupBytesSHA256(firstAd), CopyPath: "first.jpg"},
+		{ArchiveAfterSHA256: finalHash, EntryName: "ad.jpg", EntryIndex: 1, EntryCRC32: crc32.ChecksumIEEE(secondAd), ImageSHA256: cleanupBytesSHA256(secondAd), CopyPath: "second.jpg"},
+	}
+	result, err := rewriteArchiveWithRestoredAds(root, archivePath, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(result.TempPath) })
+	archive, err := zip.OpenReader(result.TempPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	wantNames := []string{"001.jpg", "ad.jpg", "002.jpg"}
+	if len(archive.File) != len(wantNames) {
+		t.Fatalf("restored entries = %d, want %d", len(archive.File), len(wantNames))
+	}
+	for index, want := range wantNames {
+		if archive.File[index].Name != want {
+			t.Fatalf("restored entry %d = %q, want %q", index, archive.File[index].Name, want)
+		}
+	}
+}
+
+func TestValidateExistingUnrestoredRemovalRecordsAllowsChainedCleanup(t *testing.T) {
+	root := t.TempDir()
+	archivePath := filepath.Join(root, "chapter.cbz")
+	page := []byte("manga page")
+	writeCleanupArchive(t, archivePath, []struct {
+		name string
+		data []byte
+	}{{"0002.jpg", page}})
+	if err := os.MkdirAll(filepath.Join(root, "_ads"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ad := []byte("previously removed ad")
+	if err := os.WriteFile(filepath.Join(root, "_ads", "previous.jpg"), ad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archiveHash := cleanupFileSHA256(t, archivePath)
+	manifest := restoreManifestDocument{
+		FormatVersion: 1,
+		RemovedPages: []model.AdImageRemovedPage{{
+			ArchivePath: "chapter.cbz", ArchiveSHA256: "before-first-removal", ArchiveAfterSHA256: archiveHash,
+			EntryName: "0001.jpg", EntryIndex: 0, ImageSHA256: cleanupBytesSHA256(ad), CopyPath: "previous.jpg",
+		}},
+	}
+	contents, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "_ads", "restore-manifest.json"), contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	item := archivePlanItem{ArchivePath: archivePath, ArchiveSHA256: archiveHash}
+	if err := validateExistingUnrestoredRemovalRecords(root, []archivePlanItem{item}); err != nil {
+		t.Fatalf("valid earlier restore record was rejected: %v", err)
+	}
+}
+
+func TestOriginalEntryIndexAfterPriorAdRemovals(t *testing.T) {
+	tests := []struct {
+		name      string
+		current   int
+		removed   []model.AdImageRemovedPage
+		want      int
+		wantError bool
+	}{
+		{name: "no prior removal", current: 3, want: 3},
+		{name: "first entry removed", current: 0, removed: []model.AdImageRemovedPage{{EntryIndex: 0}}, want: 1},
+		{name: "two earlier positions removed", current: 1, removed: []model.AdImageRemovedPage{{EntryIndex: 2}, {EntryIndex: 0}}, want: 3},
+		{name: "duplicate restore position", current: 0, removed: []model.AdImageRemovedPage{{EntryIndex: 0}, {EntryIndex: 0}}, wantError: true},
+		{name: "negative current position", current: -1, wantError: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := originalEntryIndexAfterPriorAdRemovals(test.current, test.removed)
+			if test.wantError {
+				if err == nil {
+					t.Fatalf("got index %d, want error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("original index = %d, want %d", got, test.want)
+			}
+		})
 	}
 }
 

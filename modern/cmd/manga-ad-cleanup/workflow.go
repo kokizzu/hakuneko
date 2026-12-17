@@ -228,7 +228,7 @@ func createCleanupPlan(ctx context.Context, store *model.Store, root, inventoryP
 		items = append(items, *item)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ArchivePath < items[j].ArchivePath })
-	if err := refuseExistingUnrestoredRemovalRecords(rootPath, items); err != nil {
+	if err := validateExistingUnrestoredRemovalRecords(rootPath, items); err != nil {
 		return cleanupPlan{}, err
 	}
 	absoluteInventory, err := filepath.Abs(inventoryPath)
@@ -264,7 +264,7 @@ func reviewCleanupPlan(ctx context.Context, store *model.Store, root, inventoryP
 	if fingerprint != plan.ConfirmedAdCatalogSHA256 {
 		return errors.New("confirmed-ad catalog changed after cleanup planning")
 	}
-	if err := refuseExistingUnrestoredRemovalRecords(rootPath, plan.Items); err != nil {
+	if err := validateExistingUnrestoredRemovalRecords(rootPath, plan.Items); err != nil {
 		return err
 	}
 	adsByHash := make(map[string]model.AdImageSignature, len(ads))
@@ -354,7 +354,14 @@ func applyCleanupArchive(ctx context.Context, store *model.Store, databasePath, 
 	if err := writeCleanupPlan(planPath, *plan); err != nil {
 		return fmt.Errorf("checkpoint staged archive: %w", err)
 	}
-	records := removalRecords(root, *item, result)
+	priorRecords, err := pendingPriorRemovalRecords(root, *item)
+	if err != nil {
+		return fmt.Errorf("validate earlier ad removals: %w", err)
+	}
+	records, err := removalRecords(root, *item, result, priorRecords)
+	if err != nil {
+		return err
+	}
 	if err := domain.AppendAdImageRestoreRecords(ctx, store, root, item.ArchivePath, result.ArchiveSHA256, records); err != nil {
 		return fmt.Errorf("write hash-bound restore manifest: %w", err)
 	}
@@ -478,11 +485,24 @@ func verifyCleanupResults(ctx context.Context, store *model.Store, root, planPat
 		}
 		relative = filepath.ToSlash(relative)
 		archiveRecords := recordsByArchive[relative]
+		priorRecords := make([]model.AdImageRemovedPage, 0, len(archiveRecords))
+		for _, record := range archiveRecords {
+			if record.RestoredAt.IsZero() && record.ArchiveSHA256 != item.ArchiveSHA256 {
+				if record.ArchiveAfterSHA256 != item.AfterArchiveSHA256 {
+					return summary, fmt.Errorf("earlier restore record for %s does not describe the final cleaned archive", relative)
+				}
+				priorRecords = append(priorRecords, record)
+			}
+		}
 		matchedRecords := make(map[int]bool, len(item.Matches))
 		for _, match := range item.Matches {
+			originalIndex, err := originalEntryIndexAfterPriorAdRemovals(match.Index, priorRecords)
+			if err != nil {
+				return summary, fmt.Errorf("map restore position for %s entry %d: %w", relative, match.Index, err)
+			}
 			recordMatches := 0
 			for _, record := range archiveRecords {
-				if record.EntryIndex != match.Index || record.EntryName != match.Name || record.ImageSHA256 != match.SHA256 {
+				if record.ArchiveSHA256 != item.ArchiveSHA256 || record.EntryIndex != originalIndex || record.EntryName != match.Name || record.ImageSHA256 != match.SHA256 {
 					continue
 				}
 				if record.ArchiveAfterSHA256 != item.AfterArchiveSHA256 || !record.RestoredAt.IsZero() {
@@ -711,17 +731,21 @@ func metadataFromZipHeader(header zip.FileHeader) entryMetadata {
 	}
 }
 
-func removalRecords(root string, item archivePlanItem, result archiveRewriteResult) []model.AdImageRemovedPage {
+func removalRecords(root string, item archivePlanItem, result archiveRewriteResult, priorRecords []model.AdImageRemovedPage) ([]model.AdImageRemovedPage, error) {
 	relative, _ := filepath.Rel(root, item.ArchivePath)
 	records := make([]model.AdImageRemovedPage, 0, len(result.RemovedEntries))
 	for _, entry := range result.RemovedEntries {
+		originalIndex, err := originalEntryIndexAfterPriorAdRemovals(entry.Index, priorRecords)
+		if err != nil {
+			return nil, fmt.Errorf("map restore position for %s entry %d: %w", relative, entry.Index, err)
+		}
 		modified := time.Time{}
 		if entry.Metadata.ModifiedUnix != 0 {
 			modified = time.Unix(entry.Metadata.ModifiedUnix, 0).UTC()
 		}
 		records = append(records, model.AdImageRemovedPage{
 			ArchivePath: filepath.ToSlash(relative), ArchiveSHA256: item.ArchiveSHA256, ArchiveAfterSHA256: result.ArchiveSHA256,
-			EntryName: entry.Name, EntryIndex: entry.Index, EntryCRC32: entry.CRC32,
+			EntryName: entry.Name, EntryIndex: originalIndex, EntryCRC32: entry.CRC32,
 			EntryMetadata: model.AdImageEntryMetadata{
 				Method: entry.Metadata.Method, Modified: modified,
 				ModifiedDate: entry.Metadata.ModifiedDate, ModifiedTime: entry.Metadata.ModifiedTime,
@@ -732,7 +756,7 @@ func removalRecords(root string, item archivePlanItem, result archiveRewriteResu
 			ImageSHA256: entry.SHA256, CopyPath: entry.CopyPath, RemovedAt: time.Now().UTC(),
 		})
 	}
-	return records
+	return records, nil
 }
 
 func loadConfirmedAds(ctx context.Context, store *model.Store, root string) ([]model.AdImageSignature, string, error) {
@@ -794,7 +818,7 @@ func chapterReferencesByArchive(ctx context.Context, store *model.Store, root st
 	return result, nil
 }
 
-func refuseExistingUnrestoredRemovalRecords(root string, items []archivePlanItem) error {
+func validateExistingUnrestoredRemovalRecords(root string, items []archivePlanItem) error {
 	manifestPath := filepath.Join(root, "_ads", "restore-manifest.json")
 	info, err := os.Lstat(manifestPath)
 	if err != nil {
@@ -814,20 +838,157 @@ func refuseExistingUnrestoredRemovalRecords(root string, items []archivePlanItem
 	if manifest.FormatVersion != 1 {
 		return fmt.Errorf("unsupported restore manifest version %d", manifest.FormatVersion)
 	}
-	targets := make(map[string]struct{}, len(items))
+	byArchive := make(map[string][]model.AdImageRemovedPage, len(items))
+	for _, record := range manifest.RemovedPages {
+		key := filepath.ToSlash(filepath.Clean(filepath.FromSlash(record.ArchivePath)))
+		byArchive[key] = append(byArchive[key], record)
+	}
 	for _, item := range items {
 		relative, err := filepath.Rel(root, item.ArchivePath)
 		if err != nil {
 			return err
 		}
-		targets[filepath.ToSlash(relative)] = struct{}{}
-	}
-	for _, record := range manifest.RemovedPages {
-		if _, targeted := targets[filepath.ToSlash(filepath.Clean(filepath.FromSlash(record.ArchivePath)))]; targeted && record.RestoredAt.IsZero() {
-			return fmt.Errorf("archive already has an unrestored ad-removal record: %s", record.ArchivePath)
+		if err := validatePriorRemovalRecordsForItem(root, item, byArchive[filepath.ToSlash(relative)]); err != nil {
+			return fmt.Errorf("validate existing restore records for %s: %w", filepath.ToSlash(relative), err)
 		}
 	}
 	return nil
+}
+
+func pendingPriorRemovalRecords(root string, item archivePlanItem) ([]model.AdImageRemovedPage, error) {
+	manifestPath := filepath.Join(root, "_ads", "restore-manifest.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		return nil, fmt.Errorf("read ad restore manifest: %w", err)
+	}
+	var manifest restoreManifestDocument
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		return nil, fmt.Errorf("decode ad restore manifest: %w", err)
+	}
+	if manifest.FormatVersion != 1 {
+		return nil, fmt.Errorf("unsupported restore manifest version %d", manifest.FormatVersion)
+	}
+	relative, err := filepath.Rel(root, item.ArchivePath)
+	if err != nil {
+		return nil, err
+	}
+	key := filepath.ToSlash(filepath.Clean(filepath.FromSlash(relative)))
+	all := make([]model.AdImageRemovedPage, 0)
+	for _, record := range manifest.RemovedPages {
+		if filepath.ToSlash(filepath.Clean(filepath.FromSlash(record.ArchivePath))) == key && record.RestoredAt.IsZero() {
+			all = append(all, record)
+		}
+	}
+	prior := make([]model.AdImageRemovedPage, 0, len(all))
+	for _, record := range all {
+		if record.ArchiveSHA256 == item.ArchiveSHA256 {
+			if item.AfterArchiveSHA256 == "" || record.ArchiveAfterSHA256 != item.AfterArchiveSHA256 {
+				return nil, errors.New("restore manifest already contains a conflicting record for this cleanup plan")
+			}
+			if record.RestorePendingArchiveSHA256 != "" || record.RestorePendingPath != "" {
+				return nil, errors.New("a restore is already in progress for this archive")
+			}
+			if err := verifyRestoreImage(root, record); err != nil {
+				return nil, fmt.Errorf("verify checkpointed removed image at entry %d: %w", record.EntryIndex, err)
+			}
+			continue
+		}
+		if record.ArchiveAfterSHA256 != item.ArchiveSHA256 && (item.AfterArchiveSHA256 == "" || record.ArchiveAfterSHA256 != item.AfterArchiveSHA256) {
+			return nil, errors.New("an earlier removal record does not match the current cleanup archive")
+		}
+		if record.RestorePendingArchiveSHA256 != "" || record.RestorePendingPath != "" {
+			return nil, errors.New("an earlier removal is in the middle of a restore")
+		}
+		if err := verifyRestoreImage(root, record); err != nil {
+			return nil, fmt.Errorf("verify earlier removed image at entry %d: %w", record.EntryIndex, err)
+		}
+		prior = append(prior, record)
+	}
+	if err := validateRestorePositions(item.ArchivePath, all, len(prior)); err != nil {
+		return nil, err
+	}
+	sort.Slice(prior, func(i, j int) bool { return prior[i].EntryIndex < prior[j].EntryIndex })
+	return prior, nil
+}
+
+func validatePriorRemovalRecordsForItem(root string, item archivePlanItem, records []model.AdImageRemovedPage) error {
+	if len(records) == 0 {
+		return nil
+	}
+	archiveHash, err := fileSHA256(item.ArchivePath)
+	if err != nil {
+		return err
+	}
+	if archiveHash != item.ArchiveSHA256 {
+		return errors.New("archive hash differs from the cleanup plan")
+	}
+	pending := make([]model.AdImageRemovedPage, 0, len(records))
+	for _, record := range records {
+		if !record.RestoredAt.IsZero() {
+			continue
+		}
+		if record.ArchiveSHA256 == item.ArchiveSHA256 || record.ArchiveAfterSHA256 != item.ArchiveSHA256 {
+			return errors.New("pending restore record does not match the current archive state")
+		}
+		if record.RestorePendingArchiveSHA256 != "" || record.RestorePendingPath != "" {
+			return errors.New("a restore is already in progress for this archive")
+		}
+		if err := verifyRestoreImage(root, record); err != nil {
+			return fmt.Errorf("verify preserved page: %w", err)
+		}
+		pending = append(pending, record)
+	}
+	return validateRestorePositions(item.ArchivePath, pending, len(pending))
+}
+
+func validateRestorePositions(archivePath string, records []model.AdImageRemovedPage, priorRemovedCount int) error {
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return err
+	}
+	defer archive.Close()
+	positions := make(map[int]struct{}, len(records))
+	maxPosition := len(archive.File) + priorRemovedCount
+	for _, record := range records {
+		if !record.RestoredAt.IsZero() {
+			continue
+		}
+		if record.EntryIndex < 0 || record.EntryIndex >= maxPosition {
+			return fmt.Errorf("restore entry position %d is outside the archive", record.EntryIndex)
+		}
+		if _, duplicate := positions[record.EntryIndex]; duplicate {
+			return fmt.Errorf("duplicate restore entry position %d", record.EntryIndex)
+		}
+		positions[record.EntryIndex] = struct{}{}
+	}
+	return nil
+}
+
+func originalEntryIndexAfterPriorAdRemovals(currentIndex int, prior []model.AdImageRemovedPage) (int, error) {
+	if currentIndex < 0 {
+		return 0, errors.New("current entry index is negative")
+	}
+	positions := make([]int, 0, len(prior))
+	seen := make(map[int]struct{}, len(prior))
+	for _, record := range prior {
+		if record.EntryIndex < 0 {
+			return 0, errors.New("prior restore entry index is negative")
+		}
+		if _, duplicate := seen[record.EntryIndex]; duplicate {
+			return 0, fmt.Errorf("duplicate prior restore entry index %d", record.EntryIndex)
+		}
+		seen[record.EntryIndex] = struct{}{}
+		positions = append(positions, record.EntryIndex)
+	}
+	sort.Ints(positions)
+	originalIndex := currentIndex
+	for _, position := range positions {
+		if position > originalIndex {
+			break
+		}
+		originalIndex++
+	}
+	return originalIndex, nil
 }
 
 func safeArchivePath(root, path string) (string, os.FileInfo, error) {

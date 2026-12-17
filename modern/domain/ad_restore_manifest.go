@@ -52,7 +52,29 @@ func AppendAdImageRestoreRecords(ctx context.Context, store *model.Store, downlo
 		return fmt.Errorf("archive path is outside the manga download root: %s", archivePath)
 	}
 	relativeArchivePath = filepath.ToSlash(relativeArchivePath)
+	archiveBeforeSHA256 := removed[0].ArchiveSHA256
+	for _, record := range removed {
+		if record.ArchiveSHA256 != archiveBeforeSHA256 {
+			return errors.New("removed ad records disagree on the pre-cleanup archive hash")
+		}
+	}
 	return UpdateAdImageRestoreManifest(ctx, store, root, func(manifest *model.AdImageRestoreManifest) error {
+		for index := range manifest.RemovedPages {
+			existing := &manifest.RemovedPages[index]
+			if existing.ArchivePath != relativeArchivePath || !existing.RestoredAt.IsZero() {
+				continue
+			}
+			if existing.RestorePendingArchiveSHA256 != "" || existing.RestorePendingPath != "" {
+				return fmt.Errorf("cannot append an ad removal while restore is pending for %s", relativeArchivePath)
+			}
+			// A later exact ad removal can extend the same archive's restore
+			// chain. Accept an already-updated hash so apply can resume after a
+			// crash between the manifest checkpoint and archive replacement.
+			if archiveBeforeSHA256 == "" || (existing.ArchiveAfterSHA256 != archiveBeforeSHA256 && existing.ArchiveAfterSHA256 != archiveAfterSHA256) {
+				return fmt.Errorf("existing restore record for %s does not match the pre-cleanup archive", relativeArchivePath)
+			}
+			existing.ArchiveAfterSHA256 = archiveAfterSHA256
+		}
 		for _, record := range removed {
 			if err := verifyAdBackupCopy(root, record); err != nil {
 				return fmt.Errorf("verify preserved ad image copy: %w", err)

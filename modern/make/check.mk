@@ -34,6 +34,7 @@ test-manga-ad-inventory-race:
 .PHONY: test-manga-ad-cleanup
 test-manga-ad-cleanup:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/manga-ad-cleanup
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./domain -run '^TestAppendAdImageRestoreRecordsRebasesEarlierPendingRemoval$$'
 
 test-faulty-connectors:
 	node --test ./scripts/faulty-connectors.test.mjs
