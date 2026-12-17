@@ -67,6 +67,7 @@ func New(store *model.Store, library *domain.Library, scanner *domain.Scanner, w
 	}
 	if scanner != nil {
 		scanner.SetDownloadedChapterHook(server.updateDownloadedChapterUsage)
+		scanner.SetAdFilteredChapterHook(server.invalidateMangaCoverAfterAdFilter)
 	}
 	return server
 }

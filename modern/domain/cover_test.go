@@ -18,6 +18,7 @@ import (
 
 type coverFixtureConnector struct {
 	chapters  []Chapter
+	pages     []Page
 	pageURL   string
 	seen      string
 	listCalls int
@@ -34,7 +35,57 @@ func (c *coverFixtureConnector) ListChapters(context.Context, *http.Client, mode
 func (c *coverFixtureConnector) ListPages(_ context.Context, _ *http.Client, chapter Chapter) ([]Page, error) {
 	c.pageCalls++
 	c.seen = chapter.ID
+	if len(c.pages) > 0 {
+		return append([]Page(nil), c.pages...), nil
+	}
 	return []Page{{URL: c.pageURL}}, nil
+}
+
+func TestFetchMangaCoverImageSkipsConfirmedAdvertisementPage(t *testing.T) {
+	adImage := encodePNG(t, advertisementFixture(1000, 563))
+	comicImage := []byte("ordinary first comic page")
+	imageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		if r.URL.Path == "/ad.png" {
+			_, _ = w.Write(adImage)
+			return
+		}
+		_, _ = w.Write(comicImage)
+	}))
+	defer imageServer.Close()
+
+	ctx := context.Background()
+	store, err := model.Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha Original Title"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	signature, err := ComputeImageSignature(adImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature.Classification = "confirmed-ad"
+	if err := store.SaveAdImageSignature(ctx, signature); err != nil {
+		t.Fatal(err)
+	}
+	connector := &coverFixtureConnector{
+		chapters: []Chapter{{ID: "ch1", Title: "Chapter 1", Language: "en"}},
+		pages:    []Page{{URL: imageServer.URL + "/ad.png"}, {URL: imageServer.URL + "/comic.png"}},
+	}
+	scanner := NewScanner(store, t.TempDir(), false, ".cbz")
+	scanner.connectors["fixture"] = connector
+
+	cover, err := scanner.FetchMangaCoverImage(ctx, bookmark, "")
+	if err != nil {
+		t.Fatalf("FetchMangaCoverImage() error = %v", err)
+	}
+	if !bytes.Equal(cover, comicImage) {
+		t.Fatalf("cover size = %d bytes; want the first non-ad image size %d bytes", len(cover), len(comicImage))
+	}
 }
 
 func TestFetchMangaCoverImageUsesFirstNaturalChapterWithoutChangingBookmark(t *testing.T) {

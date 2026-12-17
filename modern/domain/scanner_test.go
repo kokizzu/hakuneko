@@ -2,9 +2,13 @@ package domain
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +24,20 @@ import (
 type fixtureConnector struct {
 	pageURL  string
 	chapters *[]Chapter
+}
+
+type adFixtureConnector struct {
+	pages []Page
+}
+
+func (adFixtureConnector) ID() string { return "fixture" }
+
+func (adFixtureConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
+	return nil, nil
+}
+
+func (c adFixtureConnector) ListPages(context.Context, *http.Client, Chapter) ([]Page, error) {
+	return append([]Page(nil), c.pages...), nil
 }
 
 type rateLimitFixtureConnector struct {
@@ -244,6 +262,177 @@ func TestWriteCBZReportsCompletedPageProgress(t *testing.T) {
 		if progress[i] != want[i] {
 			t.Fatalf("page progress = %v, want %v", progress, want)
 		}
+	}
+}
+
+func TestWriteCBZWithAdFilterSkipsExactConfirmedImageAndCountsRetainedPages(t *testing.T) {
+	adImage := encodePNG(t, advertisementFixture(1000, 563))
+	ordinaryImage := []byte("ordinary comic page")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		if r.URL.Path == "/ad.png" {
+			_, _ = w.Write(adImage)
+			return
+		}
+		_, _ = w.Write(ordinaryImage)
+	}))
+	defer server.Close()
+
+	confirmedAd, err := ComputeImageSignature(adImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmedAd.Classification = "confirmed-ad"
+	destination := filepath.Join(t.TempDir(), "chapter.cbz")
+	pages := []Page{{URL: server.URL + "/ad.png"}, {URL: server.URL + "/page.png"}}
+	result, err := writeCBZWithAdFilter(context.Background(), server.Client(), destination, pages, []model.AdImageSignature{confirmedAd})
+	if err != nil {
+		t.Fatalf("writeCBZWithAdFilter() error = %v", err)
+	}
+	if result.PageCount != 1 || len(result.RemovedAds) != 1 {
+		t.Fatalf("archive result = %+v; want one retained page and one removed confirmed ad", result)
+	}
+	if result.RemovedAds[0].EntryIndex != 0 || result.RemovedAds[0].ImageSHA256 != confirmedAd.SHA256 {
+		t.Fatalf("removed ad record = %+v; want original page 1 and its confirmed SHA-256", result.RemovedAds[0])
+	}
+	archive, err := zip.OpenReader(destination)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	if len(archive.File) != 1 {
+		t.Fatalf("archive has %d entries, want only the non-ad page", len(archive.File))
+	}
+	page, err := archive.File[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer page.Close()
+	got, err := io.ReadAll(page)
+	if err != nil || !bytes.Equal(got, ordinaryImage) {
+		t.Fatalf("remaining archive page = %q, %v; want %q", got, err, ordinaryImage)
+	}
+}
+
+func TestWriteCBZWithAdFilterDoesNotInstallArchiveWhenRestoreRecordFails(t *testing.T) {
+	adImage := encodePNG(t, advertisementFixture(1000, 563))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		if r.URL.Path == "/ad.png" {
+			_, _ = w.Write(adImage)
+			return
+		}
+		_, _ = w.Write([]byte("ordinary page"))
+	}))
+	defer server.Close()
+	signature, err := ComputeImageSignature(adImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature.Classification = "confirmed-ad"
+	destination := filepath.Join(t.TempDir(), "chapter.cbz")
+	_, err = writeCBZWithAdFilterBeforeInstall(context.Background(), server.Client(), destination, []Page{{URL: server.URL + "/ad.png"}, {URL: server.URL + "/page.png"}}, []model.AdImageSignature{signature}, func(string, []model.AdImageRemovedPage) error {
+		return errors.New("restore manifest unavailable")
+	})
+	if err == nil || !strings.Contains(err.Error(), "restore manifest unavailable") {
+		t.Fatalf("writeCBZWithAdFilterBeforeInstall() error = %v; want restore-record failure", err)
+	}
+	if _, statErr := os.Stat(destination); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("archive stat error = %v; want no installed archive without a restore record", statErr)
+	}
+}
+
+func TestScannerSkipsConfirmedAdPageUpdatesCountsCoverAndRestoreManifest(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "ad-fixture", Title: "Ad Fixture"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+
+	adImage := encodePNG(t, advertisementFixture(1000, 563))
+	ordinaryImage := []byte("ordinary comic page")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		if r.URL.Path == "/ad.png" {
+			_, _ = w.Write(adImage)
+			return
+		}
+		_, _ = w.Write(ordinaryImage)
+	}))
+	defer server.Close()
+	confirmedAd, err := ComputeImageSignature(adImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirmedAd.Classification = "confirmed-ad"
+	confirmedAd.CopyPath = "sha256-" + confirmedAd.SHA256 + ".png"
+	if err := store.SaveAdImageSignature(ctx, confirmedAd); err != nil {
+		t.Fatal(err)
+	}
+	adsDirectory := filepath.Join(root, "Manga", "_ads")
+	if err := os.MkdirAll(adsDirectory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adsDirectory, confirmedAd.CopyPath), adImage, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	manifest := model.AdImageRestoreManifest{FormatVersion: adRestoreManifestVersion, KnownAds: []model.AdImageRestoreKnown{}, RemovedPages: []model.AdImageRemovedPage{}}
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adsDirectory, "restore-manifest.json"), manifestBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	downloadRoot := filepath.Join(root, "Manga")
+	scanner := NewScanner(store, downloadRoot, false, ".cbz")
+	removedPageCount := 0
+	scanner.SetAdFilteredChapterHook(func(_ model.ExistingChapter, count int) { removedPageCount = count })
+	chapter := Chapter{ID: "chapter-1", Title: "Chapter 1", Language: "en"}
+	connector := adFixtureConnector{pages: []Page{{URL: server.URL + "/ad.png"}, {URL: server.URL + "/page.png"}}}
+	titleKey := ChapterTitleKey(chapter.Title, chapter.Language)
+	if err := scanner.downloadChapter(ctx, connector, bookmark, chapter, titleKey); err != nil {
+		t.Fatalf("downloadChapter() error = %v", err)
+	}
+	if removedPageCount != 1 {
+		t.Fatalf("ad-filtered download hook received %d removed pages; want 1", removedPageCount)
+	}
+
+	downloaded, err := store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+	if err != nil || downloaded.PageCount != 1 {
+		t.Fatalf("downloaded chapter = %+v, %v; want only the retained comic page counted", downloaded, err)
+	}
+	if pages, err := CountCBZPages(downloaded.Path); err != nil || pages != 1 {
+		t.Fatalf("CountCBZPages() = %d, %v; want one non-ad page", pages, err)
+	}
+	cover, err := scanner.FetchDownloadedMangaCoverImage(ctx, bookmark)
+	if err != nil || !bytes.Equal(cover, ordinaryImage) {
+		t.Fatalf("downloaded cover = %q, %v; want the first retained page %q", cover, err, ordinaryImage)
+	}
+	manifestBytes, err = os.ReadFile(filepath.Join(adsDirectory, "restore-manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.RemovedPages) != 1 {
+		t.Fatalf("restore manifest has %d removed-page records; want one", len(manifest.RemovedPages))
+	}
+	record := manifest.RemovedPages[0]
+	archiveHash, err := sha256File(downloaded.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.ArchivePath == "" || record.ArchiveAfterSHA256 != archiveHash || record.EntryIndex != 0 || record.ImageSHA256 != confirmedAd.SHA256 || record.CopyPath != confirmedAd.CopyPath {
+		t.Fatalf("removed-page restore record = %+v; want the archive hash and exact original ad entry", record)
 	}
 }
 

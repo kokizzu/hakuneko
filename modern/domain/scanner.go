@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"mime"
 	"net/http"
@@ -38,6 +39,11 @@ type Scanner struct {
 	chapterFormat         string
 	connectorRetryDelay   time.Duration
 	rateLimitSkipDelay    time.Duration
+	adSignaturesOnce      sync.Once
+	adSignatures          []model.AdImageSignature
+	adSignaturesErr       error
+	adManifestMu          sync.Mutex
+	adFilteredChapterHook func(model.ExistingChapter, int)
 	mu                    sync.Mutex
 	titleLocks            keyedLockSet
 	fileLocks             keyedLockSet
@@ -176,10 +182,30 @@ func (s *Scanner) SetDownloadedChapterHook(hook func(model.ExistingChapter)) {
 	s.downloadedChapterHook = hook
 }
 
+func (s *Scanner) SetAdFilteredChapterHook(hook func(model.ExistingChapter, int)) {
+	s.adFilteredChapterHook = hook
+}
+
 func (s *Scanner) notifyDownloadedChapter(item model.ExistingChapter) {
 	if s.downloadedChapterHook != nil {
 		s.downloadedChapterHook(item)
 	}
+}
+
+func (s *Scanner) notifyAdFilteredChapter(item model.ExistingChapter, removedPages int) {
+	if removedPages > 0 && s.adFilteredChapterHook != nil {
+		s.adFilteredChapterHook(item, removedPages)
+	}
+}
+
+func (s *Scanner) confirmedAdImageSignatures(ctx context.Context) ([]model.AdImageSignature, error) {
+	if s.store == nil {
+		return nil, nil
+	}
+	s.adSignaturesOnce.Do(func() {
+		s.adSignatures, s.adSignaturesErr = s.store.ListAdImageSignatures(ctx, "confirmed-ad")
+	})
+	return s.adSignatures, s.adSignaturesErr
 }
 
 // clientFor returns a reusable HTTP client with a cookie jar isolated to one
@@ -698,15 +724,25 @@ func (s *Scanner) FetchMangaCoverImage(ctx context.Context, bookmark model.Bookm
 		}
 		return nil, pageErr
 	}
-	data, _, err := s.FetchPreviewPage(ctx, connectorID, pages[0])
+	adSignatures, err := s.confirmedAdImageSignatures(ctx)
 	if err != nil {
-		pageErr := fmt.Errorf("fetch first page for %s: %w", chapter.Title, err)
-		if chapterID == "" {
-			return s.fallbackDownloadedMangaCover(ctx, bookmark, pageErr)
-		}
-		return nil, pageErr
+		return nil, fmt.Errorf("load confirmed ad image signatures for cover: %w", err)
 	}
-	return data, nil
+	for index, page := range pages {
+		data, _, err := s.FetchPreviewPage(ctx, connectorID, page)
+		if err != nil {
+			pageErr := fmt.Errorf("fetch page %d for %s: %w", index+1, chapter.Title, err)
+			if chapterID == "" {
+				return s.fallbackDownloadedMangaCover(ctx, bookmark, pageErr)
+			}
+			return nil, pageErr
+		}
+		if _, confirmedAd := confirmedAdImageMatch(data, adSignatures); confirmedAd {
+			continue
+		}
+		return data, nil
+	}
+	return nil, fmt.Errorf("all %d cover pages matched confirmed advertisement images", len(pages))
 }
 
 func (s *Scanner) fallbackDownloadedMangaCover(ctx context.Context, bookmark model.Bookmark, sourceErr error) ([]byte, error) {
@@ -1382,18 +1418,26 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 			return s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", output, "")
 		}
 	}
-	if err := writeCBZ(ctx, client, output, pages, func(done, total int) {
+	adSignatures, err := s.confirmedAdImageSignatures(ctx)
+	if err != nil {
+		return fmt.Errorf("load confirmed ad image signatures: %w", err)
+	}
+	archiveResult, err := writeCBZWithAdFilterBeforeInstall(ctx, client, output, pages, adSignatures, func(archiveHash string, removed []model.AdImageRemovedPage) error {
+		return s.appendRemovedAdPageRecords(output, archiveHash, removed)
+	}, func(done, total int) {
 		progress.PagesDone = done
 		progress.PagesTotal = total
 		s.setDownloadProgress(progress)
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	item := model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: len(pages)}
+	item := model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: chapter.Title, Path: output, PageCount: archiveResult.PageCount}
 	if err := s.store.RecordDownloadedChapter(ctx, item); err != nil {
 		return fmt.Errorf("record downloaded chapter: %w", err)
 	}
 	s.notifyDownloadedChapter(item)
+	s.notifyAdFilteredChapter(item, len(archiveResult.RemovedAds))
 	if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", output, ""); err != nil {
 		return fmt.Errorf("save chapter state: %w", err)
 	}
@@ -1415,11 +1459,30 @@ func CanonicalTitleSourceRoot(downloadRoot, titleDirectory, connector, mangaID s
 	return filepath.Join(downloadRoot, safeComponent(titleDirectory), safeComponent(connector), model.CanonicalSourceDirectoryName(connector, mangaID))
 }
 
-func writeCBZ(ctx context.Context, client *http.Client, destination string, pages []Page, onPage ...func(done, total int)) (err error) {
+const (
+	maxArchivedPageBytes      = 80 << 20
+	maxAdSignatureBufferBytes = 16 << 20
+)
+
+type cbzWriteResult struct {
+	PageCount  int
+	RemovedAds []model.AdImageRemovedPage
+}
+
+func writeCBZ(ctx context.Context, client *http.Client, destination string, pages []Page, onPage ...func(done, total int)) error {
+	_, err := writeCBZWithAdFilter(ctx, client, destination, pages, nil, onPage...)
+	return err
+}
+
+func writeCBZWithAdFilter(ctx context.Context, client *http.Client, destination string, pages []Page, adSignatures []model.AdImageSignature, onPage ...func(done, total int)) (result cbzWriteResult, err error) {
+	return writeCBZWithAdFilterBeforeInstall(ctx, client, destination, pages, adSignatures, nil, onPage...)
+}
+
+func writeCBZWithAdFilterBeforeInstall(ctx context.Context, client *http.Client, destination string, pages []Page, adSignatures []model.AdImageSignature, beforeInstall func(archiveSHA256 string, removed []model.AdImageRemovedPage) error, onPage ...func(done, total int)) (result cbzWriteResult, err error) {
 	directory := filepath.Dir(destination)
 	file, err := os.CreateTemp(directory, ".hakuneko-*.tmp")
 	if err != nil {
-		return fmt.Errorf("create temporary archive: %w", err)
+		return result, fmt.Errorf("create temporary archive: %w", err)
 	}
 	temporary := file.Name()
 	defer func() {
@@ -1432,7 +1495,7 @@ func writeCBZ(ctx context.Context, client *http.Client, destination string, page
 	for index, page := range pages {
 		request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, page.URL, nil)
 		if requestErr != nil {
-			return requestErr
+			return result, requestErr
 		}
 		request.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/126.0 Safari/537.36")
 		if page.Referer != "" {
@@ -1443,66 +1506,160 @@ func writeCBZ(ctx context.Context, client *http.Client, destination string, page
 		}
 		response, requestErr := client.Do(request)
 		if requestErr != nil {
-			return fmt.Errorf("download page %d: %w", index+1, requestErr)
+			return result, fmt.Errorf("download page %d: %w", index+1, requestErr)
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			_ = response.Body.Close()
-			return fmt.Errorf("download page %d returned HTTP %d", index+1, response.StatusCode)
+			return result, fmt.Errorf("download page %d returned HTTP %d", index+1, response.StatusCode)
 		}
 		mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 		if strings.HasPrefix(mediaType, "text/") || mediaType == "application/xhtml+xml" || mediaType == "application/json" {
 			_ = response.Body.Close()
-			return fmt.Errorf("download page %d returned %s instead of an image", index+1, mediaType)
+			return result, fmt.Errorf("download page %d returned %s instead of an image", index+1, mediaType)
 		}
 		body := bufio.NewReader(response.Body)
 		prefix, _ := body.Peek(512)
 		if looksLikeHTMLDocument(prefix) {
 			_ = response.Body.Close()
-			return fmt.Errorf("download page %d returned HTML instead of an image", index+1)
+			return result, fmt.Errorf("download page %d returned HTML instead of an image", index+1)
 		}
 		entryName := mangaFireImageName(index, page, response.Header.Get("Content-Type"))
+		candidateBytes, completeCandidate, readErr := pageBytesForAdSignature(body, response.ContentLength, page.Scramble > 0, adSignatures)
+		if readErr != nil {
+			_ = response.Body.Close()
+			return result, fmt.Errorf("read page %d for ad signature check: %w", index+1, readErr)
+		}
+		if completeCandidate {
+			if signature, matched := confirmedAdImageMatch(candidateBytes, adSignatures); matched {
+				_ = response.Body.Close()
+				result.RemovedAds = append(result.RemovedAds, model.AdImageRemovedPage{
+					EntryName: entryName, EntryIndex: index,
+					EntryCRC32: crc32.ChecksumIEEE(candidateBytes), ImageSHA256: signature.SHA256,
+					CopyPath: signature.CopyPath, RemovedAt: time.Now().UTC(),
+				})
+				if len(onPage) > 0 && onPage[0] != nil {
+					onPage[0](index+1, len(pages))
+				}
+				continue
+			}
+		}
 		header := &zip.FileHeader{Name: entryName, Method: zip.Store}
 		entry, createErr := archive.CreateHeader(header)
 		if createErr != nil {
 			_ = response.Body.Close()
-			return createErr
+			return result, createErr
 		}
 		var written int
 		var copyErr error
-		if page.Scramble > 0 {
+		if len(candidateBytes) > 0 {
+			written, copyErr = writeBufferedImagePage(entry, candidateBytes, body, completeCandidate)
+		} else if page.Scramble > 0 {
 			written, copyErr = writeMangaFireImage(entry, body, page.Scramble)
 		} else {
 			var count int64
-			count, copyErr = io.Copy(entry, io.LimitReader(body, 80<<20+1))
+			count, copyErr = io.Copy(entry, io.LimitReader(body, maxArchivedPageBytes+1))
 			written = int(count)
 		}
 		_ = response.Body.Close()
 		if copyErr != nil {
-			return fmt.Errorf("write page %d: %w", index+1, copyErr)
+			return result, fmt.Errorf("write page %d: %w", index+1, copyErr)
 		}
 		if written == 0 {
-			return fmt.Errorf("download page %d returned an empty image", index+1)
+			return result, fmt.Errorf("download page %d returned an empty image", index+1)
 		}
-		if written > 80<<20 {
-			return fmt.Errorf("page %d exceeded 80 MiB", index+1)
+		if written > maxArchivedPageBytes {
+			return result, fmt.Errorf("page %d exceeded 80 MiB", index+1)
 		}
+		result.PageCount++
 		if len(onPage) > 0 && onPage[0] != nil {
 			onPage[0](index+1, len(pages))
 		}
 	}
+	if len(pages) > 0 && result.PageCount == 0 {
+		return result, fmt.Errorf("all %d chapter pages matched confirmed advertisement images", len(pages))
+	}
 	if err = archive.Close(); err != nil {
-		return fmt.Errorf("finish chapter archive: %w", err)
+		return result, fmt.Errorf("finish chapter archive: %w", err)
 	}
 	if err = file.Sync(); err != nil {
-		return fmt.Errorf("sync chapter archive: %w", err)
+		return result, fmt.Errorf("sync chapter archive: %w", err)
 	}
 	if err = file.Close(); err != nil {
-		return fmt.Errorf("close chapter archive: %w", err)
+		return result, fmt.Errorf("close chapter archive: %w", err)
+	}
+	if len(result.RemovedAds) > 0 && beforeInstall != nil {
+		archiveHash, hashErr := sha256File(temporary)
+		if hashErr != nil {
+			return result, fmt.Errorf("hash chapter archive before install: %w", hashErr)
+		}
+		if manifestErr := beforeInstall(archiveHash, result.RemovedAds); manifestErr != nil {
+			return result, fmt.Errorf("record removed ad pages before installing chapter: %w", manifestErr)
+		}
 	}
 	if err = os.Rename(temporary, destination); err != nil {
-		return fmt.Errorf("install chapter archive: %w", err)
+		return result, fmt.Errorf("install chapter archive: %w", err)
 	}
-	return nil
+	return result, nil
+}
+
+func pageBytesForAdSignature(body *bufio.Reader, contentLength int64, scrambled bool, signatures []model.AdImageSignature) ([]byte, bool, error) {
+	if scrambled || len(signatures) == 0 {
+		return nil, false, nil
+	}
+	shouldCheck := contentLength < 0
+	if contentLength >= 0 && contentLength <= maxAdSignatureBufferBytes {
+		for _, signature := range signatures {
+			if signature.Classification == "confirmed-ad" && signature.ByteSize == contentLength {
+				shouldCheck = true
+				break
+			}
+		}
+	}
+	if !shouldCheck {
+		return nil, false, nil
+	}
+	data, err := io.ReadAll(io.LimitReader(body, maxAdSignatureBufferBytes+1))
+	if err != nil {
+		return nil, false, err
+	}
+	return data, len(data) <= maxAdSignatureBufferBytes, nil
+}
+
+func confirmedAdImageMatch(data []byte, signatures []model.AdImageSignature) (model.AdImageSignature, bool) {
+	if len(data) == 0 {
+		return model.AdImageSignature{}, false
+	}
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+	for _, signature := range signatures {
+		if signature.Classification == "confirmed-ad" && signature.ByteSize == int64(len(data)) && signature.SHA256 == hash {
+			return signature, true
+		}
+	}
+	return model.AdImageSignature{}, false
+}
+
+func writeBufferedImagePage(destination io.Writer, data []byte, remainder io.Reader, complete bool) (int, error) {
+	written, err := destination.Write(data)
+	if err != nil {
+		return written, err
+	}
+	if written != len(data) {
+		return written, io.ErrShortWrite
+	}
+	if complete {
+		return written, nil
+	}
+	remainingLimit := maxArchivedPageBytes - int64(written) + 1
+	if remainingLimit <= 0 {
+		return written, fmt.Errorf("page exceeded %d MiB", maxArchivedPageBytes>>20)
+	}
+	count, err := io.Copy(destination, io.LimitReader(remainder, remainingLimit))
+	written += int(count)
+	if err != nil {
+		return written, err
+	}
+	return written, nil
 }
 
 func looksLikeHTMLDocument(data []byte) bool {

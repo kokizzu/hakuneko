@@ -124,8 +124,8 @@ func TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest(t *testing.T) {
 	if contentType := response.Header.Get("Content-Type"); contentType != "image/jpeg" {
 		t.Fatalf("cover content type = %q; want image/jpeg", contentType)
 	}
-	if cacheControl := response.Header.Get("Cache-Control"); cacheControl != "private, max-age=86400" {
-		t.Fatalf("cover cache-control = %q; want a one-day private browser cache matching cover.jpg", cacheControl)
+	if cacheControl := response.Header.Get("Cache-Control"); cacheControl != "private, no-cache" {
+		t.Fatalf("cover cache-control = %q; want browser revalidation so refreshed covers appear immediately", cacheControl)
 	}
 	body, err := os.ReadFile(cachePath)
 	if err != nil {
@@ -137,6 +137,34 @@ func TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest(t *testing.T) {
 	}
 	if !bytes.Equal(served.Bytes(), body) {
 		t.Fatal("cover endpoint did not serve the cached cover.jpg")
+	}
+}
+
+func TestDownloadedAdPageInvalidatesCachedMangaCover(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	server := New(store, domain.NewLibrary(store, filepath.Join(root, "legacy.json")), domain.NewScanner(store, root, false, ".cbz"), t.TempDir(), databasePath, root)
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	cachePath, _ := server.mangaCoverCachePath(bookmark.Connector, bookmark.MangaID, "")
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, []byte("stale ad cover"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(root, "chapter.cbz")
+	writePresentationCoverCBZ(t, archivePath, testCoverPNG(t, 2, 2))
+	server.invalidateMangaCoverAfterAdFilter(model.ExistingChapter{
+		Connector: "fixture", MangaID: "alpha", TitleKey: "chapter 1", Title: "Chapter 1",
+		Path: archivePath, PageCount: 1,
+	}, 1)
+	if _, err := os.Stat(cachePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("cached cover stat error = %v; want invalidated cover removed", err)
 	}
 }
 

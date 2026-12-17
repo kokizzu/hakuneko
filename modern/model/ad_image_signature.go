@@ -25,6 +25,40 @@ type AdImageSignature struct {
 	UpdatedAt      time.Time `json:"updatedAt,omitempty"`
 }
 
+type AdImageRestoreManifest struct {
+	FormatVersion int                   `json:"formatVersion"`
+	UpdatedAt     time.Time             `json:"updatedAt"`
+	KnownAds      []AdImageRestoreKnown `json:"knownAds"`
+	RemovedPages  []AdImageRemovedPage  `json:"removedPages"`
+}
+
+type AdImageRestoreKnown struct {
+	SHA256         string    `json:"sha256"`
+	ByteSize       int64     `json:"byteSize"`
+	PerceptualAlgo string    `json:"perceptualAlgorithm"`
+	PerceptualHash string    `json:"perceptualHash"`
+	Width          int       `json:"width"`
+	Height         int       `json:"height"`
+	Format         string    `json:"format"`
+	Classification string    `json:"classification"`
+	Description    string    `json:"description"`
+	Evidence       string    `json:"evidence"`
+	CopyPath       string    `json:"copyPath"`
+	RecordedAt     time.Time `json:"recordedAt"`
+}
+
+type AdImageRemovedPage struct {
+	ArchivePath        string    `json:"archivePath"`
+	ArchiveSHA256      string    `json:"archiveSha256"`
+	ArchiveAfterSHA256 string    `json:"archiveAfterSha256"`
+	EntryName          string    `json:"entryName"`
+	EntryIndex         int       `json:"entryIndex"`
+	EntryCRC32         uint32    `json:"entryCrc32"`
+	ImageSHA256        string    `json:"imageSha256"`
+	CopyPath           string    `json:"copyPath"`
+	RemovedAt          time.Time `json:"removedAt"`
+}
+
 func (s *Store) SaveAdImageSignature(ctx context.Context, signature AdImageSignature) error {
 	signature.SHA256 = strings.ToLower(strings.TrimSpace(signature.SHA256))
 	signature.PerceptualHash = strings.ToLower(strings.TrimSpace(signature.PerceptualHash))

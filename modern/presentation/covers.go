@@ -12,6 +12,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,8 +68,22 @@ func (s *Server) getMangaCover(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadGateway, err.Error())
 	}
 	c.Set(fiber.HeaderContentType, "image/jpeg")
-	c.Set(fiber.HeaderCacheControl, fmt.Sprintf("private, max-age=%d", int(coverCacheTTL.Seconds())))
+	c.Set(fiber.HeaderCacheControl, "private, no-cache")
 	return c.SendFile(cachePath)
+}
+
+func (s *Server) invalidateMangaCoverAfterAdFilter(item model.ExistingChapter, removedPages int) {
+	if removedPages <= 0 {
+		return
+	}
+	cachePath, _ := s.mangaCoverCachePath(item.Connector, item.MangaID, "")
+	if err := os.Remove(cachePath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		logger := s.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("invalidate cached manga cover after ad-page removal", "connector", item.Connector, "error", err)
+	}
 }
 
 func coverSourceMissing(err error) bool {

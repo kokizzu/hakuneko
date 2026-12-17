@@ -19,39 +19,8 @@ import (
 
 const restoreManifestVersion = 1
 
-type restoreManifest struct {
-	FormatVersion int                    `json:"formatVersion"`
-	UpdatedAt     time.Time              `json:"updatedAt"`
-	KnownAds      []knownAdImage         `json:"knownAds"`
-	RemovedPages  []removedAdvertisement `json:"removedPages"`
-}
-
-type knownAdImage struct {
-	SHA256         string    `json:"sha256"`
-	ByteSize       int64     `json:"byteSize"`
-	PerceptualAlgo string    `json:"perceptualAlgorithm"`
-	PerceptualHash string    `json:"perceptualHash"`
-	Width          int       `json:"width"`
-	Height         int       `json:"height"`
-	Format         string    `json:"format"`
-	Classification string    `json:"classification"`
-	Description    string    `json:"description"`
-	Evidence       string    `json:"evidence"`
-	CopyPath       string    `json:"copyPath"`
-	RecordedAt     time.Time `json:"recordedAt"`
-}
-
-type removedAdvertisement struct {
-	ArchivePath        string    `json:"archivePath"`
-	ArchiveSHA256      string    `json:"archiveSha256"`
-	ArchiveAfterSHA256 string    `json:"archiveAfterSha256"`
-	EntryName          string    `json:"entryName"`
-	EntryIndex         int       `json:"entryIndex"`
-	EntryCRC32         uint32    `json:"entryCrc32"`
-	ImageSHA256        string    `json:"imageSha256"`
-	CopyPath           string    `json:"copyPath"`
-	RemovedAt          time.Time `json:"removedAt"`
-}
+type restoreManifest = model.AdImageRestoreManifest
+type knownAdImage = model.AdImageRestoreKnown
 
 func main() {
 	database := flag.String("database", "", "HakuNeko SQLite database")
@@ -249,7 +218,7 @@ func ensureImageCopy(path string, contents []byte, expectedSHA256 string) error 
 }
 
 func readRestoreManifest(path string) (restoreManifest, error) {
-	manifest := restoreManifest{FormatVersion: restoreManifestVersion, KnownAds: []knownAdImage{}, RemovedPages: []removedAdvertisement{}}
+	manifest := restoreManifest{FormatVersion: restoreManifestVersion, KnownAds: []knownAdImage{}, RemovedPages: []model.AdImageRemovedPage{}}
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return manifest, nil
@@ -274,7 +243,7 @@ func readRestoreManifest(path string) (restoreManifest, error) {
 		manifest.KnownAds = []knownAdImage{}
 	}
 	if manifest.RemovedPages == nil {
-		manifest.RemovedPages = []removedAdvertisement{}
+		manifest.RemovedPages = []model.AdImageRemovedPage{}
 	}
 	return manifest, nil
 }
