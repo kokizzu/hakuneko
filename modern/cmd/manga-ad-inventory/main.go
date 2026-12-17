@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -39,6 +40,7 @@ type inventoryOptions struct {
 	ExcludeTitle  string
 	Limit         int
 	ProgressEvery int
+	Workers       int
 }
 
 type inventorySummary struct {
@@ -124,6 +126,18 @@ type archiveScanResult struct {
 	ImageMatches []archiveOccurrence
 }
 
+type archiveScanJob struct {
+	Path     string
+	Relative string
+	Size     int64
+	MtimeNS  int64
+}
+
+type archiveScanOutcome struct {
+	Job    archiveScanJob
+	Result archiveScanResult
+}
+
 type inventoryDB struct {
 	db *sql.DB
 }
@@ -137,12 +151,13 @@ func main() {
 	excludeTitle := flag.String("exclude-title", "", "comma-separated title directory names to exclude, without opening their archives")
 	limit := flag.Int("limit", 0, "maximum archives to visit (0 means no limit)")
 	progressEvery := flag.Int("progress-every", 250, "print progress after this many archives (0 disables progress output)")
+	workers := flag.Int("workers", 4, "bounded archive scanning workers (1-16)")
 	flag.Parse()
 
 	opts := inventoryOptions{
 		DatabasePath: *database, InventoryPath: *inventory, Root: *root,
 		PlanPath: *plan, ExcludeTitle: *excludeTitle,
-		Limit: *limit, ProgressEvery: *progressEvery,
+		Limit: *limit, ProgressEvery: *progressEvery, Workers: *workers,
 	}
 	var err error
 	switch strings.ToLower(strings.TrimSpace(*mode)) {
@@ -225,6 +240,47 @@ func runInventory(ctx context.Context, opts inventoryOptions) (inventorySummary,
 	var summary inventorySummary
 	var archiveLimitReached bool
 	var visited int
+	workers := opts.Workers
+	jobs := make(chan archiveScanJob, workers*2)
+	results := make(chan archiveScanOutcome, workers*2)
+	var workerGroup sync.WaitGroup
+	workerGroup.Add(workers)
+	for worker := 0; worker < workers; worker++ {
+		go func() {
+			defer workerGroup.Done()
+			for job := range jobs {
+				results <- archiveScanOutcome{Job: job, Result: scanArchive(job.Path, bySize)}
+			}
+		}()
+	}
+	inFlight := 0
+	var saveError error
+	nextProgress := opts.ProgressEvery
+	consumeOne := func() error {
+		outcome, ok := <-results
+		if !ok {
+			return errors.New("archive scanner result channel closed before all work completed")
+		}
+		inFlight--
+		if saveError != nil {
+			return nil
+		}
+		if err := store.saveArchive(ctx, outcome.Job.Relative, outcome.Job.Size, outcome.Job.MtimeNS, outcome.Result); err != nil {
+			saveError = err
+			return err
+		}
+		summary.ArchivesProcessed++
+		if outcome.Result.Status == "error" {
+			summary.ArchivesWithErrors++
+		}
+		processed := summary.ArchivesProcessed + summary.ArchivesSkipped
+		if opts.ProgressEvery > 0 && processed >= nextProgress {
+			fmt.Fprintf(os.Stderr, "ad inventory: visited=%d processed=%d unchanged=%d errors=%d elapsed=%s\n",
+				visited, summary.ArchivesProcessed, summary.ArchivesSkipped, summary.ArchivesWithErrors, time.Since(started).Round(time.Second))
+			nextProgress += opts.ProgressEvery
+		}
+		return nil
+	}
 	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return fmt.Errorf("walk manga root at %q: %w", path, walkErr)
@@ -270,26 +326,37 @@ func runInventory(ctx context.Context, opts inventoryOptions) (inventorySummary,
 		}
 		if unchanged {
 			summary.ArchivesSkipped++
+			processed := summary.ArchivesProcessed + summary.ArchivesSkipped
+			if opts.ProgressEvery > 0 && processed >= nextProgress {
+				fmt.Fprintf(os.Stderr, "ad inventory: visited=%d processed=%d unchanged=%d errors=%d elapsed=%s\n",
+					visited, summary.ArchivesProcessed, summary.ArchivesSkipped, summary.ArchivesWithErrors, time.Since(started).Round(time.Second))
+				nextProgress += opts.ProgressEvery
+			}
 		} else {
 			if err := store.markArchiveStale(ctx, relative); err != nil {
 				return err
 			}
-			result := scanArchive(path, bySize)
-			if err := store.saveArchive(ctx, relative, info.Size(), info.ModTime().UnixNano(), result); err != nil {
-				return err
+			if inFlight >= workers*2 {
+				if err := consumeOne(); err != nil {
+					return err
+				}
 			}
-			summary.ArchivesProcessed++
-			if result.Status == "error" {
-				summary.ArchivesWithErrors++
-			}
-		}
-		processed := summary.ArchivesProcessed + summary.ArchivesSkipped
-		if opts.ProgressEvery > 0 && processed > 0 && processed%opts.ProgressEvery == 0 {
-			fmt.Fprintf(os.Stderr, "ad inventory: visited=%d processed=%d unchanged=%d errors=%d elapsed=%s\n",
-				visited, summary.ArchivesProcessed, summary.ArchivesSkipped, summary.ArchivesWithErrors, time.Since(started).Round(time.Second))
+			jobs <- archiveScanJob{Path: path, Relative: relative, Size: info.Size(), MtimeNS: info.ModTime().UnixNano()}
+			inFlight++
 		}
 		return nil
 	})
+	close(jobs)
+	for inFlight > 0 {
+		if consumeErr := consumeOne(); err == nil && consumeErr != nil {
+			err = consumeErr
+		}
+	}
+	workerGroup.Wait()
+	close(results)
+	if err == nil && saveError != nil {
+		err = saveError
+	}
 	if err != nil {
 		return summary, err
 	}
@@ -323,8 +390,8 @@ func validateInventoryOptions(opts inventoryOptions, requireDatabase bool) error
 	if strings.TrimSpace(opts.InventoryPath) == "" || strings.TrimSpace(opts.Root) == "" || strings.TrimSpace(opts.PlanPath) == "" {
 		return errors.New("--inventory, --root, and --plan are required")
 	}
-	if opts.Limit < 0 || opts.ProgressEvery < 0 {
-		return errors.New("--limit and --progress-every cannot be negative")
+	if opts.Limit < 0 || opts.ProgressEvery < 0 || opts.Workers < 1 || opts.Workers > 16 {
+		return errors.New("--limit and --progress-every cannot be negative; --workers must be 1-16")
 	}
 	return nil
 }

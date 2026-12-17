@@ -66,7 +66,7 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	planPath := filepath.Join(root, "state", "inventory-plan.json")
 	opts := inventoryOptions{
 		DatabasePath: databasePath, InventoryPath: inventoryPath, Root: filepath.Join(root, "Manga"),
-		PlanPath: planPath, ExcludeTitle: "King of Apocalypse", ProgressEvery: 0,
+		PlanPath: planPath, ExcludeTitle: "King of Apocalypse", ProgressEvery: 0, Workers: 2,
 	}
 
 	firstRun, err := runInventory(ctx, opts)

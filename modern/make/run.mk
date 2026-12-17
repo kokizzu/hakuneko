@@ -89,8 +89,9 @@ MANGA_AD_INVENTORY_PLAN ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/invent
 MANGA_AD_EXCLUDE_TITLE ?=
 MANGA_AD_LIMIT ?= 0
 MANGA_AD_PROGRESS_EVERY ?= 250
+MANGA_AD_SCAN_WORKERS ?= 4
 manga-ad-inventory-scan:
-	go run ./cmd/manga-ad-inventory --mode scan --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)" --limit "$(MANGA_AD_LIMIT)" --progress-every "$(MANGA_AD_PROGRESS_EVERY)"
+	go run ./cmd/manga-ad-inventory --mode scan --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)" --limit "$(MANGA_AD_LIMIT)" --progress-every "$(MANGA_AD_PROGRESS_EVERY)" --workers "$(MANGA_AD_SCAN_WORKERS)"
 
 manga-ad-inventory-report:
 	go run ./cmd/manga-ad-inventory --mode report --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)"
