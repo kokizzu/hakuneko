@@ -6,6 +6,19 @@ import path from 'node:path';
 
 const baseURL = process.env.HAKUNEKO_URL || 'http://127.0.0.1:4077';
 const readerURL = process.env.HAKUNEKO_READER_URL || '';
+const requestedMangaURL = process.env.HAKUNEKO_MANGA_URL?.trim() || '';
+const requestedMangaView = process.env.HAKUNEKO_MANGA_VIEW?.trim() || 'table';
+let mangaRoute = '';
+if (requestedMangaURL) {
+  const candidate = new URL(requestedMangaURL, baseURL);
+  if (candidate.origin !== new URL(baseURL).origin || candidate.pathname !== '/manga.html') {
+    throw new Error('HAKUNEKO_MANGA_URL must be a same-origin /manga.html URL');
+  }
+  if (!['table', 'covers'].includes(requestedMangaView)) {
+    throw new Error('HAKUNEKO_MANGA_VIEW must be table or covers');
+  }
+  mangaRoute = candidate.toString();
+}
 const readerStartPage = Number(process.env.HAKUNEKO_READER_START_PAGE || 0);
 const auditAllPriorPages = process.env.HAKUNEKO_READER_AUDIT_ALL_PRIOR === '1';
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'hakuneko-live-pages-'));
@@ -159,7 +172,26 @@ try {
       })();`,
     });
   }
-  const pages = [
+  if (mangaRoute) {
+    await command('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        try {
+          const key = 'hakuneko:cover-views:v1';
+          const views = JSON.parse(localStorage.getItem(key) || '{}');
+          views.chapters = ${JSON.stringify(requestedMangaView)};
+          localStorage.setItem(key, JSON.stringify(views));
+        } catch {}
+      })();`,
+    });
+  }
+  const pages = mangaRoute ? [
+    {
+      route: mangaRoute,
+      label: 'manga',
+      api: ['/api/manga/chapters'],
+      ready: (body) => /Showing\s+[\d,]+\s+of\s+[\d,]+\s+chapters\./.test(body),
+    },
+  ] : [
     { route: '/', label: 'overview', api: ['/api/status', '/api/queue'], ready: (body) => body.includes('Overview') },
     { route: '/bookmarks.html', label: 'bookmarks', api: ['/api/status', '/api/sources', '/api/bookmarks'], ready: (body) => body.includes('Showing') && !body.includes('Loading bookmarks…') },
     { route: '/settings.html', label: 'settings', api: ['/api/status', '/api/settings', '/api/database/usage'], ready: (body) => body.includes('Database size and table rows') },
@@ -169,6 +201,7 @@ try {
   for (const page of pages) {
     activePageLabel = page.label;
     completedPaths.clear();
+    const navigationStartedAt = Date.now();
     if (page.label === 'bookmarks') {
       await command('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false });
     }
@@ -192,6 +225,7 @@ try {
       const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
       throw new Error(`${error.message} DOM=${JSON.stringify(diagnostic)} browserErrors=${JSON.stringify(pageErrors)}`);
     }
+    const chapterViewReadyAt = Date.now();
     try {
       await waitUntil(async () => [...completedPaths], (paths) => page.api.every((apiPath) => paths.includes(apiPath)), `${page.label} API responses`);
     } catch (error) {
@@ -204,6 +238,47 @@ try {
     assert.ok(mounted, `${page.label} page mounted its application view`);
     const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
     assert.deepEqual(pageErrors, [], `${page.label} page has no JavaScript or resource errors`);
+    if (page.label === 'manga' && mangaRoute) {
+      const chapterView = await evaluate(`(() => {
+        const navigation = performance.getEntriesByType('navigation')[0];
+        const resources = performance.getEntriesByType('resource');
+        const chapterRequests = resources
+          .filter((entry) => {
+            try { return new URL(entry.name).pathname === '/api/manga/chapters'; } catch { return false; }
+          })
+          .map((entry) => Math.round(entry.duration));
+        const thumbnails = [...document.querySelectorAll('.coverThumbnail')];
+        const images = thumbnails.flatMap((thumbnail) => [...thumbnail.querySelectorAll('img')]);
+        const visibleImages = images.filter((image) => {
+          const bounds = image.getBoundingClientRect();
+          return bounds.top < innerHeight && bounds.bottom > 0;
+        });
+        const apiRequests = resources
+          .filter((entry) => {
+            try { return new URL(entry.name).pathname.startsWith('/api/manga/'); } catch { return false; }
+          })
+          .map((entry) => ({ path: new URL(entry.name).pathname, ms: Math.round(entry.duration) }));
+        return {
+          title: document.querySelector('.mangaHeadingTitle')?.textContent.trim() || '',
+          result: document.querySelector('.chapterResultCount')?.textContent.trim() || '',
+          view: [...document.querySelectorAll('.coverViewToggle button')].find((button) => button.getAttribute('aria-pressed') === 'true')?.textContent.trim() || '',
+          tableRows: document.querySelectorAll('.mangaChapterTable tbody tr').length,
+          coverCards: document.querySelectorAll('.chapterCoverCard').length,
+          thumbnails: thumbnails.length,
+          coverImages: images.length,
+          visibleCoverImages: visibleImages.length,
+          loadedVisibleCoverImages: visibleImages.filter((image) => image.complete && image.naturalWidth > 0).length,
+          chapterRequestMs: chapterRequests,
+          apiRequests,
+          domContentLoadedMs: navigation ? Math.round(navigation.domContentLoadedEventEnd) : null,
+          loadEventMs: navigation ? Math.round(navigation.loadEventEnd) : null,
+          refreshing: [...document.querySelectorAll('[role="status"]')].some((element) => element.textContent.includes('Refreshing the live chapter list')),
+        };
+      })()`);
+      assert.equal(chapterView.view.toLowerCase(), requestedMangaView, `chapter page opened in requested ${requestedMangaView} view: ${JSON.stringify(chapterView)}`);
+      assert.ok(chapterView.tableRows > 0 || chapterView.coverCards > 0, `chapter view rendered rows or cards: ${JSON.stringify(chapterView)}`);
+      process.stdout.write(`manga first chapter view: ${chapterViewReadyAt - navigationStartedAt}ms; title=${JSON.stringify(chapterView.title)}; ${chapterView.result}; view=${chapterView.view}; rows=${chapterView.tableRows}; cards=${chapterView.coverCards}; thumbnails=${chapterView.thumbnails}; images=${chapterView.loadedVisibleCoverImages}/${chapterView.visibleCoverImages} visible (${chapterView.coverImages} total); chapter API ms=${chapterView.chapterRequestMs.join(',') || 'pending'}; manga API=${chapterView.apiRequests.map((request) => `${request.path}:${request.ms}ms`).join(',') || 'none'}; DOMContentLoaded=${chapterView.domContentLoadedMs}ms; load=${chapterView.loadEventMs}ms; refreshing=${chapterView.refreshing}\n`);
+    }
     if (page.label === 'bookmarks') {
       const bookmarkLink = await evaluate(`(() => {
         const row = document.querySelector('.bookmarkTable tbody tr');
