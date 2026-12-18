@@ -29,6 +29,21 @@ test('automatic layout keeps landscape pages single on a landscape screen', () =
   assert.equal(resolveReaderLayout('auto', 0.72, 1880, 1080, 1.42), 'single');
 });
 
+test('automatic layout uses continuous scrolling for Manhwa and Webtoon tags', () => {
+  const portraitSlices = [1.3, 1.3, 1.3, 1.3];
+  for (const tag of ['Manhwa', 'webtoon']) {
+    assert.equal(resolveReaderLayout('auto', 1.3, 1880, 1080, 1.3, [tag]), 'scroll');
+    assert.deepEqual(readerPageGroups('auto', portraitSlices, 1880, 1080, [tag]), [[0], [1], [2], [3]]);
+  }
+  assert.equal(resolveReaderLayout('auto', 1.3, 1880, 1080, 1.3, ['Seinen']), 'double-rtl');
+});
+
+test('explicit reader layout choices override title tags', () => {
+  assert.equal(resolveReaderLayout('single', 1.3, 1880, 1080, 1.3, ['Manhwa']), 'single');
+  assert.equal(resolveReaderLayout('double-rtl', 1.3, 1880, 1080, 1.3, ['Manhwa']), 'double-rtl');
+  assert.deepEqual(readerPageGroups('double-rtl', [1.3, 1.3, 1.3], 1880, 1080, ['Manhwa']), [[0, 1], [2]]);
+});
+
 test('automatic layout pairs only two portrait pages on a landscape screen', () => {
   assert.equal(resolveReaderLayout('auto', 1.42, 1880, 1080, 1.38), 'double-rtl', 'manga spreads default to Japanese right-to-left reading order');
   assert.equal(resolveReaderLayout('auto', 1.42, 1880, 1080, 0.72), 'single');

@@ -71,6 +71,9 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.UpdateBookmarkTags(ctx, "fixture", "alpha", []string{"Manhwa", "Drama"}); err != nil {
+		t.Fatal(err)
+	}
 	titleKey := domain.ChapterTitleKey("Chapter 1", "en")
 	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
 		Connector: "fixture", MangaID: "alpha", TitleKey: titleKey, Title: "Chapter 1", Path: archivePath,
@@ -116,8 +119,9 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 		t.Fatalf("reader page list status = %d", pagesResponse.StatusCode)
 	}
 	var pages struct {
-		MangaTitle string `json:"mangaTitle"`
-		Title      string `json:"title"`
+		MangaTitle string   `json:"mangaTitle"`
+		Title      string   `json:"title"`
+		Tags       []string `json:"tags"`
 		Pages      []struct {
 			Index     int    `json:"index"`
 			PageIndex int    `json:"pageIndex"`
@@ -127,7 +131,7 @@ func TestMangaAndReaderRoutesListAndServeDownloadedCBZPages(t *testing.T) {
 	if err := json.NewDecoder(pagesResponse.Body).Decode(&pages); err != nil {
 		t.Fatal(err)
 	}
-	if pages.MangaTitle != "Manga Alpha" || pages.Title != "Chapter 1" || len(pages.Pages) != 2 || pages.Pages[0].Index != 1 || pages.Pages[0].PageIndex != 0 || pages.Pages[0].Name != "0001.png" || pages.Pages[1].Index != 2 || pages.Pages[1].PageIndex != 1 || pages.Pages[1].Name != "0002" {
+	if pages.MangaTitle != "Manga Alpha" || pages.Title != "Chapter 1" || len(pages.Tags) != 2 || pages.Tags[0] != "Drama" || pages.Tags[1] != "Manhwa" || len(pages.Pages) != 2 || pages.Pages[0].Index != 1 || pages.Pages[0].PageIndex != 0 || pages.Pages[0].Name != "0001.png" || pages.Pages[1].Index != 2 || pages.Pages[1].PageIndex != 1 || pages.Pages[1].Name != "0002" {
 		t.Fatalf("reader pages = %+v", pages)
 	}
 

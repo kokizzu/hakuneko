@@ -1,6 +1,6 @@
 <script>
   import { onMount, tick } from 'svelte';
-  import { chapterNeighborsDescending, chapterPositionDescending, loadReaderPreferences, nextReaderPageGroup, readerChapterBoundaryTarget, readerHeading, readerPageGroup, readerPageGroups, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
+  import { chapterNeighborsDescending, chapterPositionDescending, loadReaderPreferences, nextReaderPageGroup, readerChapterBoundaryTarget, readerHeading, readerPageGroup, readerPageGroups, readerTitleUsesContinuousScroll, resolveReaderLayout, saveReaderPreferences } from '../lib/reader-state.js';
 
   const params = new URLSearchParams(window.location.search);
   const connector = params.get('connector') || '';
@@ -8,6 +8,7 @@
   let titleKey = params.get('titleKey') || '';
   const chapterId = params.get('chapterId') || '';
   let mangaTitle = '';
+  let mangaTags = [];
   let title = 'Manga reader';
   let pages = [];
   let index = 0;
@@ -134,7 +135,7 @@
 
   async function inspectActiveSpread(pageIndex = index) {
     await Promise.all([inspectPageAspect(pageIndex), inspectPageAspect(pageIndex + 1)]);
-    const needsScrollDimensions = layout === 'scroll' || (layout === 'auto' && pageAspectRatios[pageIndex] >= 1.8);
+    const needsScrollDimensions = layout === 'scroll' || (layout === 'auto' && (readerTitleUsesContinuousScroll(mangaTags) || pageAspectRatios[pageIndex] >= 1.8));
     if ((livePreview || layout === 'single') && !needsScrollDimensions) return;
     const lastPageIndex = Math.min(pages.length - 1, pageIndex + 1);
     for (let first = 0; first <= lastPageIndex; first += 8) {
@@ -337,6 +338,7 @@
       }
       const result = await response.json();
       mangaTitle = result.mangaTitle || mangaTitle;
+      mangaTags = Array.isArray(result.tags) ? result.tags : [];
       title = result.title || title;
       titleKey = result.titleKey || titleKey;
       pages = result.pages || [];
@@ -454,7 +456,7 @@
     pageError = '';
     try {
       await Promise.all([inspectPageAspect(target), inspectPageAspect(target + 1)]);
-      const preparedGroups = readerPageGroups(layout, pageAspectRatios, viewportWidth, viewportHeight);
+      const preparedGroups = readerPageGroups(layout, pageAspectRatios, viewportWidth, viewportHeight, mangaTags);
       target = nextReaderPageGroup(preparedGroups, index, delta);
       const targetGroup = readerPageGroup(preparedGroups, target);
       if (target < 0 || target >= pages.length || target === index || !targetGroup.length) return;
@@ -465,6 +467,7 @@
         viewportWidth,
         viewportHeight,
         pageAspectRatios[target + 1] || 0,
+        mangaTags,
       ) === 'scroll';
       if (targetUsesScroll) {
         scrollTrackingSuspended = true;
@@ -615,9 +618,9 @@
   }
 
   $: activePage = pages[index];
-  $: pageGroups = readerPageGroups(layout, pageAspectRatios, viewportWidth, viewportHeight);
+  $: pageGroups = readerPageGroups(layout, pageAspectRatios, viewportWidth, viewportHeight, mangaTags);
   $: activeGroup = readerPageGroup(pageGroups, index);
-  $: activePageLayout = resolveReaderLayout(layout, pageAspectRatios[index] || 0, viewportWidth, viewportHeight, pageAspectRatios[index + 1] || 0);
+  $: activePageLayout = resolveReaderLayout(layout, pageAspectRatios[index] || 0, viewportWidth, viewportHeight, pageAspectRatios[index + 1] || 0, mangaTags);
   $: isScroll = activePageLayout === 'scroll';
   $: isDouble = !isScroll && activeGroup.length === 2;
   $: fitSolo = !isScroll && !isDouble && ['auto', 'double-ltr', 'double-rtl'].includes(layout);

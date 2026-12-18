@@ -62,8 +62,14 @@ export function normalizeReaderPreferences(value = {}) {
   };
 }
 
-export function resolveReaderLayout(mode, pageAspectRatio, screenWidth, screenHeight, nextPageAspectRatio = 0) {
+export function readerTitleUsesContinuousScroll(tags) {
+  if (!Array.isArray(tags)) return false;
+  return tags.some((tag) => ['manhwa', 'webtoon'].includes(String(tag || '').trim().toLowerCase()));
+}
+
+export function resolveReaderLayout(mode, pageAspectRatio, screenWidth, screenHeight, nextPageAspectRatio = 0, mangaTags = []) {
   if (mode === 'scroll' || mode === 'single') return mode;
+  if (mode === 'auto' && readerTitleUsesContinuousScroll(mangaTags)) return 'scroll';
   if (mode === 'auto' && Number.isFinite(pageAspectRatio) && pageAspectRatio >= 1.8) return 'scroll';
   if (mode === 'auto' && Number.isFinite(nextPageAspectRatio) && nextPageAspectRatio >= 1.8) return 'single';
   const explicitDouble = mode === 'double-ltr' || mode === 'double-rtl';
@@ -78,12 +84,12 @@ export function resolveReaderLayout(mode, pageAspectRatio, screenWidth, screenHe
   return 'double-rtl';
 }
 
-export function readerPageGroups(mode, pageAspectRatios, screenWidth, screenHeight) {
+export function readerPageGroups(mode, pageAspectRatios, screenWidth, screenHeight, mangaTags = []) {
   const groups = [];
   for (let index = 0; index < pageAspectRatios.length;) {
     const current = Number(pageAspectRatios[index]) || 0;
     const next = Number(pageAspectRatios[index + 1]) || 0;
-    const layout = resolveReaderLayout(mode, current, screenWidth, screenHeight, next);
+    const layout = resolveReaderLayout(mode, current, screenWidth, screenHeight, next, mangaTags);
     if ((layout === 'double-ltr' || layout === 'double-rtl') && index + 1 < pageAspectRatios.length) {
       groups.push([index, index + 1]);
       index += 2;

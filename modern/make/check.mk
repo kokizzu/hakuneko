@@ -4,6 +4,7 @@ test:
 
 test-reader:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./presentation -run '^Test.*Reader'
+	cd svelte && node --test ./src/lib/reader-state.test.js
 
 test-ocecomic:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestOceComic'
