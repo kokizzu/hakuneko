@@ -1,4 +1,4 @@
-.PHONY: build go-build frontend-build format-go clean-go-cache clean-go-cache-dir-plan clean-go-cache-dir-apply clean-task-scratch-plan clean-task-scratch-apply clean-task-files-plan clean-task-files-apply archive-task-files-plan archive-task-files-apply archive-task-files-verify test-clean-task-scratch test-clean-go-cache-dir
+.PHONY: build go-build frontend-build generate-favicon format-go clean-go-cache clean-go-cache-dir-plan clean-go-cache-dir-apply clean-task-scratch-plan clean-task-scratch-apply clean-task-files-plan clean-task-files-apply archive-task-files-plan archive-task-files-apply archive-task-files-verify test-clean-task-scratch test-clean-go-cache-dir
 
 build: frontend-build go-build
 
@@ -7,6 +7,9 @@ go-build:
 
 frontend-build:
 	sh ./scripts/build-frontend.sh
+
+generate-favicon:
+	sh ./scripts/generate-favicon.sh
 
 format-go:
 	sh ./scripts/format-go.sh

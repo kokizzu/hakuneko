@@ -28,9 +28,10 @@ try {
     await cp(join(source, 'assets', entry), join(output, 'assets', entry), { recursive: true });
   }
 } catch {}
+await cp(join(output, 'assets', 'favicon.ico'), join(output, 'favicon.ico'));
 
 const assetHash = createHash('sha256');
-for (const asset of [...pages.map((page) => `${page}.js`), 'app.css', 'favicon.svg']) {
+for (const asset of [...pages.map((page) => `${page}.js`), 'app.css', 'favicon.svg', 'favicon.ico']) {
   assetHash.update(asset).update(await readFile(join(output, 'assets', asset)));
 }
 const assetVersion = assetHash.digest('hex').slice(0, 12);
@@ -43,6 +44,7 @@ for (const page of pages) {
   const html = sourceHTML
     .replaceAll(`${entry}"`, `${entry}?v=${assetVersion}"`)
     .replaceAll('/assets/app.css"', `/assets/app.css?v=${assetVersion}"`)
-    .replaceAll('/assets/favicon.svg"', `/assets/favicon.svg?v=${assetVersion}"`);
+    .replaceAll('/assets/favicon.svg"', `/assets/favicon.svg?v=${assetVersion}"`)
+    .replaceAll('/favicon.ico"', `/favicon.ico?v=${assetVersion}"`);
   await writeFile(join(output, `${page}.html`), html);
 }
