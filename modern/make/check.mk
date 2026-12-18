@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-comicextra test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-catalog verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-comicextra test-ysk-comics test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-catalog verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -8,6 +8,9 @@ test-reader:
 
 test-ocecomic:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestOceComic'
+
+test-ysk-comics:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestYSKComics' -count=1
 
 test-catalog:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestAdditionalSiteCatalogSearchAdapters$$' -count=1

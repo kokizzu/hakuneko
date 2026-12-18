@@ -137,6 +137,7 @@ func NewConnectors() map[string]Connector {
 		"comick":               comicKConnector{apiURL: "https://api.comick.dev", catalogAPIURL: "https://api.comick.dev", imageBase: "https://meo.comick.pictures"},
 		"arcticcoldwar":        arcticColdWarConnector{base: "https://arcticcoldwar.com"},
 		"dynasty":              siteConnector{id: "dynasty", base: "https://dynasty-scans.com", kind: "dynasty", defaultLanguage: "en"},
+		"yskcomics":            yskComicsConnector{siteBase: "https://www.ysk-comics.com", apiBase: "https://api.ysk-comics.com/api/v1", cdnHost: "cdn.ysk-comics.com"},
 	}
 	connectors["batoto"] = newSourceFallbackConnectorWithRoutes("batoto", connectors["batoto"], map[string]Connector{
 		"mangadex":  connectors["mangadex"],

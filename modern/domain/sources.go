@@ -61,6 +61,9 @@ func connectorSourceMetadata(connector Connector) (baseURL, language string) {
 	if source, ok := connector.(arcticColdWarConnector); ok {
 		return source.base, "en"
 	}
+	if source, ok := connector.(yskComicsConnector); ok {
+		return source.siteBase, "en"
+	}
 	if _, ok := connector.(mangaHubConnector); ok {
 		return "https://mangahub.io", "multi"
 	}
@@ -144,6 +147,8 @@ func sourceDisplayName(id string) string {
 		return "Dynasty Reader"
 	case "arcticcoldwar":
 		return "Arctic Cold War"
+	case "yskcomics":
+		return "YSK Comics"
 	default:
 		if id == "" {
 			return "Unknown source"
@@ -233,6 +238,17 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 			}
 			parsed.RawQuery = ""
 			title = strings.Title(strings.ReplaceAll(path.Base(parsed.Path), "_", " "))
+		} else if source.ID == "yskcomics" {
+			slug, slugErr := yskMangaSlug(parsed.String(), source.URL)
+			if slugErr != nil {
+				continue
+			}
+			parsed.Scheme = "https"
+			parsed.Host = "www.ysk-comics.com"
+			parsed.Path = "/en/comic/" + slug
+			parsed.RawPath = ""
+			parsed.RawQuery = ""
+			title = yskTitleFromSlug(slug)
 		}
 		if title == "" {
 			return model.Bookmark{}, errors.New("manga URL does not contain a title")
