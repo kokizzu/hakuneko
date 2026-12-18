@@ -453,7 +453,7 @@
               <tr>
                 <td class="titleCell">
                   <div class="mangaChapterTitle">
-                    <CoverThumbnail connector={connector} mangaId={mangaId} chapterId={chapter.id} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} href={chapterCoverURL(chapter)} />
+                    <CoverThumbnail connector={connector} mangaId={mangaId} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} href={chapterCoverURL(chapter)} />
                     {#if chapter.downloaded}
                       <a class="chapterTitleLink" href={readerURL(chapter)}>{chapter.title}</a>
                     {:else}

@@ -1073,6 +1073,13 @@ try {
         const action = row.querySelector('.chapterActionCell .actionLink');
         return { action: action?.textContent.trim(), coverTag: row.querySelector('.coverThumbnail')?.tagName, coverHref: row.querySelector('.coverThumbnail')?.getAttribute('href'), actionHref: action?.getAttribute('href') };
       }).filter((item) => item.action))()`);
+      const chapterTableCoverSources = await browserSession.evaluate(`Array.from(document.querySelectorAll('.mangaChapterTable tbody .coverThumbnail')).map((cover) => {
+        const url = new URL(cover.dataset.coverSrc, location.href);
+        return { url: url.href, chapterSpecific: url.searchParams.has('chapterId') };
+      })`);
+      assert.ok(chapterTableCoverSources.length > 1, 'chapter table fixture has multiple cover thumbnails');
+      assert.equal(chapterTableCoverSources.some((item) => item.chapterSpecific), false, 'table thumbnails reuse the manga first-chapter cover instead of requesting a cover for every chapter');
+      assert.equal(new Set(chapterTableCoverSources.map((item) => item.url)).size, 1, 'all table rows share one title-cover URL');
       for (const actionName of ['Read', 'Preview']) {
         const item = chapterCoverActions.find((candidate) => candidate.action === actionName);
         assert.ok(item, `fixture includes a chapter ${actionName.toLowerCase()} action`);
@@ -1081,6 +1088,11 @@ try {
       }
       await browserSession.evaluate(`document.querySelector('.coverViewToggle button:last-child')?.click()`);
       await browserSession.evaluate('new Promise((resolve) => requestAnimationFrame(resolve))');
+      const chapterGridCoverSources = await browserSession.evaluate(`Array.from(document.querySelectorAll('.chapterCoverGrid .coverThumbnail')).map((cover) => {
+        const url = new URL(cover.dataset.coverSrc, location.href);
+        return { url: url.href, chapterSpecific: url.searchParams.has('chapterId') };
+      })`);
+      assert.ok(chapterGridCoverSources.filter((item) => item.chapterSpecific).length > 1, 'Covers mode retains chapter-specific covers for chapters with source IDs');
       const chapterCardActions = await browserSession.evaluate(`(() => Array.from(document.querySelectorAll('.chapterCoverCard')).map((card) => {
         const action = card.querySelector('.chapterCoverActions .actionLink');
         const cover = card.querySelector('.coverThumbnail');
