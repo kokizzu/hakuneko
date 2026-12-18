@@ -21,6 +21,7 @@ help:
 	@printf '%s\n' '  make test-bookmark-rollup run canonical bookmark chapter-count regressions'
 	@printf '%s\n' '  make test-comicextra run the ComicExtra JavaScript-interstitial regression'
 	@printf '%s\n' '  make test-ysk-comics run YSK Comics URL, API, pagination, and image regressions'
+	@printf '%s\n' '  make test-xoxocomic run Xoxocomic chapter-title and page regressions'
 	@printf '%s\n' '  make test-reader run focused downloaded-reader regressions'
 	@printf '%s\n' '  make test-catalog run focused catalog-search adapter regressions'
 	@printf '%s\n' '  make test-existing-download-importer run the canonical archive importer regression'

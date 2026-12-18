@@ -50,3 +50,31 @@ func TestXoxocomicListsIssuesInNumericOrderAndAllPages(t *testing.T) {
 		t.Fatalf("page referers = %+v; want issue URL %q", pages, chapters[0].ID)
 	}
 }
+
+func TestXoxocomicReplacesIssueNavigationLabelsWithStableIssueTitles(t *testing.T) {
+	const seriesPath = "/comic/animosity"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != seriesPath {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprint(w, `<html><head><script type="application/ld+json">{"@type":"ComicSeries","name":"Animosity"}</script></head><body><a href="/comic/animosity/issue-28">Latest Issue</a><a href="/comic/animosity/issue-1">Start Reading</a><a href="/comic/animosity/issue-2">Animosity Issue #2</a></body></html>`)
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "xoxocomic", base: server.URL, kind: "xoxocomic", defaultLanguage: "en"}
+	bookmark := model.Bookmark{Connector: "xoxocomic", MangaID: server.URL + seriesPath, Title: "Animosity"}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"Animosity Issue #1", "Animosity Issue #2", "Animosity Issue #28"}
+	if len(chapters) != len(want) {
+		t.Fatalf("got %d chapters; want %d: %+v", len(chapters), len(want), chapters)
+	}
+	for index, expected := range want {
+		if chapters[index].Title != expected {
+			t.Errorf("chapter %d title = %q; want %q", index, chapters[index].Title, expected)
+		}
+	}
+}

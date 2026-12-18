@@ -71,8 +71,24 @@ func xoxocomicChapters(ctx context.Context, client *http.Client, base string, bo
 		return nil, errors.New("Xoxocomic series page has no issue links")
 	}
 	title, tags := xoxocomicSeriesMetadata(doc, bookmark.Title)
+	for index := range chapters {
+		issueNumber, ok := xoxocomicIssueNumber(chapters[index].ID)
+		if !ok || !xoxocomicNavigationLabel(chapters[index].Title) {
+			continue
+		}
+		seriesTitle := strings.TrimSpace(title)
+		if seriesTitle == "" {
+			seriesTitle = strings.TrimSpace(bookmark.Title)
+		}
+		chapters[index].Title = seriesTitle + " Issue #" + strconv.Itoa(issueNumber)
+	}
 	attachMangaMetadata(chapters, title, tags)
 	return chapters, nil
+}
+
+func xoxocomicNavigationLabel(title string) bool {
+	title = strings.TrimSpace(title)
+	return strings.EqualFold(title, "Start Reading") || strings.EqualFold(title, "Latest Issue")
 }
 
 func xoxocomicIssueNumber(rawURL string) (int, bool) {
