@@ -30,7 +30,7 @@ try {
 } catch {}
 
 const assetHash = createHash('sha256');
-for (const asset of [...pages.map((page) => `${page}.js`), 'app.css']) {
+for (const asset of [...pages.map((page) => `${page}.js`), 'app.css', 'favicon.svg']) {
   assetHash.update(asset).update(await readFile(join(output, 'assets', asset)));
 }
 const assetVersion = assetHash.digest('hex').slice(0, 12);
@@ -42,6 +42,7 @@ for (const page of pages) {
   const entry = `/assets/${page}.js`;
   const html = sourceHTML
     .replaceAll(`${entry}"`, `${entry}?v=${assetVersion}"`)
-    .replaceAll('/assets/app.css"', `/assets/app.css?v=${assetVersion}"`);
+    .replaceAll('/assets/app.css"', `/assets/app.css?v=${assetVersion}"`)
+    .replaceAll('/assets/favicon.svg"', `/assets/favicon.svg?v=${assetVersion}"`);
   await writeFile(join(output, `${page}.html`), html);
 }
