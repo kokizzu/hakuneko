@@ -37,19 +37,19 @@ func main() {
 	} else if importErr == nil {
 		slog.Info("legacy bookmarks imported", "count", importReport.Imported, "changed", importReport.Changed)
 	}
+	baselineCtx, baselineCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if rekeyErr := library.RekeyDownloadedChapters(baselineCtx); rekeyErr != nil {
+		slog.Warn("existing chapter key migration failed", "error", rekeyErr)
+	}
 	if importErr == nil {
-		baselineCtx, baselineCancel := context.WithTimeout(context.Background(), 30*time.Second)
-		if rekeyErr := library.RekeyDownloadedChapters(baselineCtx); rekeyErr != nil {
-			slog.Warn("existing chapter key migration failed", "error", rekeyErr)
-		}
 		baseline, baselineErr := library.ImportExistingDownloads(baselineCtx, cfg.DownloadDir, cfg.UseSubdirectory, cfg.ChapterFormat)
-		baselineCancel()
 		if baselineErr != nil {
 			slog.Warn("existing chapter baseline import failed", "error", baselineErr)
 		} else {
 			slog.Info("existing chapter baseline indexed", "paths", baseline.Files, "databaseRows", baseline.Rows, "invalidDirectoryRowsRemoved", baseline.InvalidDirectoryRowsRemoved)
 		}
 	}
+	baselineCancel()
 
 	scanner := domain.NewScanner(store, cfg.DownloadDir, cfg.UseSubdirectory, cfg.ChapterFormat)
 	if retryHours, found, settingErr := store.ConnectorRetryHours(context.Background()); settingErr != nil {

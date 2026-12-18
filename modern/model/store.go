@@ -1654,40 +1654,76 @@ func (s *Store) GetDownloadedChapter(ctx context.Context, connector, mangaID, ti
 	return chapter, nil
 }
 
+// RekeyDownloadedChapters updates downloaded chapter keys and their saved read markers.
 func (s *Store) RekeyDownloadedChapters(ctx context.Context, canonicalize func(connector, mangaID, mangaTitle, title string) (string, string)) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT d.connector,d.manga_id,coalesce(b.title,''),d.title_key,d.title,d.download_path,d.page_count
-FROM downloaded_chapters d LEFT JOIN bookmarks b ON b.connector=d.connector AND b.manga_id=d.manga_id`)
-	if err != nil {
-		return err
-	}
 	type rekey struct {
 		connector  string
 		mangaID    string
 		mangaTitle string
 		oldKey     string
 		title      string
-		path       string
-		pageCount  int
 		newTitle   string
 		newKey     string
 	}
-	items := make([]rekey, 0)
-	for rows.Next() {
-		var item rekey
-		if err := rows.Scan(&item.connector, &item.mangaID, &item.mangaTitle, &item.oldKey, &item.title, &item.path, &item.pageCount); err != nil {
-			_ = rows.Close()
+	type readStateRekey struct {
+		rekey
+		chapterID string
+		readAt    int64
+	}
+	readRekeys := func(query string) ([]rekey, error) {
+		rows, err := s.db.QueryContext(ctx, query)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		items := make([]rekey, 0)
+		for rows.Next() {
+			var item rekey
+			if err := rows.Scan(&item.connector, &item.mangaID, &item.mangaTitle, &item.oldKey, &item.title); err != nil {
+				return nil, err
+			}
+			item.newTitle, item.newKey = canonicalize(item.connector, item.mangaID, item.mangaTitle, item.title)
+			if item.newTitle != "" && item.newKey != "" && (item.newKey != item.oldKey || item.newTitle != item.title) {
+				items = append(items, item)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return items, nil
+	}
+	downloadedItems, err := readRekeys(`SELECT d.connector,d.manga_id,coalesce(b.title,''),d.title_key,d.title
+FROM downloaded_chapters d LEFT JOIN bookmarks b ON b.connector=d.connector AND b.manga_id=d.manga_id`)
+	if err != nil {
+		return err
+	}
+	progressItems, err := readRekeys(`SELECT p.connector,p.manga_id,coalesce(b.title,''),p.title_key,p.chapter_title
+FROM reading_progress p LEFT JOIN bookmarks b ON b.connector=p.connector AND b.manga_id=p.manga_id`)
+	if err != nil {
+		return err
+	}
+	readStateRows, err := s.db.QueryContext(ctx, `SELECT r.connector,r.manga_id,coalesce(b.title,''),r.title_key,r.chapter_title,r.chapter_id,r.read_at
+FROM chapter_read_states r LEFT JOIN bookmarks b ON b.connector=r.connector AND b.manga_id=r.manga_id`)
+	if err != nil {
+		return err
+	}
+	readStateItems := make([]readStateRekey, 0)
+	for readStateRows.Next() {
+		var item readStateRekey
+		if err := readStateRows.Scan(&item.connector, &item.mangaID, &item.mangaTitle, &item.oldKey, &item.title, &item.chapterID, &item.readAt); err != nil {
+			_ = readStateRows.Close()
 			return err
 		}
 		item.newTitle, item.newKey = canonicalize(item.connector, item.mangaID, item.mangaTitle, item.title)
 		if item.newTitle != "" && item.newKey != "" && (item.newKey != item.oldKey || item.newTitle != item.title) {
-			items = append(items, item)
+			readStateItems = append(readStateItems, item)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
+	if err := readStateRows.Err(); err != nil {
+		_ = readStateRows.Close()
 		return err
 	}
-	if err := rows.Close(); err != nil {
+	if err := readStateRows.Close(); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -1695,7 +1731,7 @@ FROM downloaded_chapters d LEFT JOIN bookmarks b ON b.connector=d.connector AND 
 		return err
 	}
 	defer tx.Rollback()
-	for _, item := range items {
+	for _, item := range downloadedItems {
 		if item.newKey == item.oldKey {
 			if _, err := tx.ExecContext(ctx, `UPDATE downloaded_chapters SET title=? WHERE connector=? AND manga_id=? AND title_key=?`,
 				item.newTitle, item.connector, item.mangaID, item.oldKey); err != nil {
@@ -1709,6 +1745,32 @@ SELECT connector,manga_id,?,?,download_path,page_count,discovered_at,downloaded_
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.connector, item.mangaID, item.oldKey); err != nil {
+			return err
+		}
+	}
+	for _, item := range progressItems {
+		if _, err := tx.ExecContext(ctx, `UPDATE reading_progress SET title_key=?,chapter_title=? WHERE connector=? AND manga_id=?`,
+			item.newKey, item.newTitle, item.connector, item.mangaID); err != nil {
+			return err
+		}
+	}
+	for _, item := range readStateItems {
+		if item.newKey == item.oldKey {
+			if _, err := tx.ExecContext(ctx, `UPDATE chapter_read_states SET chapter_title=? WHERE connector=? AND manga_id=? AND title_key=?`,
+				item.newTitle, item.connector, item.mangaID, item.oldKey); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO chapter_read_states(connector,manga_id,title_key,chapter_id,chapter_title,read_at)
+VALUES(?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET
+chapter_id=CASE WHEN excluded.read_at>chapter_read_states.read_at THEN excluded.chapter_id ELSE chapter_read_states.chapter_id END,
+chapter_title=CASE WHEN excluded.read_at>chapter_read_states.read_at THEN excluded.chapter_title ELSE chapter_read_states.chapter_title END,
+read_at=MAX(excluded.read_at,chapter_read_states.read_at)`,
+			item.connector, item.mangaID, item.newKey, item.chapterID, item.newTitle, item.readAt); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM chapter_read_states WHERE connector=? AND manga_id=? AND title_key=?`, item.connector, item.mangaID, item.oldKey); err != nil {
 			return err
 		}
 	}

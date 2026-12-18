@@ -193,3 +193,73 @@ func TestNormalizeChapterTitleIgnoresLanguageAndScanGroup(t *testing.T) {
 		t.Fatalf("normalized title = %q, want %q", got, want)
 	}
 }
+
+func TestNormalizeChapterTitlePreservesDecimalChapterNumbers(t *testing.T) {
+	got := ChapterTitleKey("Chapter 7.1 (en) [Scan Group]", "en")
+	if got != "chapter 7.1 lang en" {
+		t.Fatalf("decimal chapter key = %q, want %q", got, "chapter 7.1 lang en")
+	}
+	if got := ChapterTitleKey("Chapter 7", "en"); got == "chapter 7.1 lang en" {
+		t.Fatalf("integer chapter key collided with decimal chapter: %q", got)
+	}
+}
+
+func TestRekeyDownloadedChaptersPreservesDecimalReadState(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "decimal-series", Title: "Decimal Series"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	const oldKey = "chapter 7 1 lang en"
+	archivePath := filepath.Join(root, "Chapter 7.1.cbz")
+	if err := os.WriteFile(archivePath, []byte("fixture archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: oldKey,
+		Title: "Chapter 7.1", Path: archivePath, PageCount: 18,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, bookmark.Connector, bookmark.MangaID, "chapter-7-1", oldKey, "Chapter 7.1", 12); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CompleteReadingProgressAtPage(ctx, bookmark.Connector, bookmark.MangaID, "chapter-7-1", oldKey, "Chapter 7.1", 18); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetChapterReadState(ctx, bookmark.Connector, bookmark.MangaID, "chapter-7-1", oldKey, "Chapter 7.1", true); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := NewLibrary(store, "").RekeyDownloadedChapters(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantKey := ChapterTitleKey("Chapter 7.1", "en")
+	chapters, err := store.ListDownloadedChapters(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].TitleKey != wantKey || chapters[0].Path != archivePath || chapters[0].PageCount != 18 {
+		t.Fatalf("rekeyed downloaded chapters = %+v, want original archive and page count under %q", chapters, wantKey)
+	}
+	progress, found, err := store.GetReadingProgress(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil || !found {
+		t.Fatalf("reading progress = %+v, found=%t, err=%v", progress, found, err)
+	}
+	if progress.TitleKey != wantKey || progress.ChapterTitle != "Chapter 7.1" || progress.Status != model.ReadingStatusRead || progress.Page != 18 {
+		t.Fatalf("rekeyed reading progress = %+v; want finished Chapter 7.1 at page 18 with key %q", progress, wantKey)
+	}
+	readKeys, err := store.ListChapterReadTitleKeys(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !readKeys[wantKey] || readKeys[oldKey] {
+		t.Fatalf("chapter read keys after rekey = %v; want only new decimal key %q", readKeys, wantKey)
+	}
+}

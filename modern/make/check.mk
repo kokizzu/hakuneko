@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-comicextra test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-catalog verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-comicextra test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-catalog verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -41,6 +41,9 @@ test-manga-ad-cleanup:
 
 test-faulty-connectors:
 	node --test ./scripts/faulty-connectors.test.mjs
+
+test-bookmark-rollup:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./presentation -run '^(TestNormalizeChapterTitle|TestRekeyDownloadedChaptersPreservesDecimalReadState|TestBookmark(Rollup|ChapterSet))'
 
 verify-http: verify-built-http
 

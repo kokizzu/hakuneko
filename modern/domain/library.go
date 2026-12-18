@@ -288,10 +288,14 @@ func NormalizeChapterTitle(title string) string {
 	for _, suffix := range []string{"(en)", "(id)", "(english)", "(indonesian)"} {
 		title = strings.TrimSpace(strings.TrimSuffix(title, suffix))
 	}
+	runes := []rune(title)
 	var normalized strings.Builder
 	space := true
-	for _, r := range title {
+	for index, r := range runes {
 		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			normalized.WriteRune(r)
+			space = false
+		} else if r == '.' && index > 0 && index+1 < len(runes) && unicode.IsNumber(runes[index-1]) && unicode.IsNumber(runes[index+1]) {
 			normalized.WriteRune(r)
 			space = false
 		} else if !space {

@@ -171,6 +171,38 @@ func TestBookmarkRollupMergesCrossConnectorChapterVariants(t *testing.T) {
 	}
 }
 
+func TestBookmarkRollupKeepsDecimalChaptersDistinct(t *testing.T) {
+	const connector = "mangak"
+	const mangaID = "https://mangak.io/titles/decimal-chapters"
+	key := downloadUsageKey(connector, mangaID)
+	items := []model.Bookmark{{Connector: connector, MangaID: mangaID, Title: "Decimal Chapters"}}
+	cachedByTitle := map[string][]model.CachedChapter{
+		key: {
+			{ID: "chapter-7", Title: "Chapter 7", Language: "en"},
+			{ID: "chapter-7.1", Title: "Chapter 7.1", Language: "en"},
+		},
+	}
+	decimalChapterOnly := map[string]map[string]struct{}{
+		key: {domain.ChapterTitleKey("Chapter 7.1", "en"): {}},
+	}
+
+	got := groupCanonicalBookmarks(items, nil, cachedByTitle, decimalChapterOnly, true)
+	if len(got) != 1 || got[0].KnownChapters != 2 || got[0].DownloadedChapters != 1 || got[0].FullyDownloaded {
+		t.Fatalf("decimal-only rollup = %+v; want 1/2 downloaded and unfinished", got)
+	}
+
+	allDownloaded := map[string]map[string]struct{}{
+		key: {
+			domain.ChapterTitleKey("Chapter 7", "en"):   {},
+			domain.ChapterTitleKey("Chapter 7.1", "en"): {},
+		},
+	}
+	got = groupCanonicalBookmarks(items, nil, cachedByTitle, allDownloaded, true)
+	if len(got) != 1 || got[0].KnownChapters != 2 || got[0].DownloadedChapters != 2 || !got[0].FullyDownloaded {
+		t.Fatalf("complete decimal rollup = %+v; want 2/2 downloaded and finished", got)
+	}
+}
+
 func TestBookmarkChapterSetKeepsLanguagesAndAmbiguousVolumesSeparate(t *testing.T) {
 	chapters := newBookmarkChapterSet()
 	chapters.add("Vol.1 Ch.1 - First", "en")
