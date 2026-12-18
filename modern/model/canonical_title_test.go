@@ -290,6 +290,43 @@ func TestCanonicalTitlePrimaryUsesLatestKnownChapterAndKeepsAlternates(t *testin
 	}
 }
 
+func TestCanonicalTitlePrimaryOrdersCrossLabelEpisodeNumber(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	_, err = store.AddBookmarks(ctx, []Bookmark{
+		{Connector: "webtoon", ConnectorName: "WEBTOON", MangaID: "webtoon-1", Title: "Mage & Demon Queen"},
+		{Connector: "mangahere", ConnectorName: "MangaHere", MangaID: "mangahere-1", Title: "Mage & Demon Queen"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "webtoon", "webtoon-1", []CachedChapter{{ID: "episode-19", Title: "Episode 19", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "mangahere", "mangahere-1", []CachedChapter{{ID: "ch-189-5", Title: "Ch.189.5", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	sources, err := store.ListCanonicalTitleSources(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var primary string
+	for _, source := range sources {
+		if source.IsPrimary {
+			primary = source.Connector
+		}
+	}
+	if primary != "mangahere" {
+		t.Fatalf("primary connector = %q; want MangaHere, whose Ch.189.5 is later than WEBTOON Episode 19", primary)
+	}
+}
+
 func TestCanonicalTitlePromotesRemainingSourceWhenPrimaryIsRemoved(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))

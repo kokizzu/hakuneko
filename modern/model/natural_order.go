@@ -25,15 +25,21 @@ func compareChapterNaturalNoCase(left, right string) int {
 
 func extractChapterNumber(title string) (string, bool) {
 	for index := 0; index+1 < len(title); index++ {
-		if asciiLower(title[index]) != 'c' || asciiLower(title[index+1]) != 'h' {
-			continue
-		}
 		if index > 0 && asciiAlphaNumeric(title[index-1]) {
 			continue
 		}
-		position := index + 2
-		if hasASCIIPrefix(title, position, "apter") {
-			position += len("apter")
+		position := 0
+		switch {
+		case hasASCIIPrefix(title, index, "chapter"):
+			position = index + len("chapter")
+		case hasASCIIPrefix(title, index, "episode"):
+			position = index + len("episode")
+		case hasASCIIPrefix(title, index, "ch"):
+			position = index + len("ch")
+		case hasASCIIPrefix(title, index, "ep"):
+			position = index + len("ep")
+		default:
+			continue
 		}
 		if position < len(title) && title[position] == '.' {
 			position++
