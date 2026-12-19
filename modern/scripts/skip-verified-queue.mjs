@@ -87,15 +87,18 @@ async function getCachedChapters(baseURL, entry, fetchImpl) {
 }
 
 function validateSpec(item) {
+  const expectedState = item?.expectedState ?? 'error';
   if (!item || typeof item.connector !== 'string' || !item.connector.trim() ||
       typeof item.mangaId !== 'string' || !item.mangaId.trim() ||
       typeof item.mangaTitle !== 'string' || !item.mangaTitle.trim() ||
       typeof item.queueQuery !== 'string' || !item.queueQuery.trim() ||
-      typeof item.expectedErrorContains !== 'string' || !item.expectedErrorContains.trim() ||
+      !['error', 'queued'].includes(expectedState) ||
+      (expectedState === 'error' && (typeof item.expectedErrorContains !== 'string' || !item.expectedErrorContains.trim())) ||
+      (expectedState === 'queued' && item.expectedErrorContains != null && item.expectedErrorContains !== '') ||
       typeof item.reason !== 'string' || !item.reason.trim() || item.reason.length > 1000 ||
       !Array.isArray(item.chapterIds) || item.chapterIds.length === 0 || item.chapterIds.length > 1000 ||
       item.chapterIds.some((id) => typeof id !== 'string' || !id.trim())) {
-    throw new Error('each queue skip entry needs connector, mangaId, mangaTitle, queueQuery, expectedErrorContains, reason, and 1–1000 chapterIds');
+    throw new Error('each queue skip entry needs connector, mangaId, mangaTitle, queueQuery, a supported expectedState, reason, and 1–1000 chapterIds');
   }
   if (new Set(item.chapterIds).size !== item.chapterIds.length) throw new Error(`queue skip entry has duplicate chapter IDs for ${item.mangaTitle}`);
 }
@@ -108,6 +111,8 @@ export async function buildQueueSkipPlan({ baseURL, input, fetchImpl = fetch }) 
   const entries = [];
   for (const item of input) {
     validateSpec(item);
+    const expectedState = item.expectedState ?? 'error';
+    const expectedErrorContains = item.expectedErrorContains ?? '';
     const rows = await getQueue(baseURL, item.queueQuery, fetchImpl);
     const rowByKey = new Map(rows.map((row) => [queueKey(row), row]));
     const chapters = [];
@@ -117,15 +122,19 @@ export async function buildQueueSkipPlan({ baseURL, input, fetchImpl = fetch }) 
       allKeys.add(key);
       const row = rowByKey.get(key);
       if (!row) throw new Error(`planned chapter ${chapterId} was not found by queue search for ${item.mangaTitle}`);
-      if (row.state !== 'error' || !String(row.error || '').includes(item.expectedErrorContains)) {
+      if (row.state !== expectedState) throw new Error(`planned chapter ${chapterId} is not a ${expectedState} row for ${item.mangaTitle}`);
+      if (expectedState === 'error' && !String(row.error || '').includes(expectedErrorContains)) {
         throw new Error(`planned chapter ${chapterId} is not an error matching the expected text for ${item.mangaTitle}`);
+      }
+      if (expectedState === 'queued' && String(row.error || '') !== '') {
+        throw new Error(`planned chapter ${chapterId} is queued with an unexpected error for ${item.mangaTitle}`);
       }
       if (row.mangaTitle !== item.mangaTitle) throw new Error(`planned chapter ${chapterId} title changed from ${item.mangaTitle}`);
       chapters.push({
         chapterId: row.chapterId,
         title: row.title,
         language: row.language,
-        error: row.error,
+        error: String(row.error || ''),
         updatedAt: row.updatedAt,
       });
     }
@@ -134,7 +143,8 @@ export async function buildQueueSkipPlan({ baseURL, input, fetchImpl = fetch }) 
       mangaId: item.mangaId,
       mangaTitle: item.mangaTitle,
       queueQuery: item.queueQuery,
-      expectedErrorContains: item.expectedErrorContains,
+      expectedState,
+      expectedErrorContains,
       reason: item.reason.trim(),
       chapters,
     });
@@ -150,13 +160,19 @@ function validatePlan(plan, baseURL) {
   if (normalizeBaseURL(plan.baseURL) !== baseURL) throw new Error('queue skip plan belongs to a different HakuNeko server');
   const seen = new Set();
   for (const entry of plan.entries) {
+    const expectedState = entry.expectedState ?? 'error';
     if (!entry.connector || !entry.mangaId || !entry.mangaTitle || !entry.queueQuery ||
-        !entry.expectedErrorContains || !entry.reason || entry.reason.length > 1000 ||
+        !['error', 'queued'].includes(expectedState) ||
+        (expectedState === 'error' && !entry.expectedErrorContains) ||
+        (expectedState === 'queued' && entry.expectedErrorContains) ||
+        !entry.reason || entry.reason.length > 1000 ||
         !Array.isArray(entry.chapters) || entry.chapters.length === 0 || entry.chapters.length > 1000) {
       throw new Error('queue skip plan contains an incomplete entry');
     }
     for (const chapter of entry.chapters) {
-      if (!chapter.chapterId || !chapter.title || !chapter.error || !chapter.error.includes(entry.expectedErrorContains)) {
+      if (!chapter.chapterId || !chapter.title ||
+          (expectedState === 'error' && (!chapter.error || !chapter.error.includes(entry.expectedErrorContains))) ||
+          (expectedState === 'queued' && chapter.error !== '')) {
         throw new Error('queue skip plan contains an incomplete or unexpected chapter');
       }
       const key = queueKey({ connector: entry.connector, mangaId: entry.mangaId, chapterId: chapter.chapterId });
@@ -176,6 +192,7 @@ export async function applyQueueSkipPlan({ baseURL, plan, fetchImpl = fetch }) {
   }
   const cachedChapters = new Map();
   for (const entry of plan.entries) {
+    const expectedState = entry.expectedState ?? 'error';
     const rowByKey = new Map(queries.get(entry.queueQuery).map((row) => [queueKey(row), row]));
     const sourceKey = `${entry.connector}\0${entry.mangaId}`;
     if (!cachedChapters.has(sourceKey)) {
@@ -184,12 +201,12 @@ export async function applyQueueSkipPlan({ baseURL, plan, fetchImpl = fetch }) {
     const chapterByID = new Map(cachedChapters.get(sourceKey).map((chapter) => [chapter.id, chapter]));
     for (const chapter of entry.chapters) {
       const row = rowByKey.get(queueKey({ connector: entry.connector, mangaId: entry.mangaId, chapterId: chapter.chapterId }));
-      if (row?.state !== 'error' || row.error !== chapter.error || row.updatedAt !== chapter.updatedAt ||
+      if (row?.state !== expectedState || String(row.error || '') !== chapter.error || row.updatedAt !== chapter.updatedAt ||
           row.mangaTitle !== entry.mangaTitle || row.title !== chapter.title) {
         throw new Error(`queue row ${chapter.chapterId} changed since planning; no skips were applied`);
       }
       const cached = chapterByID.get(chapter.chapterId);
-      if (!cached || cached.queueState !== 'error' || cached.queueError !== chapter.error) {
+      if (!cached || cached.queueState !== expectedState || String(cached.queueError || '') !== chapter.error) {
         throw new Error(`cached chapter ${chapter.chapterId} changed since planning; no skips were applied`);
       }
     }

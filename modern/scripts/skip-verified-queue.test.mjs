@@ -49,6 +49,56 @@ test('skip plan captures only explicitly selected matching failed rows', async (
   assert.equal(plan.entries[0].chapters[0].error, rows[0].error);
 });
 
+test('queued duplicate chapters can be planned and skipped without an error string', async () => {
+  const queuedSpec = {
+    ...spec,
+    connector: 'mangatown',
+    mangaId: 'yondome-mt',
+    mangaTitle: 'Yondome wa Iyana Shi Zokusei Majutsushi',
+    queueQuery: 'Yondome',
+    expectedState: 'queued',
+    expectedErrorContains: '',
+    reason: 'Same English chapter is already downloaded on the linked source.',
+    chapterIds: ['mt-chapter-1'],
+  };
+  const row = {
+    connector: 'mangatown',
+    mangaId: 'yondome-mt',
+    mangaTitle: queuedSpec.mangaTitle,
+    chapterId: 'mt-chapter-1',
+    title: '1',
+    language: 'en',
+    state: 'queued',
+    error: '',
+    updatedAt: '2026-12-20T00:00:00Z',
+  };
+  const cached = { id: row.chapterId, title: row.title, language: row.language, queueState: 'queued', queueError: null };
+  const fetchImpl = async (url, options = {}) => {
+    if (options.method === 'POST') {
+      assert.equal(new URL(url).pathname, '/api/queue/skip');
+      assert.deepEqual(JSON.parse(options.body), {
+        connector: 'mangatown', mangaId: 'yondome-mt', chapterIds: ['mt-chapter-1'], reason: queuedSpec.reason,
+      });
+      row.state = 'skipped';
+      row.error = queuedSpec.reason;
+      cached.queueState = 'skipped';
+      cached.queueError = queuedSpec.reason;
+      return new Response('{"skipped":1,"unchanged":0}', { status: 200 });
+    }
+    if (new URL(url).pathname === '/api/manga/chapters') return chapterResponse([cached]);
+    return queueResponse([row]);
+  };
+
+  const plan = await buildQueueSkipPlan({ baseURL, input: [queuedSpec], fetchImpl });
+  assert.equal(plan.entries[0].expectedState, 'queued');
+  assert.equal(plan.entries[0].chapters[0].error, '');
+  const result = await applyQueueSkipPlan({ baseURL, plan, fetchImpl });
+
+  assert.equal(result.skipped, 1);
+  assert.equal(result.verified, true);
+  assert.equal(cached.queueState, 'skipped');
+});
+
 test('skip plan refuses a missing ID, a different connector, or a different error', async () => {
   await assert.rejects(buildQueueSkipPlan({
     baseURL,
