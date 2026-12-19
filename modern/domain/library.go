@@ -51,8 +51,11 @@ func (l *Library) BookmarkSource() string { return l.bookmarkFile }
 
 func (l *Library) RekeyDownloadedChapters(ctx context.Context) error {
 	return l.store.RekeyDownloadedChapters(ctx, func(connector, _, mangaTitle, title string) (string, string) {
-		if connector == "mangatown" {
+		switch connector {
+		case "mangatown":
 			title = stripMangaTitlePrefixFold(title, mangaTitle)
+		case "asurascans":
+			title = cleanAsuraChapterTitle(title)
 		}
 		language := chapterLanguage(title)
 		if language == "" && connector != "mangadex" {
@@ -155,6 +158,8 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 					}
 					if bookmark.Connector == "mangatown" {
 						chapterTitle = stripMangaTitlePrefixFold(chapterTitle, bookmark.Title)
+					} else if bookmark.Connector == "asurascans" {
+						chapterTitle = cleanAsuraChapterTitle(chapterTitle)
 					}
 					language := chapterLanguage(chapterTitle)
 					if language == "" {

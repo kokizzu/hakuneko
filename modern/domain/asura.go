@@ -6,12 +6,19 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
+
+var asuraRelativeAgeSuffix = regexp.MustCompile(`(?i)\s+\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago\s*$`)
+
+func cleanAsuraChapterTitle(title string) string {
+	return strings.TrimSpace(asuraRelativeAgeSuffix.ReplaceAllString(title, ""))
+}
 
 func asuraMangaURL(base, mangaID string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(mangaID))
@@ -59,7 +66,7 @@ func asuraChapters(ctx context.Context, client *http.Client, base string, bookma
 		if err != nil {
 			return
 		}
-		title := cleanText(node)
+		title := cleanAsuraChapterTitle(cleanText(node))
 		if title == "" {
 			title = "Chapter " + parts[3]
 		}

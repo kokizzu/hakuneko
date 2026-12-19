@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-comicextra test-ysk-comics test-xoxocomic test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-catalog verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-catalog verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -8,6 +8,9 @@ test-reader:
 
 test-ocecomic:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestOceComic'
+
+test-asurascans:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestAsura|TestRekeyAsuraChapterAgeLabels)' -count=1
 
 test-ysk-comics:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestYSKComics' -count=1

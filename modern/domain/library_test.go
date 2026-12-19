@@ -263,3 +263,78 @@ func TestRekeyDownloadedChaptersPreservesDecimalReadState(t *testing.T) {
 		t.Fatalf("chapter read keys after rekey = %v; want only new decimal key %q", readKeys, wantKey)
 	}
 }
+
+func TestRekeyAsuraChapterAgeLabelsPreservesDownloadAndReadStateAcrossBaselineImport(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{
+		Connector:     "asurascans",
+		ConnectorName: "Asura Scans",
+		MangaID:       "https://asurascans.com/comics/the-former-pastor-ce13e3a9",
+		Title:         "The Former Pastor’s Otherworldly Life",
+	}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloadRoot := filepath.Join(root, "downloads")
+	oldTitle := "Chapter 2 5 days ago"
+	oldKey := ChapterTitleKey(oldTitle, "en")
+	archivePath := filepath.Join(CanonicalTitleSourceDirectory(downloadRoot, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, "en"), oldTitle+".cbz")
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(archivePath, []byte("existing archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: oldKey,
+		Title: oldTitle, Path: archivePath, PageCount: 25,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	chapterID := bookmark.MangaID + "/chapter/2"
+	if err := store.RecordReadingProgressAtPage(ctx, bookmark.Connector, bookmark.MangaID, chapterID, oldKey, oldTitle, 12); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetChapterReadState(ctx, bookmark.Connector, bookmark.MangaID, chapterID, oldKey, oldTitle, true); err != nil {
+		t.Fatal(err)
+	}
+	library := NewLibrary(store, "")
+	if err := library.RekeyDownloadedChapters(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := library.ImportExistingDownloads(ctx, downloadRoot, false, ".cbz"); err != nil {
+		t.Fatal(err)
+	}
+	wantKey := ChapterTitleKey("Chapter 2", "en")
+	chapters, err := store.ListDownloadedChapters(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].Title != "Chapter 2" || chapters[0].TitleKey != wantKey || chapters[0].Path != archivePath || chapters[0].PageCount != 25 {
+		t.Fatalf("downloaded chapters = %+v; want the original archive under stable key %q", chapters, wantKey)
+	}
+	progress, found, err := store.GetReadingProgress(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil || !found {
+		t.Fatalf("reading progress = %+v, found=%t, err=%v", progress, found, err)
+	}
+	if progress.ChapterID != chapterID || progress.TitleKey != wantKey || progress.ChapterTitle != "Chapter 2" || progress.Status != model.ReadingStatusStarted || progress.Page != 12 {
+		t.Fatalf("rekeyed reading progress = %+v; want the same started page under stable key %q", progress, wantKey)
+	}
+	readKeys, err := store.ListChapterReadTitleKeys(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !readKeys[wantKey] || readKeys[oldKey] {
+		t.Fatalf("chapter read keys = %v; want only stable key %q", readKeys, wantKey)
+	}
+}

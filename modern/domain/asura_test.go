@@ -40,6 +40,9 @@ func TestAsuraConnectorMigratesLegacySeriesURLsAndReadsChaptersAndPages(t *testi
 	if len(chapters) != 1 || !strings.HasSuffix(chapters[0].ID, "/chapter/117") || chapters[0].Language != "en" {
 		t.Fatalf("chapters = %+v", chapters)
 	}
+	if chapters[0].Title != "Chapter 117" {
+		t.Fatalf("chapter title = %q, want the stable title without its relative age label", chapters[0].Title)
+	}
 	pages, err := connector.ListPages(context.Background(), client, chapters[0])
 	if err != nil {
 		t.Fatal(err)
