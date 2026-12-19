@@ -76,6 +76,16 @@ async function getQueue(baseURL, query, fetchImpl) {
   return items;
 }
 
+async function getCachedChapters(baseURL, entry, fetchImpl) {
+  const url = new URL('/api/manga/chapters', baseURL);
+  url.searchParams.set('connector', entry.connector);
+  url.searchParams.set('mangaId', entry.mangaId);
+  url.searchParams.set('cached', '1');
+  const result = await getJSON(url, fetchImpl);
+  if (!Array.isArray(result.chapters)) throw new Error('GET /api/manga/chapters returned an invalid chapter list');
+  return result.chapters;
+}
+
 function validateSpec(item) {
   if (!item || typeof item.connector !== 'string' || !item.connector.trim() ||
       typeof item.mangaId !== 'string' || !item.mangaId.trim() ||
@@ -164,13 +174,23 @@ export async function applyQueueSkipPlan({ baseURL, plan, fetchImpl = fetch }) {
   for (const entry of plan.entries) {
     if (!queries.has(entry.queueQuery)) queries.set(entry.queueQuery, await getQueue(baseURL, entry.queueQuery, fetchImpl));
   }
+  const cachedChapters = new Map();
   for (const entry of plan.entries) {
     const rowByKey = new Map(queries.get(entry.queueQuery).map((row) => [queueKey(row), row]));
+    const sourceKey = `${entry.connector}\0${entry.mangaId}`;
+    if (!cachedChapters.has(sourceKey)) {
+      cachedChapters.set(sourceKey, await getCachedChapters(baseURL, entry, fetchImpl));
+    }
+    const chapterByID = new Map(cachedChapters.get(sourceKey).map((chapter) => [chapter.id, chapter]));
     for (const chapter of entry.chapters) {
       const row = rowByKey.get(queueKey({ connector: entry.connector, mangaId: entry.mangaId, chapterId: chapter.chapterId }));
       if (row?.state !== 'error' || row.error !== chapter.error || row.updatedAt !== chapter.updatedAt ||
           row.mangaTitle !== entry.mangaTitle || row.title !== chapter.title) {
         throw new Error(`queue row ${chapter.chapterId} changed since planning; no skips were applied`);
+      }
+      const cached = chapterByID.get(chapter.chapterId);
+      if (!cached || cached.queueState !== 'error' || cached.queueError !== chapter.error) {
+        throw new Error(`cached chapter ${chapter.chapterId} changed since planning; no skips were applied`);
       }
     }
   }
@@ -191,12 +211,12 @@ export async function applyQueueSkipPlan({ baseURL, plan, fetchImpl = fetch }) {
   }
 
   for (const entry of plan.entries) {
-    const rows = await getQueue(baseURL, entry.queueQuery, fetchImpl);
-    const rowByKey = new Map(rows.map((row) => [queueKey(row), row]));
+    const chapters = await getCachedChapters(baseURL, entry, fetchImpl);
+    const chapterByID = new Map(chapters.map((chapter) => [chapter.id, chapter]));
     for (const chapter of entry.chapters) {
-      const row = rowByKey.get(queueKey({ connector: entry.connector, mangaId: entry.mangaId, chapterId: chapter.chapterId }));
-      if (row?.state !== 'skipped' || row.error !== entry.reason) {
-        throw new Error(`skipped queue row ${chapter.chapterId} did not verify with the recorded reason`);
+      const cached = chapterByID.get(chapter.chapterId);
+      if (cached?.queueState !== 'skipped' || cached.queueError !== entry.reason) {
+        throw new Error(`skipped chapter ${chapter.chapterId} did not verify with the recorded reason`);
       }
     }
   }
