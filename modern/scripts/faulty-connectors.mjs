@@ -4,6 +4,14 @@ import { pathToFileURL } from 'node:url';
 const address = process.env.HAKUNEKO_ADDR ?? '127.0.0.1:4077';
 const baseURL = `http://${address}`;
 const errorThreshold = 100;
+const mynoghraTitleKey = 'apocalypse bringer mynoghra';
+const mynoghraIsekaiScanIDs = new Set([
+  '/manga/isekai-apocalypse-mynoghra-the-conquest-of-the-world-starts-with-the-civilization-of-ruin-manga/',
+  'https://isekaiscan.to/manga/mynoghra-the-apocalypsis-world-conquest-by-civilization-of-ruin/',
+]);
+const mynoghraEnglishTitles = new Set([
+  'isekai apocalypse mynoghra the conquest of the world starts with the civilization of ruin',
+]);
 
 export function normalizeMangaTitle(value) {
   return String(value ?? '')
@@ -42,6 +50,12 @@ function expandBookmarkSources(bookmarks) {
 function normalizeBookmarkTitle(bookmark) {
   let title = String(bookmark?.title ?? '');
   const connector = String(bookmark?.connector ?? '').trim().toLowerCase();
+  const mangaId = String(bookmark?.mangaId ?? '');
+  if (connector === 'isekaiscan' && mynoghraIsekaiScanIDs.has(mangaId)) return mynoghraTitleKey;
+  if (connector === 'mangadex' && /\/title\/49384(?:\/|$)/u.test(mangaId)) return mynoghraTitleKey;
+  if (['mangahere', 'mangakatana'].includes(connector) && mynoghraEnglishTitles.has(normalizeMangaTitle(title))) {
+    return mynoghraTitleKey;
+  }
   if (connector === 'asurascans') {
     title = title.replace(/^\d{10}\s+/, '');
   }

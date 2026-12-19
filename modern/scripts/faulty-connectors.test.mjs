@@ -255,3 +255,48 @@ test('does not delete a title when every matching alternate is also faulty and e
   assert.deepEqual(plan.removeDuplicates, []);
   assert.equal(plan.findAlternates.length, 2);
 });
+
+test('empty IsekaiScan Mynoghra aliases match the existing downloaded MangaDex and MangaHere editions', () => {
+  const plan = buildFaultyConnectorPlan({
+    outcomes: [{ connector: 'isekaiscan', outcome: 'error', count: 149 }],
+    bookmarks: [
+      {
+        connector: 'isekaiscan',
+        mangaId: '/manga/isekai-apocalypse-mynoghra-the-conquest-of-the-world-starts-with-the-civilization-of-ruin-manga/',
+        title: 'Isekai Apocalypse MYNOGHRA ~The conquest of the world starts with the civilization of ruin~ Manga',
+        downloadedChapters: 0,
+      },
+      {
+        connector: 'isekaiscan',
+        mangaId: 'https://isekaiscan.to/manga/mynoghra-the-apocalypsis-world-conquest-by-civilization-of-ruin/',
+        title: 'mynoghra the apocalypsis world conquest by civilization of ruin',
+        downloadedChapters: 0,
+      },
+      {
+        connector: 'mangahere',
+        mangaId: '/manga/isekai_apocalypse_mynoghra_the_conquest_of_the_world_starts_with_the_civilization_of_ruin/',
+        title: 'Isekai Apocalypse Mynoghra ~The Conquest of the World Starts With the Civilization of Ruin~',
+        downloadedChapters: 60,
+      },
+      {
+        connector: 'mangakatana',
+        mangaId: 'https://mangakatana.com/manga/isekai-apocalypse-mynoghra-the-conquest-of-the-world-starts-with-the-civilization-of-ruin.24867',
+        title: 'Isekai Apocalypse MYNOGHRA ~The Conquest of the World Starts With the Civilization of Ruin~',
+        downloadedChapters: 51,
+      },
+      {
+        connector: 'mangadex',
+        mangaId: 'https://mangadex.org/title/49384/isekai-apocalypse-mynoghra-the-conquest-of-the-world-starts-with-the-civilisation-of-ruin',
+        title: 'Isekai Mokushiroku Mynoghra: Hametsu no Bunmei de Hajimeru Sekai Seifuku',
+        downloadedChapters: 80,
+      },
+    ],
+  });
+
+  assert.deepEqual(plan.removeDuplicates.map(({ mangaId }) => mangaId).sort(), [
+    '/manga/isekai-apocalypse-mynoghra-the-conquest-of-the-world-starts-with-the-civilization-of-ruin-manga/',
+    'https://isekaiscan.to/manga/mynoghra-the-apocalypsis-world-conquest-by-civilization-of-ruin/',
+  ].sort());
+  assert.deepEqual(plan.removeDuplicates[0].alternateSources.map(({ connector }) => connector), ['mangadex', 'mangahere', 'mangakatana']);
+  assert.deepEqual(plan.findAlternates, []);
+});
