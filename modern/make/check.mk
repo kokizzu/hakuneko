@@ -86,6 +86,18 @@ retry-failed-clean-plan:
 test-retry-failed:
 	node --test ./scripts/retry-verified-failures.test.mjs
 
+.PHONY: queue-skip-plan queue-skip-apply test-queue-skip
+QUEUE_SKIP_INPUT ?=
+QUEUE_SKIP_PLAN ?=
+queue-skip-plan:
+	node ./scripts/skip-verified-queue.mjs plan "$(QUEUE_SKIP_INPUT)" "$(QUEUE_SKIP_PLAN)"
+
+queue-skip-apply:
+	node ./scripts/skip-verified-queue.mjs apply "$(QUEUE_SKIP_PLAN)"
+
+test-queue-skip:
+	node --test ./scripts/skip-verified-queue.test.mjs
+
 .PHONY: faulty-connectors-plan faulty-connectors-apply
 FAULTY_CONNECTOR_PLAN ?= /tmp/hakuneko-faulty-connectors-plan.json
 faulty-connectors-plan:
