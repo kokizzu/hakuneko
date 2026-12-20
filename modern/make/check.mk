@@ -12,6 +12,10 @@ test-ocecomic:
 test-asurascans:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestAsura|TestRekeyAsuraChapterAgeLabels)' -count=1
 
+.PHONY: test-mangak
+test-mangak:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestMangaK' -count=1
+
 test-ysk-comics:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestYSKComics' -count=1
 

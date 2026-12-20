@@ -143,6 +143,36 @@ func TestMangaKListPagesUsesSSRImagesAndChapterReferer(t *testing.T) {
 	}
 }
 
+func TestMangaKListPagesUsesCurrentSSRPageObjects(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/titles/Abc12345-alpha-story/c2-1" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, mangakNextDataHTML(`{"props":{"pageProps":{"initialChapter":{"pages":[
+			{"url":"https://cdn.example/page-1.webp","width":1114,"height":1500},
+			{"url":"https://cdn.example/page-2.webp","width":1114,"height":100}
+		]}}}}`))
+	}))
+	defer server.Close()
+
+	connector := siteConnector{id: "mangak", base: server.URL, kind: "mangak"}
+	chapterURL := server.URL + "/titles/Abc12345-alpha-story/c2-1"
+	pages, err := connector.ListPages(context.Background(), server.Client(), Chapter{ID: chapterURL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Page{
+		{URL: "https://cdn.example/page-1.webp", Referer: chapterURL},
+		{URL: "https://cdn.example/page-2.webp", Referer: chapterURL},
+	}
+	if !reflect.DeepEqual(pages, want) {
+		t.Fatalf("ListPages() = %+v, want %+v", pages, want)
+	}
+}
+
 func TestMangaKDoesNotSilentlyUseTruncatedEmbeddedChapterList(t *testing.T) {
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

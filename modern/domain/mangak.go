@@ -53,7 +53,12 @@ type mangakChapterEntry struct {
 }
 
 type mangakChapterData struct {
-	Images []string `json:"images"`
+	Images []string          `json:"images"`
+	Pages  []mangakPageImage `json:"pages"`
+}
+
+type mangakPageImage struct {
+	URL string `json:"url"`
 }
 
 type mangakSearchItem struct {
@@ -209,8 +214,15 @@ func mangakPages(ctx context.Context, client *http.Client, base, chapterURL stri
 	if data.Props.PageProps.InitialChapter == nil {
 		return nil, errors.New("MangaK chapter page did not expose its image list")
 	}
-	pages := make([]Page, 0, len(data.Props.PageProps.InitialChapter.Images))
-	for _, image := range data.Props.PageProps.InitialChapter.Images {
+	imageURLs := data.Props.PageProps.InitialChapter.Images
+	if len(data.Props.PageProps.InitialChapter.Pages) > 0 {
+		imageURLs = make([]string, 0, len(data.Props.PageProps.InitialChapter.Pages))
+		for _, page := range data.Props.PageProps.InitialChapter.Pages {
+			imageURLs = append(imageURLs, page.URL)
+		}
+	}
+	pages := make([]Page, 0, len(imageURLs))
+	for _, image := range imageURLs {
 		image = strings.TrimSpace(image)
 		if image == "" {
 			continue
