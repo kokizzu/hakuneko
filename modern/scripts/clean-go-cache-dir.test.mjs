@@ -38,6 +38,24 @@ test('cache cleanup accepts a marker-only go-cache inside a HakuNeko task direct
   }
 });
 
+test('cache cleanup accepts a marker-only go-cache inside a Codex HakuNeko task directory', async () => {
+  const root = await mkdtemp(join(tmpdir(), `codex-hakuneko-${randomUUID()}-`));
+  const cacheDir = join(root, 'go-cache');
+  try {
+    await markers(cacheDir);
+    const plan = run('plan', cacheDir);
+    assert.equal(plan.status, 0, plan.stderr);
+    assert.match(plan.stdout, /Plan: remove marker-only Go cache directory/);
+
+    const applied = run('apply', cacheDir);
+    assert.equal(applied.status, 0, applied.stderr);
+    await assert.rejects(access(cacheDir), { code: 'ENOENT' });
+    await access(root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('cache cleanup still accepts a marker-only top-level Go cache', async () => {
   const cacheDir = await mkdtemp(join(tmpdir(), `hakuneko-${randomUUID()}-`));
   try {

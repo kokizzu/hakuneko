@@ -10,13 +10,13 @@ case "$mode" in
 esac
 
 case "$cache_dir" in
-  /tmp/hakuneko-*/go-cache)
+  /tmp/hakuneko-*/go-cache|/tmp/codex-hakuneko-*/go-cache)
     parent=${cache_dir%/go-cache}
     case "${parent#/tmp/}" in
       */*) printf '%s\n' 'refusing cache path nested beyond the task directory' >&2; exit 2 ;;
     esac
     case "$parent" in
-      /tmp/hakuneko-*) ;;
+      /tmp/hakuneko-*|/tmp/codex-hakuneko-*) ;;
       *) printf '%s\n' 'refusing cache path outside the HakuNeko /tmp namespace' >&2; exit 2 ;;
     esac
     if [ -L "$parent" ] || [ ! -d "$parent" ]; then
@@ -24,7 +24,7 @@ case "$cache_dir" in
       exit 2
     fi
     ;;
-  /tmp/hakuneko-*|/tmp/codex-go-build-hakuneko-*)
+  /tmp/hakuneko-*|/tmp/codex-hakuneko-*|/tmp/codex-go-build-hakuneko-*)
     case "${cache_dir#/tmp/}" in
       */*) printf '%s\n' 'refusing nested cache path' >&2; exit 2 ;;
     esac
