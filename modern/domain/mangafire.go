@@ -34,7 +34,8 @@ func mangaFireMangaID(mangaURL string) (string, error) {
 		return "", err
 	}
 	name := path.Base(parsed.Path)
-	if strings.HasPrefix(strings.TrimRight(parsed.Path, "/"), "/title/") {
+	pagePath := strings.TrimRight(parsed.Path, "/")
+	if strings.HasPrefix(pagePath, "/title/") || strings.HasPrefix(pagePath, "/manga/") {
 		if id, _, found := strings.Cut(name, "-"); found && len(id) == 4 && isMangaFireID(id) {
 			return id, nil
 		}
