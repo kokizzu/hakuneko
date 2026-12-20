@@ -25,7 +25,7 @@ test-comicextra:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestComicExtraReportsJavaScriptInterstitial$$' -count=1
 
 test-existing-download-importer:
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model -run '^(TestExistingDownloadsImporterSkipsCanonicalVariantContainer|TestForgetDownloadedChapterMappingRefusesChapterStateReferences)$$'
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model -run '^(TestExistingDownloadsImporterSkipsCanonicalVariantContainer|TestForgetDownloadedChapterMappingRefusesChapterStateReferences|TestQueueMangaChaptersRecoversLegacyTitlePrefixedArchive)$$'
 
 test-cover:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestCompareChapterTitlesUsesNaturalNumbers|TestFetchMangaCoverImageUsesFirstNaturalChapterWithoutChangingBookmark|TestFetchMangaCoverImageIgnoresStaleCachedChaptersWhenLiveTitleIsMissing|TestFetchMangaCoverImageUsesDownloadedFirstChapterWithoutNetwork|TestFetchMangaCoverImageFallsBackToDownloadedChapterWhenFirstChapterHasNoPages|TestFetchMangaCoverImageSkipsConfirmedAdvertisementPage|TestEncodeCoverJPEGResizesToThumbnailBounds|TestCoverSourceDimensionsAcceptsReportedHighResolutionPage|TestEncodeCoverJPEGCropsVeryTallCoverAtTop|TestEncodeCoverJPEGRejectsNonImageData|TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest|TestDownloadedAdPageInvalidatesCachedMangaCover|TestMangaCoverBackfillUsesLocalArchiveAndPreservesReadProgress|TestCoverCacheExpiresAndMissingSourcesAreRecognized|TestChapterArchiveFilenameTruncatesLongTitlesWithoutCollisions|TestScannerDownloadsChapterWithLongTitleUsingBoundedFilename)$$'

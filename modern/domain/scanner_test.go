@@ -683,6 +683,77 @@ func TestQueueMangaChaptersRequeuesDownloadedRowsWithNoImagePages(t *testing.T) 
 	}
 }
 
+func TestQueueMangaChaptersRecoversLegacyTitlePrefixedArchive(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v; want one bookmark", added, err)
+	}
+	chapter := Chapter{ID: "chapter-53", Title: "53", Language: "en"}
+	if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "error", "", "database was locked after archive install"); err != nil {
+		t.Fatal(err)
+	}
+
+	canonical, err := store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloadDir := filepath.Join(root, "downloads")
+	directory := CanonicalTitleSourceDirectory(downloadDir, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, chapter.Language)
+	legacyName, err := chapterArchiveFilename(safeComponent(bookmark.Title)+" "+safeComponent(chapter.Title), ".cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(directory, legacyName)
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archiveFile, err := os.Create(legacyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(archiveFile)
+	page, err := archive.Create("0001.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := page.Write([]byte{0xff, 0xd8, 0xff, 0xd9}); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	chapters := []Chapter{chapter}
+	scanner := NewScanner(store, downloadDir, false, ".cbz")
+	scanner.connectors = map[string]Connector{"fixture": fixtureConnector{chapters: &chapters}}
+	queued, err := scanner.QueueMangaChapters(ctx, bookmark, []string{chapter.ID})
+	if err != nil {
+		t.Fatalf("QueueMangaChapters() = %d, %v", queued, err)
+	}
+	if queued != 0 {
+		t.Fatalf("QueueMangaChapters() = %d; want zero because a valid local archive should be recovered", queued)
+	}
+	titleKey := ChapterTitleKey(chapter.Title, chapter.Language)
+	downloaded, err := store.GetDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey)
+	if err != nil || downloaded.Path != legacyPath || downloaded.PageCount != 1 {
+		t.Fatalf("recovered chapter = %+v, %v; want existing archive %q with one page", downloaded, err, legacyPath)
+	}
+	state, path, found, err := store.ChapterState(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Language)
+	if err != nil || !found || state != "downloaded" || path != legacyPath {
+		t.Fatalf("chapter state = %q, %q, found=%v, err=%v; want downloaded archive path", state, path, found, err)
+	}
+}
+
 func TestScannerReplacesInvalidDownloadedArchive(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()

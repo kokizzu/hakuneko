@@ -491,6 +491,13 @@ func (s *Scanner) queueSelectedMangaChapters(ctx context.Context, bookmark model
 		if found && (state == "queued" || state == "downloading") {
 			continue
 		}
+		recovered, err := s.recoverExistingChapterArchive(ctx, bookmark, chapter, titleKey)
+		if err != nil {
+			return queued, fmt.Errorf("recover existing chapter %q: %w", chapter.Title, err)
+		}
+		if recovered {
+			continue
+		}
 		usable, err := s.hasUsableDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey, path)
 		if err != nil {
 			return queued, fmt.Errorf("check local chapter: %w", err)
@@ -542,6 +549,50 @@ func (s *Scanner) hasUsableDownloadedChapter(ctx context.Context, connector, man
 		if pages > 0 {
 			return true, nil
 		}
+	}
+	return false, nil
+}
+
+func (s *Scanner) recoverExistingChapterArchive(ctx context.Context, bookmark model.Bookmark, chapter Chapter, titleKey string) (bool, error) {
+	if s.store == nil {
+		return false, errors.New("library store is unavailable")
+	}
+	canonical, err := s.store.CanonicalTitleForSource(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		return false, fmt.Errorf("resolve canonical title storage: %w", err)
+	}
+	directory := CanonicalTitleSourceDirectory(s.downloadDir, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, chapter.Language)
+	chapterNames := []string{chapter.Title, safeComponent(bookmark.Title) + " " + safeComponent(chapter.Title)}
+	seen := make(map[string]struct{}, len(chapterNames))
+	for _, chapterName := range chapterNames {
+		fileName, err := chapterArchiveFilename(chapterName, s.chapterFormat)
+		if err != nil {
+			return false, err
+		}
+		path := filepath.Join(directory, fileName)
+		if _, ok := seen[path]; ok {
+			continue
+		}
+		seen[path] = struct{}{}
+		pageCount, err := existingChapterPageCount(path)
+		if err != nil {
+			return false, fmt.Errorf("inspect %q: %w", path, err)
+		}
+		if pageCount < 1 {
+			continue
+		}
+		item := model.ExistingChapter{
+			Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey,
+			Title: chapter.Title, Path: path, PageCount: pageCount,
+		}
+		if err := s.store.RecordDownloadedChapter(ctx, item); err != nil {
+			return false, fmt.Errorf("record %q: %w", path, err)
+		}
+		s.notifyDownloadedChapter(item)
+		if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloaded", path, ""); err != nil {
+			return false, fmt.Errorf("save recovered chapter state: %w", err)
+		}
+		return true, nil
 	}
 	return false, nil
 }
@@ -1351,6 +1402,13 @@ func (s *Scanner) downloadChapter(ctx context.Context, connector Connector, book
 	if usable, err := s.hasUsableDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey, queuePath); err != nil {
 		return fmt.Errorf("check local chapter: %w", err)
 	} else if usable {
+		return nil
+	}
+	recovered, err := s.recoverExistingChapterArchive(ctx, bookmark, chapter, titleKey)
+	if err != nil {
+		return fmt.Errorf("recover existing chapter archive: %w", err)
+	}
+	if recovered {
 		return nil
 	}
 	if err := s.store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "downloading", "", ""); err != nil {
