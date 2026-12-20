@@ -80,7 +80,7 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://manga.uno/m/loner-life-in-another-world", "mangauno", "loner life in another world", ""},
 		{"https://www.zazamanga.com/manga/loner-life-in-another-world", "zazamanga", "loner life in another world", ""},
 		{"https://www.mangahere.cc/manga/example_title/", "mangahere", "example title", "/manga/example_title/"},
-		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed", ""},
+		{"https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601/eleceed", "mangadex", "eleceed", "https://mangadex.org/title/961358c8-fc5b-45ce-b1ff-d349affae601"},
 		{"https://mangahub.io/manga/a-title", "mangakakalotfun", "a title", ""},
 		{"https://mangakatana.one/manga/infinite-leveling-murim", "mangakatana", "infinite leveling murim", ""},
 		{"https://mangakatana.live/manga/infinite-leveling-murim", "mangakatana", "infinite leveling murim", ""},
@@ -108,6 +108,23 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 				t.Fatalf("bookmark = %+v; want connector=%q title=%q url=%q", bookmark, test.connector, test.title, wantMangaID)
 			}
 		})
+	}
+}
+
+func TestBookmarkFromMangaDexURLsUseStableUUIDIdentity(t *testing.T) {
+	const wantID = "https://mangadex.org/title/a8ded87c-349d-413a-b412-e6f379c7ed36"
+	for _, input := range []string{
+		wantID,
+		wantID + "/blunt-type-ogre-girl-s-way-to-live-streaming",
+		"https://www.mangadex.org/title/A8DED87C-349D-413A-B412-E6F379C7ED36/anything?tab=chapters#top",
+	} {
+		bookmark, err := BookmarkFromURL(input)
+		if err != nil {
+			t.Fatalf("BookmarkFromURL(%q): %v", input, err)
+		}
+		if bookmark.Connector != "mangadex" || bookmark.MangaID != wantID {
+			t.Errorf("BookmarkFromURL(%q) = connector=%q mangaID=%q; want canonical MangaDex ID %q", input, bookmark.Connector, bookmark.MangaID, wantID)
+		}
 	}
 }
 

@@ -256,7 +256,11 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 		parsed.Fragment = ""
 		canonicalizeSourceAlias(source.ID, base, parsed)
 		mangaID := parsed.String()
-		if source.ID == "mangahere" {
+		if source.ID == "mangadex" {
+			if canonicalID, ok := canonicalMangaDexID(parsed); ok {
+				mangaID = canonicalID
+			}
+		} else if source.ID == "mangahere" {
 			mangaID = canonicalMangaHereID(parsed)
 		} else if source.ID == "comick" {
 			mangaID, _ = comicKMangaSlug(parsed.Path)
@@ -272,6 +276,26 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 		}, nil
 	}
 	return model.Bookmark{}, errors.New("no Go connector is registered for this manga URL")
+}
+
+func canonicalMangaDexID(parsed *url.URL) (string, bool) {
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(segments) < 2 || !strings.EqualFold(segments[0], "title") {
+		return "", false
+	}
+	id, err := url.PathUnescape(segments[1])
+	if err != nil || strings.TrimSpace(id) == "" {
+		return "", false
+	}
+	canonical := *parsed
+	canonical.Scheme = "https"
+	canonical.Host = "mangadex.org"
+	canonical.Path = "/title/" + strings.ToLower(strings.TrimSpace(id))
+	canonical.RawPath = ""
+	canonical.RawQuery = ""
+	canonical.ForceQuery = false
+	canonical.Fragment = ""
+	return canonical.String(), true
 }
 
 func canonicalMangaHereID(parsed *url.URL) string {
@@ -361,6 +385,8 @@ func canonicalizeSourceAlias(sourceID string, base, requested *url.URL) {
 		canonicalize = host == "mangadot.to" || strings.HasPrefix(strings.ToLower(requested.Hostname()), "www.")
 	case "comick":
 		canonicalize = host == "comick.io"
+	case "mangadex":
+		canonicalize = host == "mangadex.org"
 	}
 	if canonicalize {
 		requested.Scheme = base.Scheme
