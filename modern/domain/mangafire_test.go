@@ -65,6 +65,36 @@ func TestMangaFireAdapterListsEnglishAndIndonesianChaptersAndImageTiles(t *testi
 	}
 }
 
+func TestMangaFireAdapterAcceptsCurrentIDSlugURL(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/title/7nk1-the-apothecary-diaries-maomaos-notes-from-the-inner-palace":
+			_, _ = fmt.Fprint(w, `<section class="m-list"><div class="dropdown-menu"><a data-code="en">English</a></div></section>`)
+		case "/ajax/read/7nk1/chapter/en":
+			_, _ = fmt.Fprint(w, `{"result":{"html":"<a data-id=\"701\" href=\"/chapter-70-5\">Vol.17 Ch.70.5</a>"}}`)
+		case "/ajax/read/7nk1/volume/en":
+			_, _ = fmt.Fprint(w, `{"result":{"html":""}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	connector := mangaFireConnector{base: server.URL}
+	bookmark := model.Bookmark{
+		Connector: "mangafire",
+		MangaID:   "/title/7nk1-the-apothecary-diaries-maomaos-notes-from-the-inner-palace",
+		Title:     "The Apothecary Diaries: Maomao's Notes from the Inner Palace",
+	}
+	chapters, err := connector.ListChapters(context.Background(), server.Client(), bookmark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chapters) != 1 || chapters[0].Title != "Vol.17 Ch.70.5" || chapters[0].Language != "en" {
+		t.Fatalf("chapters = %+v, want the English Chapter 70.5 listing", chapters)
+	}
+}
+
 func TestReverseMangaFireImageRestoresTiles(t *testing.T) {
 	original := image.NewRGBA(image.Rect(0, 0, 5, 1))
 	for x := 0; x < 5; x++ {

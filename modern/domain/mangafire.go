@@ -28,21 +28,42 @@ type mangaFireConnector struct {
 
 func (mangaFireConnector) ID() string { return "mangafire" }
 
+func mangaFireMangaID(mangaURL string) (string, error) {
+	parsed, err := url.Parse(mangaURL)
+	if err != nil {
+		return "", err
+	}
+	name := path.Base(parsed.Path)
+	if strings.HasPrefix(strings.TrimRight(parsed.Path, "/"), "/title/") {
+		if id, _, found := strings.Cut(name, "-"); found && len(id) == 4 && isMangaFireID(id) {
+			return id, nil
+		}
+	}
+	dot := strings.LastIndexByte(name, '.')
+	if dot > 0 && dot < len(name)-1 {
+		return name[dot+1:], nil
+	}
+	return "", fmt.Errorf("MangaFire manga URL has no slug id: %s", mangaURL)
+}
+
+func isMangaFireID(value string) bool {
+	for _, char := range value {
+		if (char < 'a' || char > 'z') && (char < 'A' || char > 'Z') && (char < '0' || char > '9') {
+			return false
+		}
+	}
+	return value != ""
+}
+
 func (c mangaFireConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
 	mangaURL, err := siteURL(c.base, bookmark.MangaID)
 	if err != nil {
 		return nil, err
 	}
-	parsed, err := url.Parse(mangaURL)
+	mangaID, err := mangaFireMangaID(mangaURL)
 	if err != nil {
 		return nil, err
 	}
-	name := path.Base(parsed.Path)
-	dot := strings.LastIndexByte(name, '.')
-	if dot < 1 || dot == len(name)-1 {
-		return nil, fmt.Errorf("MangaFire manga URL has no slug id: %s", mangaURL)
-	}
-	mangaID := name[dot+1:]
 	doc, err := fetchHTML(ctx, client, mangaURL, c.base)
 	if err != nil {
 		return nil, err
