@@ -491,18 +491,18 @@ func (s *Scanner) queueSelectedMangaChapters(ctx context.Context, bookmark model
 		if found && (state == "queued" || state == "downloading") {
 			continue
 		}
-		recovered, err := s.recoverExistingChapterArchive(ctx, bookmark, chapter, titleKey)
-		if err != nil {
-			return queued, fmt.Errorf("recover existing chapter %q: %w", chapter.Title, err)
-		}
-		if recovered {
-			continue
-		}
 		usable, err := s.hasUsableDownloadedChapter(ctx, bookmark.Connector, bookmark.MangaID, titleKey, path)
 		if err != nil {
 			return queued, fmt.Errorf("check local chapter: %w", err)
 		}
 		if usable {
+			continue
+		}
+		recovered, err := s.recoverExistingChapterArchive(ctx, bookmark, chapter, titleKey)
+		if err != nil {
+			return queued, fmt.Errorf("recover existing chapter %q: %w", chapter.Title, err)
+		}
+		if recovered {
 			continue
 		}
 		covered, err := coveredByCanonicalChapter(chapter, language, coverage)
