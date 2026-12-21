@@ -60,6 +60,10 @@ test-manga-ad-cleanup:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/manga-ad-cleanup
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./domain -run '^TestAppendAdImageRestoreRecordsRebasesEarlierPendingRemoval$$'
 
+.PHONY: test-manga-ad-cleanup-stop
+test-manga-ad-cleanup-stop:
+	node --test ./scripts/stop-manga-ad-cleanup.test.mjs
+
 .PHONY: test-manga-ad-catalog
 test-manga-ad-catalog:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/manga-ad-catalog

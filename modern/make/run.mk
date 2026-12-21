@@ -111,7 +111,7 @@ manga-ad-inventory-report:
 	go run ./cmd/manga-ad-inventory --mode report --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)"
 
 MANGA_AD_CLEANUP_PLAN ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/removal-plan.json
-.PHONY: manga-ad-cleanup-plan manga-ad-cleanup-review manga-ad-cleanup-apply manga-ad-cleanup-verify manga-ad-cleanup-restore-one manga-ad-cleanup-restore-all
+.PHONY: manga-ad-cleanup-plan manga-ad-cleanup-review manga-ad-cleanup-apply manga-ad-cleanup-stop manga-ad-cleanup-verify manga-ad-cleanup-restore-one manga-ad-cleanup-restore-all
 manga-ad-cleanup-plan:
 	go run ./cmd/manga-ad-cleanup --mode plan --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --inventory "$(MANGA_AD_INVENTORY_PLAN)" --plan "$(MANGA_AD_CLEANUP_PLAN)"
 
@@ -120,6 +120,11 @@ manga-ad-cleanup-review:
 
 manga-ad-cleanup-apply:
 	go run ./cmd/manga-ad-cleanup --mode apply --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --inventory "$(MANGA_AD_INVENTORY_PLAN)" --plan "$(MANGA_AD_CLEANUP_PLAN)"
+
+MANGA_AD_CLEANUP_STOP_PLAN ?=
+manga-ad-cleanup-stop:
+	test -n "$(MANGA_AD_CLEANUP_STOP_PLAN)"
+	node ./scripts/stop-manga-ad-cleanup.mjs "$(MANGA_AD_CLEANUP_STOP_PLAN)" "$(MANGA_AD_DATABASE)" "$(MANGA_AD_ROOT)" "$(MANGA_AD_INVENTORY_PLAN)"
 
 manga-ad-cleanup-verify:
 	go run ./cmd/manga-ad-cleanup --mode verify --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_CLEANUP_PLAN)"
