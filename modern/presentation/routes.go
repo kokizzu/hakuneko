@@ -507,7 +507,10 @@ func sortBookmarks(items []model.Bookmark, key, direction string) {
 		case "id":
 			comparison = strings.Compare(strings.ToLower(left.MangaID), strings.ToLower(right.MangaID))
 		case "downloaded":
-			comparison = compareInts(left.DownloadedChapters, right.DownloadedChapters)
+			comparison = compareDownloadedProgress(left, right)
+			if comparison == 0 {
+				comparison = compareInts(left.DownloadedPages, right.DownloadedPages)
+			}
 		case "size":
 			comparison = compareInt64(left.DownloadedBytes, right.DownloadedBytes)
 		case "rating":
@@ -563,6 +566,21 @@ func compareInts(left, right int) int {
 		return 1
 	}
 	return 0
+}
+
+func compareDownloadedProgress(left, right model.Bookmark) int {
+	// Use one as the denominator for an unknown chapter total so comparison stays transitive.
+	leftTotal := left.KnownChapters
+	if leftTotal < 1 {
+		leftTotal = 1
+	}
+	rightTotal := right.KnownChapters
+	if rightTotal < 1 {
+		rightTotal = 1
+	}
+	leftProgress := int64(left.DownloadedChapters) * int64(rightTotal)
+	rightProgress := int64(right.DownloadedChapters) * int64(leftTotal)
+	return compareInt64(leftProgress, rightProgress)
 }
 
 func compareInt64(left, right int64) int {

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -489,6 +490,24 @@ func TestSortBookmarksAndDownloadedFilters(t *testing.T) {
 	sortBookmarks(items, "lastRead", "desc")
 	if items[0].Title != "Beta" || items[1].Title != "Alpha" || items[2].Title != "Gamma" {
 		t.Fatalf("last-read-desc order = %q, %q, %q", items[0].Title, items[1].Title, items[2].Title)
+	}
+}
+
+func TestSortBookmarksDownloadedRatioThenPageCount(t *testing.T) {
+	items := []model.Bookmark{
+		{Title: "Zulu half 100p", DownloadedChapters: 1, KnownChapters: 2, DownloadedPages: 100, PageCountsReady: true},
+		{Title: "Beta one 10p", DownloadedChapters: 1, KnownChapters: 1, DownloadedPages: 10, PageCountsReady: true},
+		{Title: "Alpha one 50p", DownloadedChapters: 1, KnownChapters: 1, DownloadedPages: 50, PageCountsReady: true},
+	}
+
+	sortBookmarks(items, "downloaded", "desc")
+	if got := []string{items[0].Title, items[1].Title, items[2].Title}; !reflect.DeepEqual(got, []string{"Alpha one 50p", "Beta one 10p", "Zulu half 100p"}) {
+		t.Fatalf("downloaded-desc order = %q; want progress ratio first, then page count descending", got)
+	}
+
+	sortBookmarks(items, "downloaded", "asc")
+	if got := []string{items[0].Title, items[1].Title, items[2].Title}; !reflect.DeepEqual(got, []string{"Zulu half 100p", "Beta one 10p", "Alpha one 50p"}) {
+		t.Fatalf("downloaded-asc order = %q; want progress ratio first, then page count ascending", got)
 	}
 }
 
