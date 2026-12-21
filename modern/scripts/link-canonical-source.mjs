@@ -230,7 +230,11 @@ export async function applyCanonicalSourcePlan({ baseURL, plan, fetchImpl = fetc
     if (!plan.source.importIfMissing || !plan.source.url) throw new Error('source bookmark disappeared since planning; no source link or queue request was sent');
     const imported = await postJSON(new URL('/api/bookmarks/import-urls', baseURL), { text: plan.source.url, scan: false }, fetchImpl);
     if (imported.recognized !== 1 || (imported.invalid || []).length > 0) {
-      throw new Error('source URL was not imported as one valid bookmark; no source link or chapter queue was sent');
+      const reasons = (Array.isArray(imported.invalid) ? imported.invalid : [])
+        .map((item) => String(item?.error || '').trim())
+        .filter(Boolean);
+      const detail = reasons.length > 0 ? `: ${reasons.join('; ')}` : '';
+      throw new Error(`source URL was not imported as one valid bookmark${detail}; no source link or chapter queue was sent`);
     }
     if (imported.scanStarted === true) throw new Error('source import unexpectedly started an automatic scan; inspect the live queue before continuing');
     sourceImported = imported.added === 1;

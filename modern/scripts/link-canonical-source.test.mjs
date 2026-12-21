@@ -227,6 +227,44 @@ test('apply imports a missing source with scanning disabled before linking or qu
   assert.equal(result.queued, 1);
 });
 
+test('apply reports the source import rejection detail and makes no link or queue request', async () => {
+  const missingSourceInput = { ...input, chapterIds: ['ch-pending'] };
+  const plan = await buildCanonicalSourcePlan({
+    baseURL,
+    input: missingSourceInput,
+    fetchImpl: async (url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/api/bookmarks') return jsonResponse(separateBookmarks(false));
+      throw new Error(`unexpected request ${parsed.pathname}`);
+    },
+  });
+  const calls = [];
+  const fetchImpl = async (url, options = {}) => {
+    const parsed = new URL(url);
+    const method = options.method || 'GET';
+    calls.push({ path: parsed.pathname, method });
+    if (parsed.pathname === '/api/bookmarks' && method === 'GET') return jsonResponse(separateBookmarks(false));
+    if (parsed.pathname === '/api/bookmarks/import-urls' && method === 'POST') {
+      return jsonResponse({
+        requested: 1,
+        recognized: 0,
+        added: 0,
+        skipped: 0,
+        invalid: [{ url: input.sourceURL, error: 'no Go connector is registered for this manga URL' }],
+        scanStarted: false,
+      });
+    }
+    throw new Error(`unexpected request ${method} ${parsed.pathname}`);
+  };
+
+  await assert.rejects(
+    applyCanonicalSourcePlan({ baseURL, plan, fetchImpl }),
+    /no Go connector is registered for this manga URL/,
+  );
+  assert.equal(calls.some((call) => call.path === '/api/bookmarks/link-source'), false);
+  assert.equal(calls.some((call) => call.path === '/api/manga/queue-chapters'), false);
+});
+
 test('plan and apply find an imported source by ID when its parsed title is only an opaque ID', async () => {
   const selectedInput = { ...input, chapterIds: ['ch-pending'] };
   const sourceOnly = { items: [{ sources: [source('mangadex', 'md-source', 'source-title', 'md-source')] }], total: 1 };
