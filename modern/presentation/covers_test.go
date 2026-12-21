@@ -256,6 +256,78 @@ func TestMangaCoverBackfillUsesLocalArchiveAndPreservesReadProgress(t *testing.T
 	}
 }
 
+type coverBackfillFixtureFetcher struct {
+	calls    []string
+	images   map[string][]byte
+	failures map[string]error
+}
+
+func (f *coverBackfillFixtureFetcher) FetchMangaCoverImage(_ context.Context, bookmark model.Bookmark, chapterID string) ([]byte, error) {
+	if chapterID != "" {
+		return nil, errors.New("backfill requested a chapter-specific cover")
+	}
+	f.calls = append(f.calls, bookmark.Connector)
+	if err := f.failures[bookmark.Connector]; err != nil {
+		return nil, err
+	}
+	return f.images[bookmark.Connector], nil
+}
+
+func TestMangaCoverBackfillTriesLinkedSourceAfterPrimaryFailure(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	primary := model.Bookmark{
+		Connector: "primary", MangaID: "primary-manga", Title: "Manga with linked source",
+		Sources: []model.CanonicalTitleSource{
+			{Connector: "primary", MangaID: "primary-manga", IsPrimary: true},
+			{Connector: "alternate", MangaID: "alternate-manga"},
+		},
+	}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{primary}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, primary.Connector, primary.MangaID, "ch1", "Chapter 1", "Chapter 1", 7); err != nil {
+		t.Fatal(err)
+	}
+	bookmarks := map[string]model.Bookmark{
+		downloadUsageKey("primary", "primary-manga"):     primary,
+		downloadUsageKey("alternate", "alternate-manga"): {Connector: "alternate", MangaID: "alternate-manga", Title: primary.Title},
+	}
+	fetcher := &coverBackfillFixtureFetcher{
+		images:   map[string][]byte{"alternate": testCoverPNG(t, 100, 1000)},
+		failures: map[string]error{"primary": errors.New("primary source is unavailable")},
+	}
+	server := New(store, domain.NewLibrary(store, filepath.Join(root, "legacy.json")), nil, t.TempDir(), databasePath, root)
+
+	outcome, err := server.backfillOneCover(ctx, primary, bookmarks, fetcher)
+	if err != nil || outcome != "cached" {
+		t.Fatalf("backfillOneCover() = %q, %v; want cached cover from the linked source", outcome, err)
+	}
+	if len(fetcher.calls) != 2 || fetcher.calls[0] != "primary" || fetcher.calls[1] != "alternate" {
+		t.Fatalf("cover source attempts = %v; want primary then alternate", fetcher.calls)
+	}
+	cachePath, _ := server.mangaCoverCachePath(primary.Connector, primary.MangaID, "")
+	encoded, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := jpeg.DecodeConfig(bytes.NewReader(encoded))
+	if err != nil || config.Width != 100 || config.Height != 150 {
+		t.Fatalf("linked-source cached cover dimensions = %+v, %v; want 100x150 JPEG", config, err)
+	}
+	progress, found, err := store.GetReadingProgress(ctx, primary.Connector, primary.MangaID)
+	if err != nil || !found || progress.Page != 7 || progress.Status != model.ReadingStatusStarted {
+		t.Fatalf("reading progress after linked-source cover fetch = %+v, found=%v, err=%v", progress, found, err)
+	}
+}
+
 func TestCoverCacheExpiresAndMissingSourcesAreRecognized(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cover.jpg")
 	if err := os.WriteFile(path, []byte("cached"), 0o600); err != nil {

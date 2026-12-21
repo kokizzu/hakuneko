@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/kokizzu/hakuneko-modern/domain"
 	"github.com/kokizzu/hakuneko-modern/model"
 )
+
+type coverImageFetcher interface {
+	FetchMangaCoverImage(context.Context, model.Bookmark, string) ([]byte, error)
+}
 
 type coverBackfillProgress struct {
 	State         string    `json:"state"`
@@ -100,7 +105,7 @@ func (s *Server) runDownloadedCoverBackfill() {
 		go func() {
 			defer wait.Done()
 			for bookmark := range jobs {
-				outcome, err := s.backfillOneDownloadedCover(ctx, bookmark, sourceBookmarks)
+				outcome, err := s.backfillOneCover(ctx, bookmark, sourceBookmarks, s.scanner)
 				s.updateCoverBackfill(func(state *coverBackfillProgress) {
 					state.Processed++
 					switch outcome {
@@ -134,20 +139,7 @@ func (s *Server) runDownloadedCoverBackfill() {
 	})
 }
 
-func (s *Server) backfillOneDownloadedCover(ctx context.Context, primary model.Bookmark, sourceBookmarks map[string]model.Bookmark) (string, error) {
-	s.coverMu.Lock()
-	if s.coverSem == nil {
-		s.coverSem = make(chan struct{}, 4)
-	}
-	semaphore := s.coverSem
-	s.coverMu.Unlock()
-	select {
-	case semaphore <- struct{}{}:
-		defer func() { <-semaphore }()
-	case <-ctx.Done():
-		return "failed", ctx.Err()
-	}
-
+func (s *Server) backfillOneCover(ctx context.Context, primary model.Bookmark, sourceBookmarks map[string]model.Bookmark, fetcher coverImageFetcher) (string, error) {
 	cachePath, _ := s.mangaCoverCachePath(primary.Connector, primary.MangaID, "")
 	if info, err := os.Stat(cachePath); err == nil && coverCacheFresh(info, time.Now()) {
 		return "already-cached", nil
@@ -159,16 +151,22 @@ func (s *Server) backfillOneDownloadedCover(ctx context.Context, primary model.B
 	if len(sources) == 0 {
 		sources = []model.CanonicalTitleSource{{Connector: primary.Connector, MangaID: primary.MangaID, IsPrimary: true}}
 	}
+	sort.SliceStable(sources, func(i, j int) bool { return sources[i].IsPrimary && !sources[j].IsPrimary })
 	var lastErr error
+	attempted := 0
+	seen := make(map[string]struct{}, len(sources))
 	for _, source := range sources {
-		bookmark, found := sourceBookmarks[downloadUsageKey(source.Connector, source.MangaID)]
+		key := downloadUsageKey(source.Connector, source.MangaID)
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		bookmark, found := sourceBookmarks[key]
 		if !found {
 			continue
 		}
-		data, err := s.scanner.FetchDownloadedMangaCoverImage(ctx, bookmark)
-		if errors.Is(err, domain.ErrNoDownloadedChapterCover) {
-			continue
-		}
+		attempted++
+		data, err := s.fetchCoverWithLimits(ctx, bookmark, fetcher)
 		if err != nil {
 			lastErr = err
 			continue
@@ -185,9 +183,55 @@ func (s *Server) backfillOneDownloadedCover(ctx context.Context, primary model.B
 		return "cached", nil
 	}
 	if lastErr != nil {
-		return "failed", fmt.Errorf("cache downloaded cover for %s: %w", primary.Title, lastErr)
+		return "failed", fmt.Errorf("cache cover for %s from linked sources: %w", primary.Title, lastErr)
 	}
-	return "skipped", nil
+	if attempted == 0 {
+		return "skipped", nil
+	}
+	return "failed", fmt.Errorf("no linked source returned a cover for %s", primary.Title)
+}
+
+func (s *Server) fetchCoverWithLimits(ctx context.Context, bookmark model.Bookmark, fetcher coverImageFetcher) ([]byte, error) {
+	connector := strings.ToLower(strings.TrimSpace(bookmark.Connector))
+	if connector == "" {
+		return nil, errors.New("cover source connector is empty")
+	}
+	sourceSemaphore := s.coverSourceSemaphore(connector)
+	select {
+	case sourceSemaphore <- struct{}{}:
+		defer func() { <-sourceSemaphore }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	s.coverMu.Lock()
+	if s.coverSem == nil {
+		s.coverSem = make(chan struct{}, 4)
+	}
+	semaphore := s.coverSem
+	s.coverMu.Unlock()
+	select {
+	case semaphore <- struct{}{}:
+		defer func() { <-semaphore }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	requestContext, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	return fetcher.FetchMangaCoverImage(requestContext, bookmark, "")
+}
+
+func (s *Server) coverSourceSemaphore(connector string) chan struct{} {
+	s.coverMu.Lock()
+	defer s.coverMu.Unlock()
+	if s.coverSourceSem == nil {
+		s.coverSourceSem = make(map[string]chan struct{})
+	}
+	if s.coverSourceSem[connector] == nil {
+		s.coverSourceSem[connector] = make(chan struct{}, 1)
+	}
+	return s.coverSourceSem[connector]
 }
 
 func (s *Server) finishCoverBackfill(err error) {

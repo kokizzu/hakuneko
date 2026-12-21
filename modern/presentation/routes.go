@@ -40,6 +40,7 @@ type Server struct {
 	coverMu          sync.Mutex
 	coverJobs        map[string]*coverCacheJob
 	coverSem         chan struct{}
+	coverSourceSem   map[string]chan struct{}
 	coverBackfillMu  sync.Mutex
 	coverBackfill    coverBackfillProgress
 	ratingMu         sync.Mutex
