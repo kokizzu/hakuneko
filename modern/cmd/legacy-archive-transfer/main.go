@@ -72,6 +72,7 @@ func main() {
 	targetRoot := flag.String("target-root", "", "canonical title archive root")
 	plan := flag.String("plan", "", "new durable SQLite transfer plan path")
 	applyPlan := flag.Bool("apply-plan", false, "apply the exact ready items recorded in an existing transfer plan")
+	reportPlan := flag.Bool("report-plan", false, "read-only report of a saved transfer plan and apply failures")
 	limit := flag.Int("limit", 0, "maximum ready plan items to apply in this run; zero applies all resumable items")
 	flag.Parse()
 
@@ -83,6 +84,18 @@ func main() {
 			os.Exit(1)
 		}
 		result.ElapsedMS = time.Since(started).Milliseconds()
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *reportPlan {
+		result, err := reportTransferPlan(context.Background(), *plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -353,7 +366,138 @@ type plannedApplyItem struct {
 	appliedAt   int64
 }
 
+type transferApplyFailure struct {
+	SourcePath string `json:"sourcePath"`
+	TargetPath string `json:"targetPath"`
+	Connector  string `json:"connector"`
+	MangaID    string `json:"mangaId"`
+	ChapterID  string `json:"chapterId"`
+	Title      string `json:"title"`
+	TitleKey   string `json:"titleKey"`
+	Language   string `json:"language"`
+	Status     string `json:"status"`
+	Error      string `json:"error"`
+}
+
+type transferPlanReport struct {
+	Plan              string                 `json:"plan"`
+	Database          string                 `json:"database"`
+	SourceRoot        string                 `json:"sourceRoot"`
+	TargetRoot        string                 `json:"targetRoot"`
+	Archives          int                    `json:"archives"`
+	Ready             int                    `json:"ready"`
+	ReadyBytes        int64                  `json:"readyBytes"`
+	Applied           int                    `json:"applied"`
+	Blocked           int                    `json:"blocked"`
+	Failed            int                    `json:"failed"`
+	Deferred          int                    `json:"deferred"`
+	Pending           int                    `json:"pending"`
+	PlanStatusCounts  map[string]int         `json:"planStatusCounts"`
+	ApplyStatusCounts map[string]int         `json:"applyStatusCounts"`
+	FailureSamples    []transferApplyFailure `json:"failureSamples"`
+}
+
 const transferSQLiteBusyAttempts = 4
+
+func reportTransferPlan(ctx context.Context, planPath string) (transferPlanReport, error) {
+	if strings.TrimSpace(planPath) == "" {
+		return transferPlanReport{}, errors.New("transfer plan path is required")
+	}
+	planPath, err := filepath.Abs(planPath)
+	if err != nil {
+		return transferPlanReport{}, fmt.Errorf("resolve transfer plan path: %w", err)
+	}
+	db, err := openReadOnly(planPath)
+	if err != nil {
+		return transferPlanReport{}, fmt.Errorf("open transfer plan read-only: %w", err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return transferPlanReport{}, fmt.Errorf("read transfer plan schema version: %w", err)
+	}
+	if version != 5 {
+		return transferPlanReport{}, fmt.Errorf("transfer plan schema version is %d; report requires version 5", version)
+	}
+	report := transferPlanReport{Plan: planPath, PlanStatusCounts: make(map[string]int), ApplyStatusCounts: make(map[string]int)}
+	if err := db.QueryRowContext(ctx, `SELECT database_path,source_root,target_root,archives FROM plan_meta WHERE id=1`).Scan(&report.Database, &report.SourceRoot, &report.TargetRoot, &report.Archives); err != nil {
+		return transferPlanReport{}, fmt.Errorf("read transfer plan metadata: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(size_bytes),0) FROM transfer_items WHERE status='ready'`).Scan(&report.Ready, &report.ReadyBytes); err != nil {
+		return transferPlanReport{}, fmt.Errorf("count ready transfer items: %w", err)
+	}
+	statusRows, err := db.QueryContext(ctx, `SELECT status,count(*) FROM transfer_items GROUP BY status ORDER BY status`)
+	if err != nil {
+		return transferPlanReport{}, fmt.Errorf("count transfer plan statuses: %w", err)
+	}
+	for statusRows.Next() {
+		var status string
+		var count int
+		if err := statusRows.Scan(&status, &count); err != nil {
+			_ = statusRows.Close()
+			return transferPlanReport{}, err
+		}
+		report.PlanStatusCounts[status] = count
+	}
+	if err := statusRows.Err(); err != nil {
+		_ = statusRows.Close()
+		return transferPlanReport{}, err
+	}
+	if err := statusRows.Close(); err != nil {
+		return transferPlanReport{}, err
+	}
+	applyRows, err := db.QueryContext(ctx, `SELECT apply_status,count(*) FROM transfer_items WHERE status='ready' GROUP BY apply_status ORDER BY apply_status`)
+	if err != nil {
+		return transferPlanReport{}, fmt.Errorf("count transfer apply statuses: %w", err)
+	}
+	for applyRows.Next() {
+		var status string
+		var count int
+		if err := applyRows.Scan(&status, &count); err != nil {
+			_ = applyRows.Close()
+			return transferPlanReport{}, err
+		}
+		report.ApplyStatusCounts[status] = count
+		switch status {
+		case "applied":
+			report.Applied = count
+		case "blocked":
+			report.Blocked = count
+		case "failed":
+			report.Failed = count
+		case "deferred":
+			report.Deferred = count
+		}
+	}
+	if err := applyRows.Err(); err != nil {
+		_ = applyRows.Close()
+		return transferPlanReport{}, err
+	}
+	if err := applyRows.Close(); err != nil {
+		return transferPlanReport{}, err
+	}
+	report.Pending = report.Ready - report.Applied - report.Blocked
+	failureRows, err := db.QueryContext(ctx, `SELECT source_path,target_path,connector,manga_id,chapter_id,title,title_key,language,apply_status,apply_error FROM transfer_items WHERE status='ready' AND apply_status IN ('blocked','failed','deferred') AND apply_error<>'' ORDER BY apply_status,source_path`)
+	if err != nil {
+		return transferPlanReport{}, fmt.Errorf("read transfer failures: %w", err)
+	}
+	for failureRows.Next() {
+		var item transferApplyFailure
+		if err := failureRows.Scan(&item.SourcePath, &item.TargetPath, &item.Connector, &item.MangaID, &item.ChapterID, &item.Title, &item.TitleKey, &item.Language, &item.Status, &item.Error); err != nil {
+			_ = failureRows.Close()
+			return transferPlanReport{}, err
+		}
+		report.FailureSamples = append(report.FailureSamples, item)
+	}
+	if err := failureRows.Err(); err != nil {
+		_ = failureRows.Close()
+		return transferPlanReport{}, err
+	}
+	if err := failureRows.Close(); err != nil {
+		return transferPlanReport{}, err
+	}
+	return report, nil
+}
 
 func applyTransferPlan(ctx context.Context, databasePath, planPath, targetRoot string, limit int) (transferApplySummary, error) {
 	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(planPath) == "" || strings.TrimSpace(targetRoot) == "" {

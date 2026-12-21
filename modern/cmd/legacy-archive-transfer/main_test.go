@@ -43,6 +43,52 @@ func TestRetrySQLiteBusyRetriesTransientLock(t *testing.T) {
 	}
 }
 
+func TestReportTransferPlanIncludesBlockedItemReason(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	planPath := filepath.Join(base, "transfer-plan.sqlite")
+	sourceRoot := filepath.Join(base, "legacy")
+	targetRoot := filepath.Join(base, "canonical")
+	item := transferItem{
+		sourcePath: filepath.Join(sourceRoot, "Fixture", "Series", "Chapter 1.cbz"),
+		targetPath: filepath.Join(targetRoot, "Series", "Fixture", "Chapter 1.cbz"),
+		connector:  "fixture",
+		mangaID:    "series-1",
+		chapterID:  "chapter-1",
+		title:      "Series",
+		titleKey:   "chapter 1 lang en",
+		language:   "en",
+		status:     "ready",
+		sizeBytes:  123,
+	}
+	summary := planSummary{Database: filepath.Join(base, "library.sqlite"), AuditManifest: filepath.Join(base, "audit.sqlite"), SourceRoot: sourceRoot, TargetRoot: targetRoot, Plan: planPath, Archives: 1, Ready: 1, ReadyBytes: item.sizeBytes, StatusCounts: map[string]int{"ready": 1}}
+	if err := writePlan(ctx, planPath, summary, []transferItem{item}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := updateTransferApplyState(ctx, db, item.sourcePath, "blocked", "canonical target changed", "", "", false); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := reportTransferPlan(ctx, planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Ready != 1 || report.Blocked != 1 || report.Pending != 0 || len(report.FailureSamples) != 1 {
+		t.Fatalf("transfer report = %+v; want one blocked item and no pending items", report)
+	}
+	failure := report.FailureSamples[0]
+	if failure.SourcePath != item.sourcePath || failure.TargetPath != item.targetPath || failure.Connector != item.connector || failure.MangaID != item.mangaID || failure.ChapterID != item.chapterID || failure.Title != item.title || failure.TitleKey != item.titleKey || failure.Language != item.language || failure.Status != "blocked" || failure.Error != "canonical target changed" {
+		t.Fatalf("reported failure = %+v; want the exact blocked transfer reason", failure)
+	}
+}
+
 func TestNormalizedArchiveExtension(t *testing.T) {
 	tests := []struct {
 		input string
