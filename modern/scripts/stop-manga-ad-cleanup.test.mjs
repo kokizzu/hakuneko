@@ -9,7 +9,7 @@ const expected = {
   inventory: '/home/kyz/.local/state/codex/hakuneko-ad-cleanup/inventory-plan-alt-667-20261221.json',
 };
 const worker = (overrides = {}) => ({
-  comm: 'manga-ad-cleanup',
+  comm: 'manga-ad-cleanu',
   cmdline: [
     '/tmp/build/manga-ad-cleanup', '--mode', 'apply',
     '--database', expected.database,
@@ -29,7 +29,7 @@ test('cleanup worker matching requires the exact binary mode and all four task p
 
 test('process scan returns only the worker whose live command line matches every path', async () => {
   const files = new Map([
-    ['/fake-proc/757396/comm', 'manga-ad-cleanup\n'],
+    ['/fake-proc/757396/comm', 'manga-ad-cleanu\n'],
     ['/fake-proc/757396/cmdline', Buffer.from(`${worker().cmdline.join('\0')}\0`)],
     ['/fake-proc/757397/comm', 'manga-ad-cleanup\n'],
     ['/fake-proc/757397/cmdline', Buffer.from(`${worker({ cmdline: worker().cmdline.map((arg) => arg === expected.plan ? '/tmp/other-plan.json' : arg) }).cmdline.join('\0')}\0`)],

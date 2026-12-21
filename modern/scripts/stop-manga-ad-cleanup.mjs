@@ -1,5 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 function argumentValue(args, flag) {
@@ -8,7 +8,8 @@ function argumentValue(args, flag) {
 }
 
 export function isMatchingCleanupWorker({ comm, cmdline }, expected) {
-  if (comm !== 'manga-ad-cleanup' || !Array.isArray(cmdline)) return false;
+  const executableName = 'manga-ad-cleanup';
+  if (![executableName, executableName.slice(0, 15)].includes(comm) || !Array.isArray(cmdline) || basename(cmdline[0] || '') !== executableName) return false;
   return argumentValue(cmdline, '--mode') === 'apply' &&
     resolve(argumentValue(cmdline, '--database')) === expected.database &&
     resolve(argumentValue(cmdline, '--root')) === expected.root &&
@@ -24,7 +25,7 @@ export async function findMatchingCleanupWorkers({ procRoot = '/proc', expected,
     const processPath = `${procRoot}/${entry.name}`;
     try {
       const comm = (await readFileImpl(`${processPath}/comm`, 'utf8')).trim();
-      if (comm !== 'manga-ad-cleanup') continue;
+      if (!['manga-ad-cleanup', 'manga-ad-cleanu'].includes(comm)) continue;
       const cmdline = (await readFileImpl(`${processPath}/cmdline`)).toString('utf8').split('\0').filter(Boolean);
       if (isMatchingCleanupWorker({ comm, cmdline }, expected)) workers.push(Number(entry.name));
     } catch (error) {
