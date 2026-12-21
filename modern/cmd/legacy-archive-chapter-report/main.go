@@ -169,7 +169,7 @@ func buildReport(ctx context.Context, databasePath, auditPath string) (report, e
 		} else {
 			result.OrdinalMatch++
 		}
-		key := domain.ChapterTitleKey(chapter.title, chapter.language)
+		key := domain.ChapterTitleKey(chapter.title, effectiveChapterLanguage(identity.connector, chapter.language))
 		if _, ok := downloads[identity][key]; ok {
 			result.AlreadyTracked++
 			result.ByStatus["already-recorded-download"]++
@@ -304,6 +304,13 @@ func candidatesForLanguage(items []chapterRecord, language string) []chapterReco
 		}
 	}
 	return result
+}
+
+func effectiveChapterLanguage(connector, language string) string {
+	if strings.TrimSpace(language) == "" && connector != "mangadex" {
+		return "en"
+	}
+	return language
 }
 
 func addSample(result *report, counts map[string]int, item sample) {

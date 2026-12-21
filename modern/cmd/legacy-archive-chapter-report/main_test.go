@@ -25,7 +25,7 @@ func TestReportMatchesLegacyFilesWithoutChangingLibrary(t *testing.T) {
 	}
 	for _, chapter := range []struct {
 		id, title, language string
-	}{{"chapter-1", "Chapter 1", "en"}, {"chapter-2", "Chapter 2", "en"}, {"chapter-4a", "Chapter 4", "en"}, {"chapter-4b", "Chapter 4", "en"}, {"chapter-5-en", "Chapter 5", "en"}, {"chapter-5-id", "Chapter 5", "id"}} {
+	}{{"chapter-1", "Chapter 1", "en"}, {"chapter-2", "Chapter 2", "en"}, {"chapter-4a", "Chapter 4", "en"}, {"chapter-4b", "Chapter 4", "en"}, {"chapter-5-en", "Chapter 5", "en"}, {"chapter-5-id", "Chapter 5", "id"}, {"chapter-6", "Chapter 6", ""}} {
 		if err := store.SaveChapter(ctx, "fixture", "series-1", chapter.id, chapter.title, chapter.language, "available", "", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -37,6 +37,16 @@ func TestReportMatchesLegacyFilesWithoutChangingLibrary(t *testing.T) {
 	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
 		Connector: "fixture", MangaID: "series-1", TitleKey: domain.ChapterTitleKey("Chapter 2", "en"),
 		Title: "Chapter 2", Path: downloadPath, PageCount: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	downloadPath6 := filepath.Join(base, "downloaded-chapter-6.cbz")
+	if err := os.WriteFile(downloadPath6, []byte("fixture archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: "fixture", MangaID: "series-1", TitleKey: domain.ChapterTitleKey("Chapter 6", "en"),
+		Title: "Chapter 6", Path: downloadPath6, PageCount: 3,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -65,6 +75,7 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 ('Fixture/Series/Chapter 2.cbz','fixture','series-1','Series','series','matched'),
 ('Fixture/Series/Chapter 4.cbz','fixture','series-1','Series','series','matched'),
 ('Fixture/Series/Chapter 5 (en).cbz','fixture','series-1','Series','series','matched'),
+('Fixture/Series/Chapter 6.cbz','fixture','series-1','Series','series','matched'),
 ('Fixture/Series/Chapter 99.cbz','fixture','series-1','Series','series','matched'),
 ('Unknown/Series/Chapter 1.cbz','','','Series','','unknown-connector')`); err != nil {
 		t.Fatal(err)
@@ -77,10 +88,10 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Archives != 6 || result.ExactTitle != 3 || result.Ambiguous != 1 || result.Unmatched != 1 || result.AlreadyTracked != 1 || result.KnownChapterNoDownloadRow != 2 || result.ByStatus["title-unknown-connector"] != 1 {
-		t.Fatalf("chapter report = %+v; want three exact matches, one tracked, two known chapters without download rows, one ambiguous, one unmatched, and one unknown connector", result)
+	if result.Archives != 7 || result.ExactTitle != 4 || result.Ambiguous != 1 || result.Unmatched != 1 || result.AlreadyTracked != 2 || result.KnownChapterNoDownloadRow != 2 || result.ByStatus["title-unknown-connector"] != 1 {
+		t.Fatalf("chapter report = %+v; want four exact matches, two tracked, two known chapters without download rows, one ambiguous, one unmatched, and one unknown connector", result)
 	}
-	if len(result.Samples) != 6 {
+	if len(result.Samples) != 7 {
 		t.Fatalf("samples = %+v; want one visible sample per archive", result.Samples)
 	}
 	after, err := os.Stat(databasePath)

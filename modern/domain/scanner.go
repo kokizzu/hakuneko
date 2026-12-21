@@ -1789,6 +1789,13 @@ func chapterArchiveFilename(chapterTitle, chapterFormat string) (string, error) 
 	return name + chapterFormat, nil
 }
 
+// ChapterArchiveFilename returns the bounded, filesystem-safe archive name
+// used for downloaded chapters. Archive import and migration tools use the
+// same naming rules to avoid collisions with future downloads.
+func ChapterArchiveFilename(chapterTitle, chapterFormat string) (string, error) {
+	return chapterArchiveFilename(chapterTitle, chapterFormat)
+}
+
 func truncateUTF8Bytes(value string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""

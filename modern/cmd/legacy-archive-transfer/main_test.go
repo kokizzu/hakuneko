@@ -1,0 +1,181 @@
+package main
+
+import (
+	"archive/zip"
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/model"
+	_ "modernc.org/sqlite"
+)
+
+func TestNormalizedArchiveExtension(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+		ok    bool
+	}{
+		{input: ".cbz", want: ".cbz", ok: true},
+		{input: ".CBZ", want: ".cbz", ok: true},
+		{input: ".zip", want: ".cbz", ok: true},
+		{input: ".cbr", want: ".cbr", ok: true},
+		{input: ".rar", want: ".cbr", ok: true},
+		{input: ".7z", ok: false},
+		{input: ".pdf", ok: false},
+	}
+	for _, test := range tests {
+		t.Run(test.input, func(t *testing.T) {
+			got, ok := normalizedArchiveExtension(test.input)
+			if got != test.want || ok != test.ok {
+				t.Fatalf("normalizedArchiveExtension(%q) = (%q, %v), want (%q, %v)", test.input, got, ok, test.want, test.ok)
+			}
+		})
+	}
+}
+
+func TestCanonicalArchiveTargetUsesCanonicalSourceAndChapterName(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "Manga")
+	got, err := canonicalArchiveTarget(root, "The Title", "fixture", "series-1", "en", "Vol. 1 / Chapter 2", ".zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(domain.CanonicalTitleSourceDirectory(root, "The Title", "fixture", "series-1", "en"), "Vol. 1  Chapter 2.cbz")
+	if got != want {
+		t.Fatalf("canonical archive target = %q, want %q", got, want)
+	}
+}
+
+func TestBuildTransferPlanSelectsOnlyVerifiedUntrackedCBZ(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	sourceRoot := filepath.Join(base, "legacy")
+	targetRoot := filepath.Join(base, "canonical")
+	if err := os.MkdirAll(filepath.Join(sourceRoot, "Fixture", "Series"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(targetRoot, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	databasePath := filepath.Join(base, "library.sqlite")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{{Connector: "fixture", ConnectorName: "Fixture", MangaID: "series-1", Title: "Series"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, "fixture", "series-1", "chapter-1", "Chapter 1", "en", "available", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, "fixture", "series-1", "chapter-2", "Chapter 2", "en", "available", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	chapterOne := filepath.Join(sourceRoot, "Fixture", "Series", "Chapter 1.cbz")
+	writeTestCBZ(t, chapterOne)
+	chapterTwo := filepath.Join(sourceRoot, "Fixture", "Series", "Chapter 2.rar")
+	if err := os.WriteFile(chapterTwo, []byte("not inspected as a RAR"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	auditPath := filepath.Join(base, "audit.sqlite")
+	manifest, err := sql.Open("sqlite", auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.Exec(`CREATE TABLE audit_meta(id INTEGER PRIMARY KEY,database_path TEXT NOT NULL,source_root TEXT NOT NULL,state TEXT NOT NULL);
+CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga_id TEXT NOT NULL,title TEXT NOT NULL,status TEXT NOT NULL,title_id TEXT NOT NULL,directory_name TEXT NOT NULL,extension TEXT NOT NULL,size_bytes INTEGER NOT NULL,modified_ns INTEGER NOT NULL);`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.Exec(`INSERT INTO audit_meta(id,database_path,source_root,state) VALUES(1,?,?,?)`, databasePath, sourceRoot, "complete"); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{chapterOne, chapterTwo} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, err := filepath.Rel(sourceRoot, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manifest.Exec(`INSERT INTO archives(source_path,connector,manga_id,title,status,title_id,directory_name,extension,size_bytes,modified_ns) VALUES(?,?,?,?,?,?,?,?,?,?)`, filepath.ToSlash(rel), "fixture", "series-1", "Series", "matched", "title-1", "Series", filepath.Ext(path), info.Size(), info.ModTime().UnixNano()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := manifest.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	before, err := os.Stat(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(base, "transfer-plan.sqlite")
+	result, err := buildTransferPlan(ctx, databasePath, auditPath, targetRoot, planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Ready != 1 || result.StatusCounts["blocked-reader-format"] != 1 || result.AlreadyTracked != 0 {
+		t.Fatalf("transfer plan summary = %+v; want one ready CBZ, one unsupported RAR, and no tracked rows", result)
+	}
+	plan, err := openReadOnly(planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plan.Close()
+	var status, source, target string
+	if err := plan.QueryRow(`SELECT status,source_path,target_path FROM transfer_items WHERE status='ready'`).Scan(&status, &source, &target); err != nil {
+		t.Fatal(err)
+	}
+	wantTarget := filepath.Join(domain.CanonicalTitleSourceDirectory(targetRoot, "Series", "fixture", "series-1", "en"), "Chapter 1.cbz")
+	if source != chapterOne || target != wantTarget {
+		t.Fatalf("ready transfer = source %q target %q; want source %q target %q", source, target, chapterOne, wantTarget)
+	}
+	var pages int
+	if err := plan.QueryRow(`SELECT page_count FROM transfer_items WHERE status='ready'`).Scan(&pages); err != nil {
+		t.Fatal(err)
+	}
+	if pages != 1 {
+		t.Fatalf("planned page count = %d; want 1", pages)
+	}
+	after, err := os.Stat(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		t.Fatal("transfer planning changed the library database")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("transfer planning created target archive: stat error %v", err)
+	}
+}
+
+func writeTestCBZ(t *testing.T, path string) {
+	t.Helper()
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(file)
+	entry, err := archive.Create("001.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write([]byte("page")); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
