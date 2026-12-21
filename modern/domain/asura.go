@@ -14,7 +14,7 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-var asuraRelativeAgeSuffix = regexp.MustCompile(`(?i)\s+\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago\s*$`)
+var asuraRelativeAgeSuffix = regexp.MustCompile(`(?i)\s+(?:(?:\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago)|(?:last\s+(?:week|month|year)))\s*$`)
 
 func cleanAsuraChapterTitle(title string) string {
 	return strings.TrimSpace(asuraRelativeAgeSuffix.ReplaceAllString(title, ""))

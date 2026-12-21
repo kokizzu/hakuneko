@@ -286,7 +286,7 @@ func TestRekeyAsuraChapterAgeLabelsPreservesDownloadAndReadStateAcrossBaselineIm
 		t.Fatal(err)
 	}
 	downloadRoot := filepath.Join(root, "downloads")
-	oldTitle := "Chapter 2 5 days ago"
+	oldTitle := "Chapter 2 last week"
 	oldKey := ChapterTitleKey(oldTitle, "en")
 	archivePath := filepath.Join(CanonicalTitleSourceDirectory(downloadRoot, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, "en"), oldTitle+".cbz")
 	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
