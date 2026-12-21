@@ -90,6 +90,13 @@ seed-manga-ad-image:
 	test -n "$(MANGA_AD_SAMPLE)"
 	go run ./cmd/manga-ad-catalog --database "$(MANGA_AD_DATABASE)" --ads-dir "$(MANGA_AD_DIRECTORY)" --sample "$(MANGA_AD_SAMPLE)" --description "$(MANGA_AD_DESCRIPTION)" --source "$(MANGA_AD_SOURCE)" --evidence "$(MANGA_AD_EVIDENCE)"
 
+MANGA_AD_SOURCE_DIRECTORY ?=
+.PHONY: sync-manga-ad-catalog
+sync-manga-ad-catalog:
+	test -n "$(MANGA_AD_SOURCE_DIRECTORY)"
+	test -n "$(MANGA_AD_DIRECTORY)"
+	go run ./cmd/manga-ad-catalog --sync-from "$(MANGA_AD_SOURCE_DIRECTORY)" --ads-dir "$(MANGA_AD_DIRECTORY)"
+
 MANGA_AD_ROOT ?= /media/kyz/sshhlashtor/Manga
 MANGA_AD_INVENTORY ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/inventory.sqlite
 MANGA_AD_INVENTORY_PLAN ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/inventory-plan.json

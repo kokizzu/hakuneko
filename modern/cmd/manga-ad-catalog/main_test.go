@@ -138,12 +138,119 @@ func TestSeedImagePersistsSpecificAdvertisementEvidence(t *testing.T) {
 	}
 }
 
+func TestSyncConfirmedAdsCopiesSignaturesAndPreservesTargetRestoreHistory(t *testing.T) {
+	root := t.TempDir()
+	sourceDir := filepath.Join(root, "source", "_ads")
+	targetDir := filepath.Join(root, "target", "_ads")
+	if err := os.MkdirAll(sourceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	sourceImage := seedFixturePNG(t, filepath.Join(root, "source-image.png"))
+	sourceSignature := fixtureKnownAd(sourceImage, "source.png")
+	if err := os.WriteFile(filepath.Join(sourceDir, sourceSignature.CopyPath), sourceImage, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureManifest(t, sourceDir, restoreManifest{FormatVersion: restoreManifestVersion, KnownAds: []knownAdImage{sourceSignature}, RemovedPages: []model.AdImageRemovedPage{}})
+
+	targetImage := seedFixturePNGVariant(t, filepath.Join(root, "target-image.png"), 71)
+	targetSignature := fixtureKnownAd(targetImage, "target.png")
+	if err := os.WriteFile(filepath.Join(targetDir, targetSignature.CopyPath), targetImage, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	removed := model.AdImageRemovedPage{ArchivePath: "Old Title/Chapter 1.cbz", ImageSHA256: targetSignature.SHA256, CopyPath: targetSignature.CopyPath}
+	writeFixtureManifest(t, targetDir, restoreManifest{FormatVersion: restoreManifestVersion, KnownAds: []knownAdImage{targetSignature}, RemovedPages: []model.AdImageRemovedPage{removed}})
+
+	copied, err := syncConfirmedAds(sourceDir, targetDir)
+	if err != nil {
+		t.Fatalf("syncConfirmedAds() error = %v", err)
+	}
+	if copied != 1 {
+		t.Fatalf("syncConfirmedAds() copied %d entries; want 1 new confirmed signature", copied)
+	}
+	copyContents, err := os.ReadFile(filepath.Join(targetDir, sourceSignature.CopyPath))
+	if err != nil || !bytes.Equal(copyContents, sourceImage) {
+		t.Fatalf("synced ad copy = %d bytes, err=%v; want exact source image", len(copyContents), err)
+	}
+	manifest, err := readRestoreManifest(filepath.Join(targetDir, "restore-manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.KnownAds) != 2 || len(manifest.RemovedPages) != 1 || manifest.RemovedPages[0].ArchivePath != removed.ArchivePath {
+		t.Fatalf("target manifest after sync = %+v; want merged ad catalog with original restore history", manifest)
+	}
+	if manifest.KnownAds[0].SHA256 != targetSignature.SHA256 || manifest.KnownAds[1].SHA256 != sourceSignature.SHA256 {
+		t.Fatalf("target known ads after sync = %+v; want target entry retained and source entry appended", manifest.KnownAds)
+	}
+	copied, err = syncConfirmedAds(sourceDir, targetDir)
+	if err != nil || copied != 0 {
+		t.Fatalf("repeat sync copied %d entries, err=%v; want idempotent no-op", copied, err)
+	}
+}
+
+func TestSyncConfirmedAdsRejectsBadSourceHashBeforeChangingTargetManifest(t *testing.T) {
+	root := t.TempDir()
+	sourceDir := filepath.Join(root, "source", "_ads")
+	targetDir := filepath.Join(root, "target", "_ads")
+	if err := os.MkdirAll(sourceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	contents := seedFixturePNG(t, filepath.Join(root, "source-image.png"))
+	known := fixtureKnownAd(contents, "source.png")
+	if err := os.WriteFile(filepath.Join(sourceDir, known.CopyPath), []byte("not the source image"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureManifest(t, sourceDir, restoreManifest{FormatVersion: restoreManifestVersion, KnownAds: []knownAdImage{known}, RemovedPages: []model.AdImageRemovedPage{}})
+	targetBefore := restoreManifest{FormatVersion: restoreManifestVersion, KnownAds: []knownAdImage{}, RemovedPages: []model.AdImageRemovedPage{}}
+	writeFixtureManifest(t, targetDir, targetBefore)
+
+	if _, err := syncConfirmedAds(sourceDir, targetDir); err == nil {
+		t.Fatal("syncConfirmedAds() accepted a source image whose bytes do not match its manifest hash")
+	}
+	manifest, err := readRestoreManifest(filepath.Join(targetDir, "restore-manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.KnownAds) != 0 || len(manifest.RemovedPages) != 0 {
+		t.Fatalf("target manifest changed after failed sync: %+v", manifest)
+	}
+}
+
+func fixtureKnownAd(contents []byte, copyPath string) knownAdImage {
+	hash := imageSHA256(contents)
+	return knownAdImage{
+		SHA256: hash, ByteSize: int64(len(contents)), Classification: "confirmed-ad",
+		Description: "fixture ad", Evidence: "fixture evidence", CopyPath: copyPath,
+	}
+}
+
+func writeFixtureManifest(t *testing.T, adsDir string, manifest restoreManifest) {
+	t.Helper()
+	contents, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adsDir, "restore-manifest.json"), contents, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func seedFixturePNG(t *testing.T, path string) []byte {
+	return seedFixturePNGVariant(t, path, 0)
+}
+
+func seedFixturePNGVariant(t *testing.T, path string, offset int) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 320, 180))
 	for y := 0; y < 180; y++ {
 		for x := 0; x < 320; x++ {
-			shade := uint8((x + y) % 255)
+			shade := uint8((x + y + offset) % 255)
 			img.SetRGBA(x, y, color.RGBA{R: shade, G: 255 - shade, B: 40, A: 255})
 		}
 	}
