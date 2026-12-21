@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -56,6 +57,118 @@ func TestArchivePageSequenceDigestUsesReaderOrderAndBytes(t *testing.T) {
 }
 
 func TestCompareBlockedPageConflictsRequiresExactDatabaseTarget(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Compared != 1 || report.SamePageSequence != 1 || report.SafeDuplicateCopy != 1 || len(report.Items) != 1 || !report.Items[0].SourceHashMatchesPlan || !report.Items[0].SafeDuplicateCopy {
+		t.Fatalf("conflict report = %+v; want one exact page duplicate whose database row points to the canonical target", report)
+	}
+}
+
+func TestApplyReviewedConflictRemovesExactSourceAndPreservesReadingProgress(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportPath := writeConflictComparisonReport(t, fixture.base, report)
+
+	result, err := applyReviewedConflictDuplicates(context.Background(), fixture.planPath, reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Selected != 1 || result.Removed != 1 || result.Failed != 0 {
+		t.Fatalf("conflict cleanup result = %+v; want one exact source removed and no failures", result)
+	}
+	if _, err := os.Lstat(fixture.sourcePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verified duplicate source still exists or has an unexpected stat error: %v", err)
+	}
+	if info, err := os.Lstat(fixture.targetPath); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("canonical archive = %v, err=%v; want preserved regular file", info, err)
+	}
+
+	store, err := model.Open(fixture.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	downloaded, err := store.GetDownloadedChapter(context.Background(), "fixture", "series-1", fixture.titleKey)
+	if err != nil || downloaded.Path != fixture.targetPath || downloaded.PageCount != 2 {
+		t.Fatalf("canonical download after duplicate cleanup = %+v, err=%v", downloaded, err)
+	}
+	progress, found, err := store.GetReadingProgress(context.Background(), "fixture", "series-1")
+	if err != nil || !found || progress.ChapterID != "chapter-1" || progress.Page != 1 {
+		t.Fatalf("reading progress after duplicate cleanup = %+v found=%v err=%v; want unchanged chapter 1 page 1", progress, found, err)
+	}
+
+	result, err = applyReviewedConflictDuplicates(context.Background(), fixture.planPath, reportPath)
+	if err != nil || result.AlreadyApplied != 1 || result.Removed != 0 || result.Failed != 0 {
+		t.Fatalf("repeated conflict cleanup = %+v, err=%v; want an idempotent already-applied result", result, err)
+	}
+}
+
+func TestApplyReviewedConflictKeepsSourceWhenItChangedAfterReview(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportPath := writeConflictComparisonReport(t, fixture.base, report)
+	writeTestPageArchive(t, fixture.sourcePath, []testArchivePage{{name: "new-page.jpg", data: []byte("changed page")}})
+
+	result, err := applyReviewedConflictDuplicates(context.Background(), fixture.planPath, reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Selected != 1 || result.Removed != 0 || result.Failed != 1 {
+		t.Fatalf("changed-source conflict cleanup = %+v; want one preserved source and one failure", result)
+	}
+	if _, err := os.Stat(fixture.sourcePath); err != nil {
+		t.Fatalf("changed legacy source was removed: %v", err)
+	}
+}
+
+func TestApplyReviewedConflictKeepsSourceWhenDatabaseTargetChangesAfterReview(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportPath := writeConflictComparisonReport(t, fixture.base, report)
+	otherTarget := filepath.Join(fixture.base, "other-target.cbz")
+	writeTestPageArchive(t, otherTarget, []testArchivePage{{name: "001.jpg", data: []byte("different chapter")}})
+	library, err := sql.Open("sqlite", fixture.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := library.Exec(`UPDATE downloaded_chapters SET download_path=? WHERE connector='fixture' AND manga_id='series-1' AND title_key=?`, otherTarget, fixture.titleKey); err != nil {
+		_ = library.Close()
+		t.Fatal(err)
+	}
+	if err := library.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := applyReviewedConflictDuplicates(context.Background(), fixture.planPath, reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Removed != 0 || result.Failed != 1 {
+		t.Fatalf("database-changed conflict cleanup = %+v; want source preserved and one failure", result)
+	}
+	if _, err := os.Stat(fixture.sourcePath); err != nil {
+		t.Fatalf("legacy source was removed after the database target changed: %v", err)
+	}
+}
+
+type blockedConflictFixture struct {
+	base, planPath, databasePath, sourcePath, targetPath, titleKey string
+}
+
+func newBlockedConflictFixture(t *testing.T) blockedConflictFixture {
+	t.Helper()
 	ctx := context.Background()
 	base := t.TempDir()
 	sourceRoot := filepath.Join(base, "legacy")
@@ -86,6 +199,10 @@ func TestCompareBlockedPageConflictsRequiresExactDatabaseTarget(t *testing.T) {
 		_ = store.Close()
 		t.Fatal(err)
 	}
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "series-1", "chapter-1", titleKey, "Chapter 1", 1); err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -111,14 +228,20 @@ func TestCompareBlockedPageConflictsRequiresExactDatabaseTarget(t *testing.T) {
 	if err := planDB.Close(); err != nil {
 		t.Fatal(err)
 	}
+	return blockedConflictFixture{base: base, planPath: planPath, databasePath: databasePath, sourcePath: sourcePath, targetPath: targetPath, titleKey: titleKey}
+}
 
-	report, err := compareBlockedPageConflicts(ctx, planPath)
+func writeConflictComparisonReport(t *testing.T, base string, report transferConflictPageReport) string {
+	t.Helper()
+	path := filepath.Join(base, "reviewed-conflicts.json")
+	data, err := json.Marshal(report)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Compared != 1 || report.SamePageSequence != 1 || report.SafeDuplicateCopy != 1 || len(report.Items) != 1 || !report.Items[0].SourceHashMatchesPlan || !report.Items[0].SafeDuplicateCopy {
-		t.Fatalf("conflict report = %+v; want one exact page duplicate whose database row points to the canonical target", report)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
 	}
+	return path
 }
 
 type testArchivePage struct {

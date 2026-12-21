@@ -75,6 +75,8 @@ func main() {
 	applyPlan := flag.Bool("apply-plan", false, "apply the exact ready items recorded in an existing transfer plan")
 	reportPlan := flag.Bool("report-plan", false, "read-only report of a saved transfer plan and apply failures")
 	compareConflicts := flag.Bool("compare-conflicts", false, "read-only compare image page sequences for existing-target conflicts")
+	applyConflicts := flag.Bool("apply-reviewed-conflicts", false, "remove only identical duplicate sources listed in a reviewed conflict report")
+	conflictReport := flag.String("conflict-report", "", "saved exact conflict comparison report for reviewed duplicate cleanup")
 	limit := flag.Int("limit", 0, "maximum ready plan items to apply in this run; zero applies all resumable items")
 	flag.Parse()
 
@@ -110,6 +112,19 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *applyConflicts {
+		result, err := applyReviewedConflictDuplicates(context.Background(), *plan, *conflictReport)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		result.ElapsedMS = time.Since(started).Milliseconds()
 		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -442,6 +457,31 @@ type transferConflictPageItem struct {
 	Reason                   string `json:"reason"`
 }
 
+type transferConflictApplyOutcome struct {
+	SourcePath string `json:"sourcePath"`
+	TargetPath string `json:"targetPath"`
+	Status     string `json:"status"`
+	Reason     string `json:"reason"`
+}
+
+type transferConflictApplySummary struct {
+	Plan           string                         `json:"plan"`
+	Database       string                         `json:"database"`
+	Report         string                         `json:"report"`
+	Selected       int                            `json:"selected"`
+	Removed        int                            `json:"removed"`
+	AlreadyAbsent  int                            `json:"alreadyAbsent"`
+	AlreadyApplied int                            `json:"alreadyApplied"`
+	Failed         int                            `json:"failed"`
+	ElapsedMS      int64                          `json:"elapsedMs,omitempty"`
+	Items          []transferConflictApplyOutcome `json:"items"`
+}
+
+const (
+	conflictApplyBlockedReason = "canonical target already exists with different contents; legacy source preserved"
+	conflictApplyCompletedNote = "verified identical conflict source removed"
+)
+
 // Live library writes can hold SQLite's lock across a short download update.
 // Retry for up to 3.3 seconds before leaving the source archive untouched.
 const transferSQLiteBusyAttempts = 12
@@ -687,6 +727,288 @@ func archivePageSequenceDigest(path string) (string, int, error) {
 		pageCount++
 	}
 	return hex.EncodeToString(sequenceHash.Sum(nil)), pageCount, nil
+}
+
+func applyReviewedConflictDuplicates(ctx context.Context, planPath, reportPath string) (transferConflictApplySummary, error) {
+	if strings.TrimSpace(planPath) == "" || strings.TrimSpace(reportPath) == "" {
+		return transferConflictApplySummary{}, errors.New("transfer plan and reviewed conflict report are required")
+	}
+	var err error
+	for label, path := range map[string]*string{"plan": &planPath, "conflict report": &reportPath} {
+		*path, err = filepath.Abs(*path)
+		if err != nil {
+			return transferConflictApplySummary{}, fmt.Errorf("resolve %s path: %w", label, err)
+		}
+	}
+	for label, path := range map[string]string{"plan": planPath, "conflict report": reportPath} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			return transferConflictApplySummary{}, fmt.Errorf("inspect %s: %w", label, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return transferConflictApplySummary{}, fmt.Errorf("%s is not a regular file", label)
+		}
+	}
+	reportBytes, err := os.ReadFile(reportPath)
+	if err != nil {
+		return transferConflictApplySummary{}, fmt.Errorf("read reviewed conflict report: %w", err)
+	}
+	var reviewed transferConflictPageReport
+	if err := json.Unmarshal(reportBytes, &reviewed); err != nil {
+		return transferConflictApplySummary{}, fmt.Errorf("decode reviewed conflict report: %w", err)
+	}
+	if filepath.Clean(reviewed.Plan) != planPath {
+		return transferConflictApplySummary{}, errors.New("reviewed conflict report belongs to a different transfer plan")
+	}
+	if len(reviewed.Items) == 0 || reviewed.Compared != len(reviewed.Items) || reviewed.SamePageSequence != len(reviewed.Items) || reviewed.SafeDuplicateCopy != len(reviewed.Items) {
+		return transferConflictApplySummary{}, errors.New("reviewed conflict report is incomplete or contains conflicts that are not safe duplicates")
+	}
+	selected := make(map[string]transferConflictPageItem, len(reviewed.Items))
+	for _, item := range reviewed.Items {
+		if !item.SafeDuplicateCopy || !item.SourceStatMatchesPlan || !item.SourceHashMatchesPlan || !item.SamePageSequence || item.SourcePageCount < 1 || item.SourcePageCount != item.TargetPageCount || item.SourceArchiveSHA256 == "" || item.SourcePageSequenceSHA256 == "" || item.SourcePageSequenceSHA256 != item.TargetPageSequenceSHA256 {
+			return transferConflictApplySummary{}, fmt.Errorf("reviewed report contains an unverified duplicate source %q", item.SourcePath)
+		}
+		if !filepath.IsAbs(item.SourcePath) || !filepath.IsAbs(item.TargetPath) || filepath.Clean(item.TargetDownloadPath) != filepath.Clean(item.TargetPath) || item.TargetRecordedPageCount != item.TargetPageCount {
+			return transferConflictApplySummary{}, fmt.Errorf("reviewed report has an invalid exact path or database target for %q", item.SourcePath)
+		}
+		item.SourcePath = filepath.Clean(item.SourcePath)
+		item.TargetPath = filepath.Clean(item.TargetPath)
+		if _, duplicate := selected[item.SourcePath]; duplicate {
+			return transferConflictApplySummary{}, fmt.Errorf("reviewed conflict report repeats source path %q", item.SourcePath)
+		}
+		selected[item.SourcePath] = item
+	}
+	if reportPath == planPath {
+		return transferConflictApplySummary{}, errors.New("reviewed conflict report cannot be the transfer plan")
+	}
+
+	planDB, err := sql.Open("sqlite", planPath)
+	if err != nil {
+		return transferConflictApplySummary{}, fmt.Errorf("open transfer plan: %w", err)
+	}
+	planDB.SetMaxOpenConns(1)
+	defer planDB.Close()
+	var version int
+	if err := planDB.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return transferConflictApplySummary{}, fmt.Errorf("read transfer plan schema version: %w", err)
+	}
+	if version != 5 {
+		return transferConflictApplySummary{}, fmt.Errorf("transfer plan schema version is %d; duplicate cleanup requires version 5", version)
+	}
+	summary := transferConflictApplySummary{Plan: planPath, Report: reportPath, Selected: len(reviewed.Items)}
+	var sourceRoot, targetRoot string
+	if err := planDB.QueryRowContext(ctx, `SELECT database_path,source_root,target_root FROM plan_meta WHERE id=1`).Scan(&summary.Database, &sourceRoot, &targetRoot); err != nil {
+		return transferConflictApplySummary{}, fmt.Errorf("read transfer plan metadata: %w", err)
+	}
+	for label, path := range map[string]*string{"database": &summary.Database, "source root": &sourceRoot, "target root": &targetRoot} {
+		*path, err = filepath.Abs(*path)
+		if err != nil {
+			return transferConflictApplySummary{}, fmt.Errorf("resolve %s path: %w", label, err)
+		}
+	}
+	if filepath.Clean(reviewed.Database) != summary.Database {
+		return transferConflictApplySummary{}, errors.New("reviewed conflict report belongs to a different library database")
+	}
+	library, err := openReadOnly(summary.Database)
+	if err != nil {
+		return transferConflictApplySummary{}, fmt.Errorf("open live library read-only: %w", err)
+	}
+	defer library.Close()
+
+	type planConflictState struct {
+		sourcePath, targetPath, connector, mangaID, chapterID, title, titleKey string
+		status, applyStatus, applyError, contentHash                           string
+		sizeBytes, modifiedNS                                                  int64
+		pageCount                                                              int
+	}
+	states := make(map[string]planConflictState, len(reviewed.Items))
+	for _, item := range reviewed.Items {
+		if !pathWithinRoot(item.SourcePath, sourceRoot) || !pathWithinRoot(item.TargetPath, targetRoot) {
+			return transferConflictApplySummary{}, fmt.Errorf("reviewed duplicate path escapes its planned root: %q", item.SourcePath)
+		}
+		var state planConflictState
+		if err := planDB.QueryRowContext(ctx, `SELECT source_path,target_path,connector,manga_id,chapter_id,title,title_key,status,apply_status,apply_error,content_hash,size_bytes,modified_ns,page_count FROM transfer_items WHERE source_path=?`, item.SourcePath).Scan(&state.sourcePath, &state.targetPath, &state.connector, &state.mangaID, &state.chapterID, &state.title, &state.titleKey, &state.status, &state.applyStatus, &state.applyError, &state.contentHash, &state.sizeBytes, &state.modifiedNS, &state.pageCount); err != nil {
+			return transferConflictApplySummary{}, fmt.Errorf("read reviewed transfer row for %q: %w", item.SourcePath, err)
+		}
+		if filepath.Clean(state.sourcePath) != item.SourcePath || filepath.Clean(state.targetPath) != item.TargetPath || state.connector != item.Connector || state.mangaID != item.MangaID || state.chapterID != item.ChapterID || state.title != item.Title || state.titleKey != item.TitleKey || state.status != "ready" || state.pageCount != item.SourcePageCount || state.contentHash != item.SourceArchiveSHA256 {
+			return transferConflictApplySummary{}, fmt.Errorf("reviewed identity or source hash no longer matches transfer plan for %q", item.SourcePath)
+		}
+		switch state.applyStatus {
+		case "blocked":
+			if state.applyError != conflictApplyBlockedReason {
+				return transferConflictApplySummary{}, fmt.Errorf("transfer row %q is blocked for a different reason", item.SourcePath)
+			}
+		case "applied":
+			if state.applyError != conflictApplyCompletedNote {
+				return transferConflictApplySummary{}, fmt.Errorf("transfer row %q was applied by a different operation", item.SourcePath)
+			}
+		default:
+			return transferConflictApplySummary{}, fmt.Errorf("transfer row %q has unexpected apply state %q", item.SourcePath, state.applyStatus)
+		}
+		states[item.SourcePath] = state
+	}
+	blockedRows, err := planDB.QueryContext(ctx, `SELECT source_path FROM transfer_items WHERE status='ready' AND apply_status='blocked' AND apply_error=? ORDER BY source_path`, conflictApplyBlockedReason)
+	if err != nil {
+		return transferConflictApplySummary{}, fmt.Errorf("check conflict report coverage: %w", err)
+	}
+	for blockedRows.Next() {
+		var sourcePath string
+		if err := blockedRows.Scan(&sourcePath); err != nil {
+			_ = blockedRows.Close()
+			return transferConflictApplySummary{}, fmt.Errorf("scan remaining conflict path: %w", err)
+		}
+		if _, ok := selected[filepath.Clean(sourcePath)]; !ok {
+			_ = blockedRows.Close()
+			return transferConflictApplySummary{}, fmt.Errorf("reviewed report does not include current conflict %q", sourcePath)
+		}
+	}
+	if err := blockedRows.Err(); err != nil {
+		_ = blockedRows.Close()
+		return transferConflictApplySummary{}, fmt.Errorf("read current conflict paths: %w", err)
+	}
+	if err := blockedRows.Close(); err != nil {
+		return transferConflictApplySummary{}, err
+	}
+
+	for _, item := range reviewed.Items {
+		outcome := transferConflictApplyOutcome{SourcePath: item.SourcePath, TargetPath: item.TargetPath}
+		state := states[item.SourcePath]
+		if err := validateReviewedConflictTarget(ctx, library, targetRoot, item); err != nil {
+			outcome.Status = "preserved"
+			outcome.Reason = err.Error()
+			summary.Failed++
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		sourceExists, err := validateReviewedConflictSource(sourceRoot, item, state.sizeBytes, state.modifiedNS)
+		if err != nil {
+			outcome.Status = "preserved"
+			outcome.Reason = err.Error()
+			summary.Failed++
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		if state.applyStatus == "applied" {
+			if sourceExists {
+				outcome.Status = "preserved"
+				outcome.Reason = "source exists after the transfer plan recorded duplicate cleanup; preserving it"
+				summary.Failed++
+			} else {
+				outcome.Status = "already-applied"
+				outcome.Reason = "reviewed duplicate cleanup is already recorded in the transfer plan"
+				summary.AlreadyApplied++
+			}
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		if sourceExists {
+			if err := removeVerifiedSource(item.SourcePath, item.SourceArchiveSHA256, state.sizeBytes, state.modifiedNS); err != nil {
+				outcome.Status = "preserved"
+				outcome.Reason = err.Error()
+				summary.Failed++
+				summary.Items = append(summary.Items, outcome)
+				continue
+			}
+			if err := updateTransferApplyState(ctx, planDB, item.SourcePath, "applied", conflictApplyCompletedNote, item.SourceArchiveSHA256, "", true); err != nil {
+				outcome.Status = "removed-uncheckpointed"
+				outcome.Reason = fmt.Sprintf("source removed after exact verification but transfer plan checkpoint failed: %v", err)
+				summary.Failed++
+				summary.Items = append(summary.Items, outcome)
+				continue
+			}
+			outcome.Status = "removed"
+			outcome.Reason = "ordered pages and exact canonical database target were reverified before source removal"
+			summary.Removed++
+		} else {
+			if err := updateTransferApplyState(ctx, planDB, item.SourcePath, "applied", conflictApplyCompletedNote, item.SourceArchiveSHA256, "", true); err != nil {
+				outcome.Status = "absent-uncheckpointed"
+				outcome.Reason = fmt.Sprintf("source was already absent but transfer plan checkpoint failed: %v", err)
+				summary.Failed++
+				summary.Items = append(summary.Items, outcome)
+				continue
+			}
+			outcome.Status = "already-absent"
+			outcome.Reason = "source was already absent; exact canonical target and database row verified"
+			summary.AlreadyAbsent++
+		}
+		summary.Items = append(summary.Items, outcome)
+	}
+	return summary, nil
+}
+
+func validateReviewedConflictTarget(ctx context.Context, library *sql.DB, targetRoot string, item transferConflictPageItem) error {
+	if !pathWithinRoot(item.TargetPath, targetRoot) {
+		return errors.New("canonical target escapes its planned root")
+	}
+	targetInfo, err := os.Lstat(item.TargetPath)
+	if err != nil {
+		return fmt.Errorf("inspect canonical target: %w", err)
+	}
+	if !targetInfo.Mode().IsRegular() || targetInfo.Mode()&os.ModeSymlink != 0 {
+		return errors.New("canonical target is not a regular non-symlink file")
+	}
+	if !resolvedPathWithinRoot(item.TargetPath, targetRoot) {
+		return errors.New("canonical target resolves outside its planned root")
+	}
+	digest, pageCount, err := archivePageSequenceDigest(item.TargetPath)
+	if err != nil {
+		return fmt.Errorf("read canonical target pages: %w", err)
+	}
+	if pageCount != item.TargetPageCount || digest != item.TargetPageSequenceSHA256 {
+		return errors.New("canonical target page sequence changed since comparison")
+	}
+	var recordedPath string
+	var recordedPageCount int
+	if err := library.QueryRowContext(ctx, `SELECT download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, item.TitleKey).Scan(&recordedPath, &recordedPageCount); err != nil {
+		return fmt.Errorf("read exact canonical download row: %w", err)
+	}
+	if filepath.Clean(recordedPath) != filepath.Clean(item.TargetPath) || recordedPageCount != item.TargetPageCount {
+		return errors.New("live database no longer points to the exact canonical target and page count")
+	}
+	return nil
+}
+
+func validateReviewedConflictSource(sourceRoot string, item transferConflictPageItem, plannedSize, plannedModifiedNS int64) (bool, error) {
+	if !pathWithinRoot(item.SourcePath, sourceRoot) {
+		return false, errors.New("legacy source escapes its planned root")
+	}
+	info, err := os.Lstat(item.SourcePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect legacy source: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return false, errors.New("legacy source is not a regular non-symlink file")
+	}
+	if !resolvedPathWithinRoot(item.SourcePath, sourceRoot) {
+		return false, errors.New("legacy source resolves outside its planned root")
+	}
+	if info.Size() != plannedSize || info.ModTime().UnixNano() != plannedModifiedNS {
+		return false, errors.New("legacy source size or modification time changed since transfer plan")
+	}
+	hash, err := hashArchive(item.SourcePath)
+	if err != nil {
+		return false, fmt.Errorf("hash legacy source: %w", err)
+	}
+	if hash != item.SourceArchiveSHA256 {
+		return false, errors.New("legacy source archive hash changed since comparison")
+	}
+	digest, pageCount, err := archivePageSequenceDigest(item.SourcePath)
+	if err != nil {
+		return false, fmt.Errorf("read legacy source pages: %w", err)
+	}
+	if pageCount != item.SourcePageCount || digest != item.SourcePageSequenceSHA256 {
+		return false, errors.New("legacy source page sequence changed since comparison")
+	}
+	return true, nil
+}
+
+func resolvedPathWithinRoot(path, root string) bool {
+	resolvedRoot, rootErr := filepath.EvalSymlinks(root)
+	resolvedPath, pathErr := filepath.EvalSymlinks(path)
+	return rootErr == nil && pathErr == nil && pathWithinRoot(resolvedPath, resolvedRoot)
 }
 
 func applyTransferPlan(ctx context.Context, databasePath, planPath, targetRoot string, limit int) (transferApplySummary, error) {
