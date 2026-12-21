@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -68,6 +68,13 @@ title-storage-rollback:
 title-storage-verify-rollback:
 	test -n "$(TITLE_STORAGE_DOWNLOAD_ROOT)"
 	go run ./cmd/migrate-title-storage --mode verify-rollback --database "$(TITLE_STORAGE_DATABASE)" --download-root "$(TITLE_STORAGE_DOWNLOAD_ROOT)" --manifest "$(TITLE_STORAGE_MANIFEST)"
+
+LEGACY_ARCHIVE_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
+LEGACY_ARCHIVE_ROOT ?=
+LEGACY_ARCHIVE_MANIFEST ?= $(HOME)/.local/state/codex/hakuneko-title-storage/legacy-archive-audit.sqlite
+legacy-archive-audit:
+	test -n "$(LEGACY_ARCHIVE_ROOT)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/audit-legacy-archive-root --database "$(LEGACY_ARCHIVE_DATABASE)" --source-root "$(LEGACY_ARCHIVE_ROOT)" --manifest "$(LEGACY_ARCHIVE_MANIFEST)"
 
 inspect-library:
 	sh ./scripts/inspect-library.sh

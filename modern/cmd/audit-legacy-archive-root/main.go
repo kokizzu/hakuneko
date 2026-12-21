@@ -1,0 +1,441 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/kokizzu/hakuneko-modern/model"
+	_ "modernc.org/sqlite"
+)
+
+type sourceRecord struct {
+	connector, connectorName, mangaID string
+	title, canonicalTitle, titleID    string
+	directoryName                     string
+}
+
+type sourceKey struct {
+	connector, mangaID string
+}
+
+type sourceIndex struct {
+	byConnector map[string]map[string]map[sourceKey]sourceRecord
+}
+
+type archiveRecord struct {
+	path, topLevel, titleFolder, extension string
+	status, reason                         string
+	connector, mangaID, titleID            string
+	title, directoryName                   string
+	sizeBytes                              int64
+	modifiedNS                             int64
+}
+
+type sample struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
+	Title  string `json:"title,omitempty"`
+}
+
+type summary struct {
+	Database         string         `json:"database"`
+	SourceRoot       string         `json:"sourceRoot"`
+	Manifest         string         `json:"manifest"`
+	TotalFiles       int            `json:"totalFiles"`
+	ArchiveFiles     int            `json:"archiveFiles"`
+	Matched          int            `json:"matchedExistingSource"`
+	NoCanonicalTitle int            `json:"matchedWithoutCanonicalTitle"`
+	Unmatched        map[string]int `json:"unmatchedByReason"`
+	Samples          []sample       `json:"samples,omitempty"`
+	ElapsedMS        int64          `json:"elapsedMs"`
+}
+
+func main() {
+	database := flag.String("database", "", "read-only HakuNeko SQLite database")
+	root := flag.String("source-root", "", "legacy archive root to inspect")
+	manifest := flag.String("manifest", "", "new durable SQLite match-audit path")
+	flag.Parse()
+
+	started := time.Now()
+	result, err := audit(context.Background(), *database, *root, *manifest)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	result.ElapsedMS = time.Since(started).Milliseconds()
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func audit(ctx context.Context, databasePath, sourceRoot, manifestPath string) (summary, error) {
+	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(sourceRoot) == "" || strings.TrimSpace(manifestPath) == "" {
+		return summary{}, errors.New("database, source-root, and manifest are required")
+	}
+	databasePath, err := filepath.Abs(databasePath)
+	if err != nil {
+		return summary{}, fmt.Errorf("resolve database path: %w", err)
+	}
+	sourceRoot, err = filepath.Abs(sourceRoot)
+	if err != nil {
+		return summary{}, fmt.Errorf("resolve source root: %w", err)
+	}
+	sourceRoot, err = filepath.EvalSymlinks(sourceRoot)
+	if err != nil {
+		return summary{}, fmt.Errorf("resolve source root symlinks: %w", err)
+	}
+	rootInfo, err := os.Stat(sourceRoot)
+	if err != nil {
+		return summary{}, fmt.Errorf("inspect source root: %w", err)
+	}
+	if !rootInfo.IsDir() {
+		return summary{}, fmt.Errorf("source root %q is not a directory", sourceRoot)
+	}
+	manifestPath, err = filepath.Abs(manifestPath)
+	if err != nil {
+		return summary{}, fmt.Errorf("resolve manifest path: %w", err)
+	}
+	if manifestPath == databasePath {
+		return summary{}, errors.New("manifest path must not be the live library database")
+	}
+	if pathWithinRoot(manifestPath, sourceRoot) {
+		return summary{}, errors.New("manifest path must be outside the archive source root")
+	}
+	if _, err := os.Lstat(manifestPath); err == nil {
+		return summary{}, fmt.Errorf("refusing to overwrite existing audit manifest %q", manifestPath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return summary{}, fmt.Errorf("inspect manifest path: %w", err)
+	}
+
+	live, err := openReadOnlySQLite(databasePath)
+	if err != nil {
+		return summary{}, fmt.Errorf("open live database read-only: %w", err)
+	}
+	defer live.Close()
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	tx, err := live.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return summary{}, fmt.Errorf("begin read-only database snapshot: %w", err)
+	}
+	defer tx.Rollback()
+	sources, err := loadSources(ctx, tx)
+	if err != nil {
+		return summary{}, err
+	}
+	index := buildSourceIndex(sources)
+
+	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o700); err != nil {
+		return summary{}, fmt.Errorf("create manifest directory: %w", err)
+	}
+	placeholder, err := os.OpenFile(manifestPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		return summary{}, fmt.Errorf("create audit manifest: %w", err)
+	}
+	if err := placeholder.Close(); err != nil {
+		return summary{}, err
+	}
+	keepManifest := false
+	defer func() {
+		if keepManifest {
+			return
+		}
+		for _, path := range []string{manifestPath, manifestPath + "-journal", manifestPath + "-wal", manifestPath + "-shm"} {
+			_ = os.Remove(path)
+		}
+	}()
+	manifest, err := openManifest(manifestPath)
+	if err != nil {
+		return summary{}, err
+	}
+	defer manifest.Close()
+	if err := createManifestSchema(ctx, manifest); err != nil {
+		return summary{}, err
+	}
+	if _, err := manifest.ExecContext(ctx, `INSERT INTO audit_meta(id,database_path,source_root,state,created_at) VALUES(1,?,?,?,?)`, databasePath, sourceRoot, "scanning", time.Now().UTC().Unix()); err != nil {
+		return summary{}, fmt.Errorf("write audit metadata: %w", err)
+	}
+
+	result := summary{Database: databasePath, SourceRoot: sourceRoot, Manifest: manifestPath, Unmatched: map[string]int{}}
+	txManifest, err := manifest.BeginTx(ctx, nil)
+	if err != nil {
+		return summary{}, err
+	}
+	insert, err := txManifest.PrepareContext(ctx, `INSERT INTO archives(source_path,top_level,title_folder,extension,size_bytes,modified_ns,status,reason,connector,manga_id,title_id,title,directory_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		_ = txManifest.Rollback()
+		return summary{}, err
+	}
+	result.Samples = make([]sample, 0, 12)
+	walkErr := filepath.WalkDir(sourceRoot, func(path string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if path == sourceRoot {
+			return nil
+		}
+		if entry.Type()&os.ModeSymlink != 0 {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() && filepath.Dir(path) == sourceRoot && strings.EqualFold(entry.Name(), "_ads") {
+			return filepath.SkipDir
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			return nil
+		}
+		result.TotalFiles++
+		ext := strings.ToLower(filepath.Ext(entry.Name()))
+		if !isArchiveExtension(ext) {
+			return nil
+		}
+		result.ArchiveFiles++
+		rel, err := filepath.Rel(sourceRoot, path)
+		if err != nil {
+			return err
+		}
+		parts := strings.Split(filepath.ToSlash(rel), "/")
+		record := archiveRecord{path: path, extension: ext, sizeBytes: info.Size(), modifiedNS: info.ModTime().UnixNano()}
+		if len(parts) > 0 {
+			record.topLevel = parts[0]
+		}
+		if len(parts) > 1 {
+			record.titleFolder = parts[1]
+		}
+		record.status, record.reason, record.connector, record.mangaID, record.titleID, record.title, record.directoryName = resolveArchiveIdentity(record.topLevel, record.titleFolder, index)
+		if record.status == "matched" {
+			result.Matched++
+			if record.directoryName == "" {
+				result.NoCanonicalTitle++
+			}
+		} else {
+			result.Unmatched[record.status]++
+		}
+		if len(result.Samples) < 12 && (record.status != "matched" || record.directoryName == "") {
+			result.Samples = append(result.Samples, sample{Path: rel, Status: record.status, Reason: record.reason, Title: record.title})
+		}
+		if _, err := insert.ExecContext(ctx, rel, record.topLevel, record.titleFolder, record.extension, record.sizeBytes, record.modifiedNS, record.status, record.reason, record.connector, record.mangaID, record.titleID, record.title, record.directoryName); err != nil {
+			return fmt.Errorf("record archive %q: %w", rel, err)
+		}
+		return nil
+	})
+	if walkErr != nil {
+		_ = insert.Close()
+		_ = txManifest.Rollback()
+		return summary{}, fmt.Errorf("scan legacy archive root: %w", walkErr)
+	}
+	if err := insert.Close(); err != nil {
+		_ = txManifest.Rollback()
+		return summary{}, err
+	}
+	if err := txManifest.Commit(); err != nil {
+		return summary{}, err
+	}
+	if _, err := manifest.ExecContext(ctx, `UPDATE audit_meta SET state='complete',total_files=?,archive_files=?,matched=?,matched_without_canonical=?,unmatched_json=? WHERE id=1`, result.TotalFiles, result.ArchiveFiles, result.Matched, result.NoCanonicalTitle, mustJSON(result.Unmatched)); err != nil {
+		return summary{}, fmt.Errorf("finish audit metadata: %w", err)
+	}
+	keepManifest = true
+	return result, nil
+}
+
+func loadSources(ctx context.Context, db *sql.Tx) ([]sourceRecord, error) {
+	rows, err := db.QueryContext(ctx, `SELECT b.connector,b.connector_name,b.manga_id,b.title,COALESCE(ts.title_id,''),COALESCE(t.title,''),COALESCE(t.directory_name,'')
+FROM bookmarks b
+LEFT JOIN canonical_title_sources ts ON ts.connector=b.connector AND ts.manga_id=b.manga_id
+LEFT JOIN canonical_titles t ON t.title_id=ts.title_id
+ORDER BY b.connector,b.title,b.manga_id`)
+	if err != nil {
+		return nil, fmt.Errorf("read bookmark sources: %w", err)
+	}
+	defer rows.Close()
+	var result []sourceRecord
+	for rows.Next() {
+		var item sourceRecord
+		if err := rows.Scan(&item.connector, &item.connectorName, &item.mangaID, &item.title, &item.titleID, &item.canonicalTitle, &item.directoryName); err != nil {
+			return nil, err
+		}
+		result = append(result, item)
+	}
+	return result, rows.Err()
+}
+
+func buildSourceIndex(sources []sourceRecord) sourceIndex {
+	index := sourceIndex{byConnector: map[string]map[string]map[sourceKey]sourceRecord{}}
+	for _, source := range sources {
+		key := sourceKey{connector: source.connector, mangaID: source.mangaID}
+		aliases := []string{source.connector, source.connectorName}
+		for _, alias := range aliases {
+			connectorKey := folderKey(alias)
+			if connectorKey == "" {
+				continue
+			}
+			if index.byConnector[connectorKey] == nil {
+				index.byConnector[connectorKey] = map[string]map[sourceKey]sourceRecord{}
+			}
+			for _, title := range []string{source.title, source.canonicalTitle} {
+				titleKey := folderKey(title)
+				if titleKey == "" {
+					continue
+				}
+				if index.byConnector[connectorKey][titleKey] == nil {
+					index.byConnector[connectorKey][titleKey] = map[sourceKey]sourceRecord{}
+				}
+				index.byConnector[connectorKey][titleKey][key] = source
+			}
+		}
+	}
+	return index
+}
+
+func resolveArchiveIdentity(connectorFolder, titleFolder string, index sourceIndex) (status, reason, connector, mangaID, titleID, title, directoryName string) {
+	if strings.HasPrefix(connectorFolder, "_") || strings.EqualFold(connectorFolder, "MixSource") {
+		return "mixed-source", "source folder does not identify one connector", "", "", "", "", ""
+	}
+	byTitle := index.byConnector[folderKey(connectorFolder)]
+	if len(byTitle) == 0 {
+		return "unknown-connector", "top-level folder does not match a registered connector name", "", "", "", "", ""
+	}
+	if titleFolder == "" {
+		return "missing-title-folder", "archive is not inside a connector/title directory", "", "", "", "", ""
+	}
+	targetKey := folderKey(titleFolder)
+	matched := byTitle[targetKey]
+	if len(matched) == 0 {
+		return "unknown-title", "title folder does not exactly match a bookmarked source title", "", "", "", "", ""
+	}
+	if len(matched) != 1 {
+		return "ambiguous-title", "title folder matches multiple bookmark source IDs", "", "", "", "", ""
+	}
+	for _, source := range matched {
+		status := "matched"
+		reason := "exact normalized connector and title folder match"
+		if source.titleID == "" || source.directoryName == "" {
+			reason = "source identity matched, but canonical title mapping is missing"
+		}
+		return status, reason, source.connector, source.mangaID, source.titleID, source.title, source.directoryName
+	}
+	return "unknown-title", "title folder does not exactly match a bookmarked source title", "", "", "", "", ""
+}
+
+func folderKey(value string) string {
+	value = model.NormalizeLibraryTitle(value)
+	var key strings.Builder
+	for _, r := range value {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			key.WriteRune(r)
+		}
+	}
+	return key.String()
+}
+
+func pathWithinRoot(path, root string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func isArchiveExtension(extension string) bool {
+	switch strings.ToLower(extension) {
+	case ".cbz", ".zip", ".cbr", ".rar", ".7z":
+		return true
+	default:
+		return false
+	}
+}
+
+func openReadOnlySQLite(path string) (*sql.DB, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	dsn := (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String() + "?mode=ro"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func openManifest(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
+func createManifestSchema(ctx context.Context, db *sql.DB) error {
+	_, err := db.ExecContext(ctx, `
+CREATE TABLE audit_meta (
+  id INTEGER PRIMARY KEY CHECK(id=1),
+  database_path TEXT NOT NULL,
+  source_root TEXT NOT NULL,
+  state TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  total_files INTEGER NOT NULL DEFAULT 0,
+  archive_files INTEGER NOT NULL DEFAULT 0,
+  matched INTEGER NOT NULL DEFAULT 0,
+  matched_without_canonical INTEGER NOT NULL DEFAULT 0,
+  unmatched_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE archives (
+  source_path TEXT PRIMARY KEY,
+  top_level TEXT NOT NULL,
+  title_folder TEXT NOT NULL,
+  extension TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  modified_ns INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  connector TEXT NOT NULL,
+  manga_id TEXT NOT NULL,
+  title_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  directory_name TEXT NOT NULL
+);
+CREATE INDEX idx_legacy_archives_status ON archives(status,top_level);
+CREATE INDEX idx_legacy_archives_source ON archives(connector,manga_id);`)
+	if err != nil {
+		return fmt.Errorf("create audit manifest schema: %w", err)
+	}
+	return nil
+}
+
+func mustJSON(value any) string {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return "{}"
+	}
+	return string(data)
+}

@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/kokizzu/hakuneko-modern/model"
+	_ "modernc.org/sqlite"
+)
+
+func TestFolderKeyNormalizesUnicodeAndDropsPunctuation(t *testing.T) {
+	if got, want := folderKey("Café: First—Arc"), folderKey("Cafe\u0301 First Arc"); got != want {
+		t.Fatalf("folder keys differ for canonically equivalent punctuation variants: %q != %q", got, want)
+	}
+	if folderKey("東京") == "" {
+		t.Fatal("Unicode letters were removed from folder key")
+	}
+}
+
+func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "fixture", connectorName: "Manga Here", mangaID: "a", title: "Cafe\u0301: First", canonicalTitle: "Café: First", titleID: "title-a", directoryName: "cafe-first"},
+		{connector: "fixture", connectorName: "Manga Here", mangaID: "b", title: "Duplicate", titleID: "title-b", directoryName: "duplicate"},
+		{connector: "fixture", connectorName: "Manga Here", mangaID: "c", title: "Duplicate", titleID: "title-c", directoryName: "duplicate-2"},
+	})
+
+	status, _, connector, mangaID, titleID, _, directory := resolveArchiveIdentity("Manga-HERE", "Cafe\u0301 First", index)
+	if status != "matched" || connector != "fixture" || mangaID != "a" || titleID != "title-a" || directory != "cafe-first" {
+		t.Fatalf("exact normalized source match = %q %q %q %q %q; want unique fixture source", status, connector, mangaID, titleID, directory)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Manga Here", "Duplicate", index); status != "ambiguous-title" {
+		t.Fatalf("duplicate bookmark title status = %q; want ambiguous-title", status)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("_mixed", "Duplicate", index); status != "mixed-source" {
+		t.Fatalf("mixed folder status = %q; want mixed-source", status)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Unregistered", "Duplicate", index); status != "unknown-connector" {
+		t.Fatalf("unknown connector status = %q; want unknown-connector", status)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Manga Here", "Not Bookmarked", index); status != "unknown-title" {
+		t.Fatalf("unknown title status = %q; want unknown-title", status)
+	}
+}
+
+func TestAuditWritesReadOnlyMatchManifestAndRefusesOverwrite(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	databasePath := filepath.Join(base, "library.sqlite")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.AddBookmarks(ctx, []model.Bookmark{
+		{Connector: "fixture", ConnectorName: "Manga Here", MangaID: "unique", Title: "Café: First"},
+		{Connector: "fixture", ConnectorName: "Manga Here", MangaID: "duplicate-a", Title: "Duplicate"},
+		{Connector: "fixture", ConnectorName: "Manga Here", MangaID: "duplicate-b", Title: "Duplicate"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	databaseBefore, err := os.Stat(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := filepath.Join(base, "legacy")
+	for _, relative := range []string{
+		filepath.Join("Manga-HERE", "Cafe\u0301 First", "Ch.1.cbz"),
+		filepath.Join("Manga Here", "Duplicate", "Ch.1.zip"),
+		filepath.Join("Unknown", "Series", "Ch.1.cbr"),
+		filepath.Join("_mixed", "Series", "Ch.1.rar"),
+	} {
+		path := filepath.Join(root, relative)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	manifestPath := filepath.Join(base, "audit", "manifest.sqlite")
+	result, err := audit(ctx, databasePath, root, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.TotalFiles != 4 || result.ArchiveFiles != 4 || result.Matched != 1 || result.Unmatched["ambiguous-title"] != 1 || result.Unmatched["unknown-connector"] != 1 || result.Unmatched["mixed-source"] != 1 {
+		t.Fatalf("audit summary = %+v; want one exact match and three separately classified blocked files", result)
+	}
+	if len(result.Samples) != 3 || result.Samples[0].Path == "" || result.Samples[0].Status == "" {
+		t.Fatalf("audit mismatch samples = %+v; want visible paths and categories", result.Samples)
+	}
+	manifest, err := sql.Open("sqlite", manifestPath+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manifest.Close()
+	var matchedDirectory string
+	if err := manifest.QueryRow(`SELECT directory_name FROM archives WHERE status='matched'`).Scan(&matchedDirectory); err != nil {
+		t.Fatal(err)
+	}
+	if matchedDirectory != "Café- First" {
+		t.Fatalf("matched canonical directory = %q; want Café- First", matchedDirectory)
+	}
+
+	databaseAfter, err := os.Stat(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if databaseBefore.Size() != databaseAfter.Size() || !databaseBefore.ModTime().Equal(databaseAfter.ModTime()) {
+		t.Fatal("read-only archive audit changed the live library database")
+	}
+	if _, err := audit(ctx, databasePath, root, manifestPath); err == nil {
+		t.Fatal("audit accepted an existing manifest path; want overwrite refusal")
+	}
+}
+
+func TestAuditManifestMustStayOutsideArchiveRoot(t *testing.T) {
+	root := t.TempDir()
+	if !pathWithinRoot(filepath.Join(root, "nested", "manifest.sqlite"), root) {
+		t.Fatal("manifest nested in source root was not detected")
+	}
+	if pathWithinRoot(filepath.Join(filepath.Dir(root), "manifest.sqlite"), root) {
+		t.Fatal("manifest outside source root was detected as nested")
+	}
+}

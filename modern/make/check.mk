@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-comizy test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-catalog test-source-url-canonicalization verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-comizy test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-catalog test-source-url-canonicalization test-legacy-archive-audit verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -79,6 +79,9 @@ test-bookmark-sorting:
 
 test-source-url-canonicalization:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestBookmarkFromSupportedMangaURLs|TestBookmarkFromMangaDexURLsUseStableUUIDIdentity)$$' -count=1
+
+test-legacy-archive-audit:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/audit-legacy-archive-root
 
 verify-http: verify-built-http
 
