@@ -30,6 +30,7 @@ type comizyNextData struct {
 }
 
 type comizyMangaData struct {
+	Name     string               `json:"name"`
 	Title    string               `json:"title"`
 	Chapters []comizyChapterEntry `json:"chapters"`
 }
@@ -68,7 +69,10 @@ func (c comizyConnector) ListChapters(ctx context.Context, client *http.Client, 
 	if manga == nil || len(manga.Chapters) == 0 {
 		return nil, errors.New("Comizy series page did not include chapter data")
 	}
-	title := strings.TrimSpace(manga.Title)
+	title := strings.TrimSpace(manga.Name)
+	if title == "" {
+		title = strings.TrimSpace(manga.Title)
+	}
 	if title == "" {
 		title = bookmark.Title
 	}
@@ -154,7 +158,7 @@ func comizySeriesURL(base, address string) (string, error) {
 
 func comizySeriesPath(pathValue string) (seriesPath, slug string, ok bool) {
 	parts := strings.Split(strings.Trim(pathValue, "/"), "/")
-	if len(parts) == 2 && strings.HasPrefix(strings.ToLower(parts[1]), "chapter-") {
+	if len(parts) == 2 && comizyKnownChapterSlug(parts[1]) {
 		if !comizyPathPartPattern.MatchString(parts[1]) {
 			return "", "", false
 		}
@@ -166,6 +170,13 @@ func comizySeriesPath(pathValue string) (seriesPath, slug string, ok bool) {
 		return "", "", false
 	}
 	return "/" + parts[0], parts[0], true
+}
+
+func comizyKnownChapterSlug(value string) bool {
+	slug := strings.ToLower(strings.Trim(value, "/"))
+	return strings.HasPrefix(slug, "chapter-") ||
+		strings.HasPrefix(slug, "extra-") ||
+		(strings.HasPrefix(slug, "vol-") && strings.Contains(slug, "afterword"))
 }
 
 func comizyChapterURL(base, mangaURL, address, slug string) (string, error) {
@@ -183,7 +194,7 @@ func comizyChapterURL(base, mangaURL, address, slug string) (string, error) {
 			return "", errors.New("Comizy chapter URL is outside the registered source")
 		}
 		parts := strings.Split(strings.Trim(chapterAddressURL.Path, "/"), "/")
-		if len(parts) != 2 || !comizyPathPartPattern.MatchString(parts[0]) || !comizyPathPartPattern.MatchString(parts[1]) || !strings.HasPrefix(strings.ToLower(parts[1]), "chapter-") {
+		if len(parts) != 2 || !comizyPathPartPattern.MatchString(parts[0]) || !comizyKnownChapterSlug(parts[1]) || !comizyPathPartPattern.MatchString(parts[1]) {
 			return "", errors.New("Comizy chapter URL is not a chapter page")
 		}
 		chapterAddressURL.Path = "/" + parts[0]
@@ -210,7 +221,7 @@ func comizyChapterURL(base, mangaURL, address, slug string) (string, error) {
 	}
 	parent := strings.TrimSuffix(parsed.Path, "/")
 	chapterSlug := strings.TrimPrefix(parent, strings.TrimSuffix(seriesPath, "/")+"/")
-	if chapterSlug == parent || !comizyPathPartPattern.MatchString(chapterSlug) || strings.Contains(chapterSlug, "/") || !strings.HasPrefix(strings.ToLower(chapterSlug), "chapter-") {
+	if chapterSlug == parent || !comizyPathPartPattern.MatchString(chapterSlug) || strings.Contains(chapterSlug, "/") {
 		return "", errors.New("Comizy chapter URL is outside its registered series")
 	}
 	if slug != "" && !strings.EqualFold(strings.Trim(slug, "/"), chapterSlug) {

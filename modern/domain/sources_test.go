@@ -99,6 +99,7 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://nexustoon.com/comic/elf-who-likes-to-be-humiliated/", "nexustoon", "elf who likes to be humiliated", ""},
 		{"https://comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom/chapter-15-5?ref=reader", "comizy", "betrayed by the hero i formed a milf party with his mom", "https://comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom"},
 		{"https://www.comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom", "comizy", "betrayed by the hero i formed a milf party with his mom", "https://comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom"},
+		{"https://comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom/extra-20-5", "comizy", "betrayed by the hero i formed a milf party with his mom", "https://comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom"},
 		{"https://www.ysk-comics.com/en/comic/Animosity-2016", "yskcomics", "Animosity (2016)", ""},
 		{"https://ysk-comics.com/en/comic/Animosity-2016?utm_source=search", "yskcomics", "Animosity (2016)", "https://www.ysk-comics.com/en/comic/Animosity-2016"},
 	}

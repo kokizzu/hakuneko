@@ -16,7 +16,7 @@ func TestComizyListsChaptersAndPagesFromNextData(t *testing.T) {
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/series-slug":
-			fmt.Fprint(w, comizyTestHTML(`{"props":{"pageProps":{"initialManga":{"title":"Example Series","chapters":[{"name":"Chapter 16","slug":"chapter-16","url":"/series-slug/chapter-16"},{"name":"Chapter 15.5","slug":"chapter-15-5","url":"/series-slug/chapter-15-5"},{"name":"Chapter 15","slug":"chapter-15","url":"/series-slug/chapter-15"}]}}}}`))
+			fmt.Fprint(w, comizyTestHTML(`{"props":{"pageProps":{"initialManga":{"name":"Example Series","chapters":[{"name":"Chapter 16","slug":"chapter-16","url":"/series-slug/chapter-16"},{"name":"Chapter 15.5","slug":"chapter-15-5","url":"/series-slug/chapter-15-5"},{"name":"Chapter 15","slug":"chapter-15","url":"/series-slug/chapter-15"},{"name":"Extra.20.5","slug":"extra-20-5","url":"/series-slug/extra-20-5"},{"name":"Vol.4 afterword.20.6","slug":"vol-4-afterword-20-6","url":"/series-slug/vol-4-afterword-20-6"}]}}}}`))
 		case "/series-slug/chapter-15-5":
 			fmt.Fprint(w, comizyTestHTML(`{"props":{"pageProps":{"initialChapter":{"pages":[{"url":"/image-01.webp","width":1200,"height":1800},{"url":"https://dx.cmzcdnb.site/e/page-02.webp","width":1200,"height":1800},{"url":"https://attacker.invalid/steal.webp"}]}}}}`))
 		default:
@@ -36,8 +36,8 @@ func TestComizyListsChaptersAndPagesFromNextData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(chapters) != 3 {
-		t.Fatalf("chapter count = %d; want 3: %+v", len(chapters), chapters)
+	if len(chapters) != 5 {
+		t.Fatalf("chapter count = %d; want all 5 chapter, extra, and afterword entries: %+v", len(chapters), chapters)
 	}
 	var target Chapter
 	for _, chapter := range chapters {

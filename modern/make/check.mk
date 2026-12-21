@@ -26,7 +26,7 @@ test-xoxocomic:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestXoxocomic' -count=1
 
 test-comizy:
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestComizy|TestBookmarkFromSupportedMangaURLs|TestAvailableSourcesDescribeRegisteredConnectors)$$' -count=1
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestComizy.*|TestBookmarkFromSupportedMangaURLs|TestAvailableSourcesDescribeRegisteredConnectors)$$' -count=1
 
 test-catalog:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestAdditionalSiteCatalogSearchAdapters$$' -count=1
