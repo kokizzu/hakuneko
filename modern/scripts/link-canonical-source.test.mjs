@@ -144,10 +144,16 @@ test('apply imports a missing source with scanning disabled before linking or qu
     const body = options.body ? JSON.parse(options.body) : null;
     calls.push({ path: parsed.pathname, method, body });
     if (parsed.pathname === '/api/bookmarks' && method === 'GET') {
+      if (parsed.searchParams.get('q') === 'md-source') {
+        return jsonResponse(sourcePresent ? {
+          items: [{ sources: [source('mangadex', 'md-source', 'source-title', 'md-source')] }],
+          total: 1,
+        } : { items: [], total: 0 });
+      }
       return jsonResponse(linked ? {
         items: [{ sources: [source('mangadex', 'md-source', 'target-title', 'Example Manga (MD)'), source('mangahere', 'mh-target', 'target-title', 'Example Manga')] }],
         total: 1,
-      } : separateBookmarks(sourcePresent));
+      } : separateBookmarks(false));
     }
     if (parsed.pathname === '/api/bookmarks/import-urls' && method === 'POST') {
       sourcePresent = true;
@@ -171,6 +177,46 @@ test('apply imports a missing source with scanning disabled before linking or qu
   assert.equal(importCall.body.text, input.sourceURL);
   assert.equal(result.sourceImported, true);
   assert.equal(result.queued, 1);
+});
+
+test('plan and apply find an imported source by ID when its parsed title is only an opaque ID', async () => {
+  const selectedInput = { ...input, chapterIds: ['ch-pending'] };
+  const sourceOnly = { items: [{ sources: [source('mangadex', 'md-source', 'source-title', 'md-source')] }], total: 1 };
+  let linked = false;
+  const calls = [];
+  const fetchImpl = async (url, options = {}) => {
+    const parsed = new URL(url);
+    const method = options.method || 'GET';
+    calls.push({ query: parsed.searchParams.get('q') || '', path: parsed.pathname, method });
+    if (parsed.pathname === '/api/bookmarks' && method === 'GET') {
+      if (parsed.searchParams.get('q') === 'md-source') return jsonResponse(sourceOnly);
+      if (linked) return jsonResponse({
+        items: [{ sources: [source('mangadex', 'md-source', 'target-title', 'md-source'), source('mangahere', 'mh-target', 'target-title', 'Example Manga')] }],
+        total: 1,
+      });
+      return jsonResponse(separateBookmarks(false));
+    }
+    if (parsed.pathname === '/api/manga/chapters' && method === 'GET') {
+      return jsonResponse(chapterResponse(parsed.searchParams.get('cached') === '1' ? [] : [chapter('ch-pending')]));
+    }
+    if (parsed.pathname === '/api/bookmarks/link-source' && method === 'POST') {
+      linked = true;
+      return jsonResponse({ linked: true, canonicalTitle: 'Example Manga' });
+    }
+    if (parsed.pathname === '/api/manga/queue-chapters' && method === 'POST') return jsonResponse({ queued: 1, requested: 1 });
+    throw new Error(`unexpected request ${method} ${parsed.pathname}`);
+  };
+
+  const plan = await buildCanonicalSourcePlan({ baseURL, input: selectedInput, fetchImpl });
+  assert.equal(plan.source.titleId, 'source-title');
+  assert.equal(plan.cachedChapterCount, 0);
+  const result = await applyCanonicalSourcePlan({ baseURL, plan, fetchImpl });
+
+  assert.equal(result.sourceImported, false);
+  assert.equal(result.linkedNow, true);
+  assert.equal(result.queued, 1);
+  assert.equal(calls.filter((call) => call.path === '/api/bookmarks/import-urls').length, 0);
+  assert.equal(calls.filter((call) => call.path === '/api/bookmarks/link-source').length, 1);
 });
 
 test('apply refuses to link when a planned English chapter is absent from the refreshed source list', async () => {

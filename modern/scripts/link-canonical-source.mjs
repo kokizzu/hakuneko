@@ -114,6 +114,11 @@ function findSource(bookmarks, connector, mangaId) {
   return matches[0] || null;
 }
 
+async function findSourceByID(baseURL, connector, mangaId, fetchImpl) {
+  const bookmarks = await getBookmarks(baseURL, mangaId, fetchImpl);
+  return findSource(bookmarks, connector, mangaId);
+}
+
 async function getChapters(baseURL, connector, mangaId, cached, fetchImpl) {
   const url = new URL('/api/manga/chapters', baseURL);
   url.searchParams.set('connector', connector);
@@ -137,8 +142,10 @@ export async function buildCanonicalSourcePlan({ baseURL, input, fetchImpl = fet
   baseURL = normalizeBaseURL(baseURL);
   input = validateInput(input);
   const bookmarks = await getBookmarks(baseURL, input.title, fetchImpl);
-  const source = findSource(bookmarks, input.sourceConnector, input.sourceMangaId);
-  const target = findSource(bookmarks, input.targetConnector, input.targetMangaId);
+  let source = findSource(bookmarks, input.sourceConnector, input.sourceMangaId);
+  let target = findSource(bookmarks, input.targetConnector, input.targetMangaId);
+  if (!source) source = await findSourceByID(baseURL, input.sourceConnector, input.sourceMangaId, fetchImpl);
+  if (!target) target = await findSourceByID(baseURL, input.targetConnector, input.targetMangaId, fetchImpl);
   if (!target) throw new Error(`target bookmark ${input.targetConnector} ${input.targetMangaId} was not found`);
   if (!source && !input.importSourceIfMissing) throw new Error(`source bookmark ${input.sourceConnector} ${input.sourceMangaId} was not found`);
 
@@ -213,6 +220,8 @@ export async function applyCanonicalSourcePlan({ baseURL, plan, fetchImpl = fetc
   let bookmarks = await getBookmarks(baseURL, plan.title, fetchImpl);
   let source = findSource(bookmarks, plan.source.connector, plan.source.mangaId);
   let target = findSource(bookmarks, plan.target.connector, plan.target.mangaId);
+  if (!source) source = await findSourceByID(baseURL, plan.source.connector, plan.source.mangaId, fetchImpl);
+  if (!target) target = await findSourceByID(baseURL, plan.target.connector, plan.target.mangaId, fetchImpl);
   if (!target || (plan.target.titleId && target.titleId !== plan.target.titleId)) {
     throw new Error('target bookmark changed since planning; no source link or queue request was sent');
   }
@@ -228,6 +237,8 @@ export async function applyCanonicalSourcePlan({ baseURL, plan, fetchImpl = fetc
     bookmarks = await getBookmarks(baseURL, plan.title, fetchImpl);
     source = findSource(bookmarks, plan.source.connector, plan.source.mangaId);
     target = findSource(bookmarks, plan.target.connector, plan.target.mangaId);
+    if (!source) source = await findSourceByID(baseURL, plan.source.connector, plan.source.mangaId, fetchImpl);
+    if (!target) target = await findSourceByID(baseURL, plan.target.connector, plan.target.mangaId, fetchImpl);
   }
   if (!source || !target) throw new Error('source or target bookmark is missing after source import; no chapter queue was sent');
   if (!plan.source.titleId && !sourceImported && source.titleId !== target.titleId) {
@@ -280,6 +291,8 @@ export async function applyCanonicalSourcePlan({ baseURL, plan, fetchImpl = fetc
     bookmarks = await getBookmarks(baseURL, plan.title, fetchImpl);
     source = findSource(bookmarks, plan.source.connector, plan.source.mangaId);
     target = findSource(bookmarks, plan.target.connector, plan.target.mangaId);
+    if (!source) source = await findSourceByID(baseURL, plan.source.connector, plan.source.mangaId, fetchImpl);
+    if (!target) target = await findSourceByID(baseURL, plan.target.connector, plan.target.mangaId, fetchImpl);
     if (!source || !target || source.titleId !== target.titleId) throw new Error('source link request returned but canonical bookmark verification failed; inspect the live library before retrying');
   }
 
