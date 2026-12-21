@@ -330,6 +330,14 @@ func applyCleanupPlan(ctx context.Context, store *model.Store, databasePath, roo
 	if fingerprint != plan.ConfirmedAdCatalogSHA256 {
 		return errors.New("confirmed-ad catalog changed after review")
 	}
+	progress, err := openCleanupProgress(planPath+".progress.sqlite", *plan)
+	if err != nil {
+		return fmt.Errorf("open durable cleanup progress: %w", err)
+	}
+	defer progress.close()
+	if err := progress.loadPlan(plan); err != nil {
+		return fmt.Errorf("resume durable cleanup progress: %w", err)
+	}
 	adsByHash := make(map[string]model.AdImageSignature, len(ads))
 	for _, ad := range ads {
 		adsByHash[ad.SHA256] = ad
@@ -347,20 +355,22 @@ func applyCleanupPlan(ctx context.Context, store *model.Store, databasePath, roo
 		relative, _ := filepath.Rel(rootPath, item.ArchivePath)
 		started := time.Now()
 		fmt.Printf("applying ad cleanup %d/%d: %s (%d to %d pages)\n", index+1, len(plan.Items), filepath.ToSlash(relative), item.BeforePageCount, item.AfterPageCount)
-		if err := applyCleanupArchive(ctx, store, databasePath, rootPath, planPath, plan, item, adsByHash); err != nil {
+		if err := applyCleanupArchive(ctx, store, databasePath, rootPath, item, adsByHash, progress); err != nil {
 			return fmt.Errorf("archive %d/%d %s: %w", index+1, len(plan.Items), item.ArchivePath, err)
 		}
 		fmt.Printf("applied ad cleanup %d/%d: %s in %s\n", index+1, len(plan.Items), filepath.ToSlash(relative), time.Since(started).Round(time.Second))
 	}
 	plan.CompletedAt = time.Now().UTC()
+	// Per-archive progress is checkpointed in SQLite; serialize the large plan
+	// once at completion instead of rewriting it after every archive.
 	return writeCleanupPlan(planPath, *plan)
 }
 
-func applyCleanupArchive(ctx context.Context, store *model.Store, databasePath, root, planPath string, plan *cleanupPlan, item *archivePlanItem, adsByHash map[string]model.AdImageSignature) error {
+func applyCleanupArchive(ctx context.Context, store *model.Store, databasePath, root string, item *archivePlanItem, adsByHash map[string]model.AdImageSignature, progress *cleanupProgress) error {
 	if err := validateArchivePlanItem(root, *item, adsByHash); err != nil {
 		currentHash, hashErr := fileSHA256(item.ArchivePath)
 		if hashErr == nil && item.AfterArchiveSHA256 != "" && currentHash == item.AfterArchiveSHA256 {
-			return finishAppliedArchive(ctx, store, databasePath, planPath, plan, item)
+			return finishAppliedArchive(ctx, store, databasePath, item, progress)
 		}
 		return err
 	}
@@ -369,7 +379,7 @@ func applyCleanupArchive(ctx context.Context, store *model.Store, databasePath, 
 		return err
 	}
 	if item.AfterArchiveSHA256 != "" && currentHash == item.AfterArchiveSHA256 {
-		return finishAppliedArchive(ctx, store, databasePath, planPath, plan, item)
+		return finishAppliedArchive(ctx, store, databasePath, item, progress)
 	}
 	if currentHash != item.ArchiveSHA256 {
 		return errors.New("archive hash no longer matches the reviewed plan")
@@ -381,8 +391,9 @@ func applyCleanupArchive(ctx context.Context, store *model.Store, databasePath, 
 	item.AfterArchiveSHA256 = result.ArchiveSHA256
 	item.AfterArchiveBytes = result.ArchiveBytes
 	item.StagedPath = result.TempPath
-	if err := writeCleanupPlan(planPath, *plan); err != nil {
-		return fmt.Errorf("checkpoint staged archive: %w", err)
+	item.State = "staged"
+	if err := progress.put(*item); err != nil {
+		return fmt.Errorf("checkpoint staged archive in durable progress database: %w", err)
 	}
 	priorRecords, err := pendingPriorRemovalRecords(root, *item)
 	if err != nil {
@@ -403,13 +414,10 @@ func applyCleanupArchive(ctx context.Context, store *model.Store, databasePath, 
 		return fmt.Errorf("atomically replace archive: %w", err)
 	}
 	item.StagedPath = ""
-	if err := writeCleanupPlan(planPath, *plan); err != nil {
-		return fmt.Errorf("checkpoint replaced archive: %w", err)
-	}
-	return finishAppliedArchive(ctx, store, databasePath, planPath, plan, item)
+	return finishAppliedArchive(ctx, store, databasePath, item, progress)
 }
 
-func finishAppliedArchive(ctx context.Context, store *model.Store, databasePath, planPath string, plan *cleanupPlan, item *archivePlanItem) error {
+func finishAppliedArchive(ctx context.Context, store *model.Store, databasePath string, item *archivePlanItem, progress *cleanupProgress) error {
 	currentHash, err := fileSHA256(item.ArchivePath)
 	if err != nil {
 		return err
@@ -449,7 +457,7 @@ func finishAppliedArchive(ctx context.Context, store *model.Store, databasePath,
 	}
 	item.State = "applied"
 	item.StagedPath = ""
-	return writeCleanupPlan(planPath, *plan)
+	return progress.put(*item)
 }
 
 type cleanupVerificationSummary struct {
