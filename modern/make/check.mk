@@ -122,6 +122,18 @@ queue-skip-apply:
 test-queue-skip:
 	node --test ./scripts/skip-verified-queue.test.mjs
 
+.PHONY: canonical-source-link-plan canonical-source-link-apply test-canonical-source-link
+CANONICAL_SOURCE_LINK_INPUT ?=
+CANONICAL_SOURCE_LINK_PLAN ?=
+canonical-source-link-plan:
+	node ./scripts/link-canonical-source.mjs plan "$(CANONICAL_SOURCE_LINK_INPUT)" "$(CANONICAL_SOURCE_LINK_PLAN)"
+
+canonical-source-link-apply:
+	node ./scripts/link-canonical-source.mjs apply "$(CANONICAL_SOURCE_LINK_PLAN)"
+
+test-canonical-source-link:
+	node --test ./scripts/link-canonical-source.test.mjs
+
 .PHONY: faulty-connectors-plan faulty-connectors-apply
 FAULTY_CONNECTOR_PLAN ?= /tmp/hakuneko-faulty-connectors-plan.json
 faulty-connectors-plan:
