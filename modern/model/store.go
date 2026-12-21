@@ -26,6 +26,11 @@ type Store struct {
 	path string
 }
 
+var (
+	ErrExistingChapterPathConflict = errors.New("downloaded chapter already points to a different archive")
+	ErrChapterDownloadActive       = errors.New("chapter is currently downloading")
+)
+
 type DatabaseUsage struct {
 	DatabaseBytes int64                `json:"databaseBytes"`
 	WALBytes      int64                `json:"walBytes"`
@@ -1450,6 +1455,71 @@ func (s *Store) RecordDownloadedChapter(ctx context.Context, item ExistingChapte
 VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END,downloaded_at=excluded.downloaded_at,file_size_bytes=excluded.file_size_bytes`,
 		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, now, downloadedFileTimestamp(item.Path, now), downloadedFileSize(item.Path))
 	if err != nil {
+		return err
+	}
+	return s.syncCanonicalTitleSource(ctx, item.Connector, item.MangaID)
+}
+
+// ImportExistingArchive records a verified local archive and marks its exact cached chapter downloaded.
+// It refuses to replace another archive and atomically prevents a queued worker from claiming the chapter.
+func (s *Store) ImportExistingArchive(ctx context.Context, item ExistingChapter, chapterID, language string) error {
+	if strings.TrimSpace(item.Connector) == "" || strings.TrimSpace(item.MangaID) == "" || strings.TrimSpace(item.TitleKey) == "" || strings.TrimSpace(item.Title) == "" || strings.TrimSpace(item.Path) == "" || strings.TrimSpace(chapterID) == "" || strings.TrimSpace(language) == "" || item.PageCount < 1 {
+		return errors.New("existing archive import requires a chapter identity, path, and positive page count")
+	}
+	info, err := os.Stat(item.Path)
+	if err != nil {
+		return fmt.Errorf("inspect existing archive %q: %w", item.Path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("existing archive %q is not a regular file", item.Path)
+	}
+
+	now := time.Now().UTC().Unix()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var existingPath string
+	err = tx.QueryRowContext(ctx, `SELECT download_path FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, item.TitleKey).Scan(&existingPath)
+	if err == nil && filepath.Clean(existingPath) != filepath.Clean(item.Path) {
+		return ErrExistingChapterPathConflict
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	var state string
+	err = tx.QueryRowContext(ctx, `SELECT state FROM chapters WHERE connector=? AND manga_id=? AND chapter_id=? AND language=?`, item.Connector, item.MangaID, chapterID, language).Scan(&state)
+	if err == nil && state == "downloading" {
+		return ErrChapterDownloadActive
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO chapters(connector,manga_id,chapter_id,title,language,state,download_path,error,updated_at) VALUES(?,?,?,?,?,'downloaded',?,'',?)`, item.Connector, item.MangaID, chapterID, item.Title, language, item.Path, now); err != nil {
+			return err
+		}
+	} else {
+		result, err := tx.ExecContext(ctx, `UPDATE chapters SET title=?,state='downloaded',download_path=?,error='',updated_at=? WHERE connector=? AND manga_id=? AND chapter_id=? AND language=? AND state<>'downloading'`, item.Title, item.Path, now, item.Connector, item.MangaID, chapterID, language)
+		if err != nil {
+			return err
+		}
+		if affected, err := result.RowsAffected(); err != nil {
+			return err
+		} else if affected != 1 {
+			return ErrChapterDownloadActive
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at,file_size_bytes)
+VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=excluded.page_count,downloaded_at=excluded.downloaded_at,file_size_bytes=excluded.file_size_bytes`,
+		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, now, downloadedFileTimestamp(item.Path, now), info.Size()); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	return s.syncCanonicalTitleSource(ctx, item.Connector, item.MangaID)

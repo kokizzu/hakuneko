@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -183,6 +184,38 @@ func TestDownloadedChapterPersistsArchiveSize(t *testing.T) {
 	}
 	if sizeBytes != int64(len(contents)) {
 		t.Fatalf("cached archive size = %d; want %d", sizeBytes, len(contents))
+	}
+}
+
+func TestImportExistingArchiveDoesNotReplaceAnActiveDownload(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if _, err := store.AddBookmarks(ctx, []Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, "fixture", "alpha", "chapter-1", "Chapter 1", "en", "downloading", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	archive := filepath.Join(t.TempDir(), "chapter.cbz")
+	if err := os.WriteFile(archive, []byte("archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	item := ExistingChapter{Connector: "fixture", MangaID: "alpha", TitleKey: "chapter 1 lang en", Title: "Chapter 1", Path: archive, PageCount: 1}
+	err = store.ImportExistingArchive(ctx, item, "chapter-1", "en")
+	if !errors.Is(err, ErrChapterDownloadActive) {
+		t.Fatalf("import active chapter error = %v; want ErrChapterDownloadActive", err)
+	}
+	state, path, found, err := store.ChapterState(ctx, "fixture", "alpha", "chapter-1", "en")
+	if err != nil || !found || state != "downloading" || path != "" {
+		t.Fatalf("active chapter state = %q %q found=%v err=%v; want unchanged downloading state", state, path, found, err)
+	}
+	if _, err := store.GetDownloadedChapter(ctx, "fixture", "alpha", item.TitleKey); err == nil {
+		t.Fatal("active chapter import unexpectedly created a downloaded row")
 	}
 }
 

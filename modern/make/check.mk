@@ -88,6 +88,7 @@ test-legacy-archive-chapter-report:
 
 test-legacy-archive-transfer:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/legacy-archive-transfer
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./model -run '^TestImportExistingArchiveDoesNotReplaceAnActiveDownload$$'
 
 verify-http: verify-built-http
 

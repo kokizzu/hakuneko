@@ -68,10 +68,13 @@ func TestBuildTransferPlanSelectsOnlyVerifiedUntrackedCBZ(t *testing.T) {
 	if _, err := store.AddBookmarks(ctx, []model.Bookmark{{Connector: "fixture", ConnectorName: "Fixture", MangaID: "series-1", Title: "Series"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveChapter(ctx, "fixture", "series-1", "chapter-1", "Chapter 1", "en", "available", "", ""); err != nil {
+	if err := store.SaveChapter(ctx, "fixture", "series-1", "chapter-1", "Chapter 1", "en", "queued", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SaveChapter(ctx, "fixture", "series-1", "chapter-2", "Chapter 2", "en", "available", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "series-1", "chapter-2", domain.ChapterTitleKey("Chapter 2", "en"), "Chapter 2", 7); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
@@ -131,13 +134,13 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 		t.Fatal(err)
 	}
 	defer plan.Close()
-	var status, source, target string
-	if err := plan.QueryRow(`SELECT status,source_path,target_path FROM transfer_items WHERE status='ready'`).Scan(&status, &source, &target); err != nil {
+	var status, source, target, chapterID string
+	if err := plan.QueryRow(`SELECT status,source_path,target_path,chapter_id FROM transfer_items WHERE status='ready'`).Scan(&status, &source, &target, &chapterID); err != nil {
 		t.Fatal(err)
 	}
 	wantTarget := filepath.Join(domain.CanonicalTitleSourceDirectory(targetRoot, "Series", "fixture", "series-1", "en"), "Chapter 1.cbz")
-	if source != chapterOne || target != wantTarget {
-		t.Fatalf("ready transfer = source %q target %q; want source %q target %q", source, target, chapterOne, wantTarget)
+	if source != chapterOne || target != wantTarget || chapterID != "chapter-1" {
+		t.Fatalf("ready transfer = source %q target %q chapter %q; want source %q target %q chapter %q", source, target, chapterID, chapterOne, wantTarget, "chapter-1")
 	}
 	var pages int
 	if err := plan.QueryRow(`SELECT page_count FROM transfer_items WHERE status='ready'`).Scan(&pages); err != nil {
@@ -145,6 +148,9 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	}
 	if pages != 1 {
 		t.Fatalf("planned page count = %d; want 1", pages)
+	}
+	if result.ReadyBytes <= 0 {
+		t.Fatalf("planned ready archive bytes = %d; want a positive size", result.ReadyBytes)
 	}
 	after, err := os.Stat(databasePath)
 	if err != nil {
@@ -155,6 +161,65 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("transfer planning created target archive: stat error %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	temp := transferTempPath(chapterOne, target)
+	if err := os.WriteFile(temp, []byte("interrupted partial archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	contentHash, err := hashArchive(chapterOne)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyPlanDB, err := sql.Open("sqlite", planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := updateTransferApplyState(ctx, applyPlanDB, chapterOne, "copying", "", contentHash, temp, false); err != nil {
+		_ = applyPlanDB.Close()
+		t.Fatal(err)
+	}
+	if err := applyPlanDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	apply, err := applyTransferPlan(ctx, databasePath, planPath, targetRoot, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if apply.Applied != 1 || apply.Pending != 0 || apply.Blocked != 0 {
+		t.Fatalf("archive apply summary = %+v; want one applied item and no pending or blocked items", apply)
+	}
+	if _, err := os.Stat(chapterOne); !os.IsNotExist(err) {
+		t.Fatalf("verified source archive was not moved: stat error %v", err)
+	}
+	if _, err := os.Lstat(temp); !os.IsNotExist(err) {
+		t.Fatalf("resumable transfer temp was not removed: stat error %v", err)
+	}
+	if pages, err := domain.CountCBZPages(target); err != nil || pages != 1 {
+		t.Fatalf("moved target pages = %d, err=%v; want one verified image", pages, err)
+	}
+	store, err = model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	downloaded, err := store.GetDownloadedChapter(ctx, "fixture", "series-1", domain.ChapterTitleKey("Chapter 1", "en"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if downloaded.Path != target || downloaded.PageCount != 1 {
+		t.Fatalf("imported chapter = %+v; want canonical path %q and one page", downloaded, target)
+	}
+	state, path, found, err := store.ChapterState(ctx, "fixture", "series-1", "chapter-1", "en")
+	if err != nil || !found || state != "downloaded" || path != target {
+		t.Fatalf("chapter state = %q %q found=%v err=%v; want downloaded at the canonical path", state, path, found, err)
+	}
+	progress, found, err := store.GetReadingProgress(ctx, "fixture", "series-1")
+	if err != nil || !found || progress.ChapterID != "chapter-2" || progress.Page != 7 {
+		t.Fatalf("reading progress = %+v found=%v err=%v; archive import must preserve existing reading progress", progress, found, err)
 	}
 }
 

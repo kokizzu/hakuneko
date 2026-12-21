@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/model"
 	_ "modernc.org/sqlite"
 )
 
@@ -37,12 +41,12 @@ type queryer interface {
 }
 
 type transferItem struct {
-	sourcePath, targetPath              string
-	connector, mangaID, title, titleKey string
-	chapterTitle, language              string
-	status, reason                      string
-	sizeBytes, modifiedNS               int64
-	pageCount                           int
+	sourcePath, targetPath                         string
+	connector, mangaID, chapterID, title, titleKey string
+	chapterTitle, language                         string
+	status, reason                                 string
+	sizeBytes, modifiedNS                          int64
+	pageCount                                      int
 }
 
 type planSummary struct {
@@ -54,6 +58,7 @@ type planSummary struct {
 	Archives       int            `json:"archives"`
 	Matched        int            `json:"matched"`
 	Ready          int            `json:"readyForReview"`
+	ReadyBytes     int64          `json:"readyBytes"`
 	AlreadyTracked int            `json:"alreadyTracked"`
 	NoChapter      int            `json:"noCachedChapter"`
 	Ambiguous      int            `json:"ambiguousChapter"`
@@ -66,9 +71,24 @@ func main() {
 	auditManifest := flag.String("audit-manifest", "", "read-only legacy archive audit manifest")
 	targetRoot := flag.String("target-root", "", "canonical title archive root")
 	plan := flag.String("plan", "", "new durable SQLite transfer plan path")
+	applyPlan := flag.Bool("apply-plan", false, "apply the exact ready items recorded in an existing transfer plan")
+	limit := flag.Int("limit", 0, "maximum ready plan items to apply in this run; zero applies all resumable items")
 	flag.Parse()
 
 	started := time.Now()
+	if *applyPlan {
+		result, err := applyTransferPlan(context.Background(), *database, *plan, *targetRoot, *limit)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		result.ElapsedMS = time.Since(started).Milliseconds()
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	result, err := buildTransferPlan(context.Background(), *database, *auditManifest, *targetRoot, *plan)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -203,6 +223,7 @@ func buildTransferPlan(ctx context.Context, databasePath, auditPath, targetRoot,
 			continue
 		}
 		chapter := candidates[0]
+		item.chapterID = chapter.id
 		item.chapterTitle = chapter.title
 		item.language = chapter.language
 		if item.language == "" && archive.connector != "mangadex" {
@@ -302,12 +323,534 @@ func buildTransferPlan(ctx context.Context, databasePath, auditPath, targetRoot,
 		result.StatusCounts[item.status]++
 		if item.status == "ready" {
 			result.Ready++
+			result.ReadyBytes += item.sizeBytes
 		}
 	}
 	if err := writePlan(ctx, planPath, result, items); err != nil {
 		return planSummary{}, err
 	}
 	return result, nil
+}
+
+type transferApplySummary struct {
+	Plan       string `json:"plan"`
+	Database   string `json:"database"`
+	TargetRoot string `json:"targetRoot"`
+	Ready      int    `json:"ready"`
+	Applied    int    `json:"applied"`
+	Blocked    int    `json:"blocked"`
+	Pending    int    `json:"pending"`
+	Attempted  int    `json:"attemptedThisRun"`
+	ElapsedMS  int64  `json:"elapsedMs,omitempty"`
+}
+
+type plannedApplyItem struct {
+	transferItem
+	applyStatus string
+	applyError  string
+	contentHash string
+	tempPath    string
+	appliedAt   int64
+}
+
+func applyTransferPlan(ctx context.Context, databasePath, planPath, targetRoot string, limit int) (transferApplySummary, error) {
+	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(planPath) == "" || strings.TrimSpace(targetRoot) == "" {
+		return transferApplySummary{}, errors.New("database, transfer plan, and target root are required to apply a plan")
+	}
+	if limit < 0 {
+		return transferApplySummary{}, errors.New("apply limit cannot be negative")
+	}
+	var err error
+	for label, path := range map[string]*string{"database": &databasePath, "plan": &planPath, "target root": &targetRoot} {
+		*path, err = filepath.Abs(*path)
+		if err != nil {
+			return transferApplySummary{}, fmt.Errorf("resolve %s path: %w", label, err)
+		}
+	}
+	if databasePath == planPath {
+		return transferApplySummary{}, errors.New("transfer plan cannot be the library database")
+	}
+
+	planDB, err := sql.Open("sqlite", planPath)
+	if err != nil {
+		return transferApplySummary{}, fmt.Errorf("open transfer plan: %w", err)
+	}
+	planDB.SetMaxOpenConns(1)
+	defer planDB.Close()
+	var version int
+	if err := planDB.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return transferApplySummary{}, fmt.Errorf("read transfer plan version: %w", err)
+	}
+	if version != 5 {
+		return transferApplySummary{}, fmt.Errorf("transfer plan schema version is %d; apply requires version 5; create a fresh plan", version)
+	}
+	var planDatabase, sourceRoot, plannedTarget string
+	if err := planDB.QueryRowContext(ctx, `SELECT database_path,source_root,target_root FROM plan_meta WHERE id=1`).Scan(&planDatabase, &sourceRoot, &plannedTarget); err != nil {
+		return transferApplySummary{}, fmt.Errorf("read transfer plan metadata: %w", err)
+	}
+	planDatabase, err = filepath.Abs(planDatabase)
+	if err != nil {
+		return transferApplySummary{}, fmt.Errorf("resolve database recorded in transfer plan: %w", err)
+	}
+	plannedTarget, err = filepath.Abs(plannedTarget)
+	if err != nil {
+		return transferApplySummary{}, fmt.Errorf("resolve target recorded in transfer plan: %w", err)
+	}
+	sourceRoot, err = filepath.Abs(sourceRoot)
+	if err != nil {
+		return transferApplySummary{}, fmt.Errorf("resolve source root recorded in transfer plan: %w", err)
+	}
+	if planDatabase != databasePath {
+		return transferApplySummary{}, fmt.Errorf("transfer plan references library %q, not %q", planDatabase, databasePath)
+	}
+	if plannedTarget != targetRoot {
+		return transferApplySummary{}, fmt.Errorf("transfer plan targets %q, not %q", plannedTarget, targetRoot)
+	}
+	if pathWithinRoot(planPath, sourceRoot) || pathWithinRoot(planPath, targetRoot) {
+		return transferApplySummary{}, errors.New("transfer plan must remain outside both archive roots")
+	}
+	if info, err := os.Lstat(targetRoot); err != nil {
+		return transferApplySummary{}, fmt.Errorf("inspect canonical target root: %w", err)
+	} else if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return transferApplySummary{}, errors.New("canonical target root is not a real directory")
+	}
+
+	store, err := model.Open(databasePath)
+	if err != nil {
+		return transferApplySummary{}, fmt.Errorf("open library for archive import: %w", err)
+	}
+	defer store.Close()
+
+	rows, err := planDB.QueryContext(ctx, `SELECT source_path,target_path,connector,manga_id,chapter_id,title,title_key,chapter_title,language,status,reason,size_bytes,modified_ns,page_count,apply_status,apply_error,content_hash,temp_path,applied_at FROM transfer_items WHERE status='ready' ORDER BY source_path`)
+	if err != nil {
+		return transferApplySummary{}, fmt.Errorf("read ready transfer plan items: %w", err)
+	}
+	items := make([]plannedApplyItem, 0)
+	for rows.Next() {
+		var item plannedApplyItem
+		if err := rows.Scan(&item.sourcePath, &item.targetPath, &item.connector, &item.mangaID, &item.chapterID, &item.title, &item.titleKey, &item.chapterTitle, &item.language, &item.status, &item.reason, &item.sizeBytes, &item.modifiedNS, &item.pageCount, &item.applyStatus, &item.applyError, &item.contentHash, &item.tempPath, &item.appliedAt); err != nil {
+			_ = rows.Close()
+			return transferApplySummary{}, fmt.Errorf("scan ready transfer plan item: %w", err)
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return transferApplySummary{}, fmt.Errorf("read ready transfer plan items: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return transferApplySummary{}, err
+	}
+
+	started := time.Now()
+	summary := transferApplySummary{Plan: planPath, Database: databasePath, TargetRoot: targetRoot, Ready: len(items)}
+	for _, item := range items {
+		if item.applyStatus == "applied" || item.applyStatus == "blocked" {
+			continue
+		}
+		if limit > 0 && summary.Attempted >= limit {
+			break
+		}
+		summary.Attempted++
+		state, contentHash, tempPath, applyErr := applyOneTransferItem(ctx, planDB, store, item, sourceRoot, targetRoot)
+		if updateErr := updateTransferApplyState(ctx, planDB, item.sourcePath, state, applyErrText(applyErr), contentHash, tempPath, state == "applied"); updateErr != nil {
+			return summary, fmt.Errorf("save apply checkpoint for %q: %w", item.sourcePath, updateErr)
+		}
+		if applyErr != nil && state != "blocked" && state != "deferred" {
+			fmt.Fprintf(os.Stderr, "archive transfer failed for %q: %v\n", item.sourcePath, applyErr)
+		}
+		if summary.Attempted%100 == 0 {
+			fmt.Fprintf(os.Stderr, "archive transfer checkpoint: attempted=%d ready=%d elapsed=%s\n", summary.Attempted, summary.Ready, time.Since(started).Round(time.Second))
+		}
+	}
+	if err := planDB.QueryRowContext(ctx, `SELECT count(*) FROM transfer_items WHERE status='ready' AND apply_status='applied'`).Scan(&summary.Applied); err != nil {
+		return summary, fmt.Errorf("count applied transfer items: %w", err)
+	}
+	if err := planDB.QueryRowContext(ctx, `SELECT count(*) FROM transfer_items WHERE status='ready' AND apply_status='blocked'`).Scan(&summary.Blocked); err != nil {
+		return summary, fmt.Errorf("count blocked transfer items: %w", err)
+	}
+	summary.Pending = summary.Ready - summary.Applied - summary.Blocked
+	summary.ElapsedMS = time.Since(started).Milliseconds()
+	return summary, nil
+}
+
+func applyOneTransferItem(ctx context.Context, planDB *sql.DB, store *model.Store, item plannedApplyItem, sourceRoot, targetRoot string) (state, contentHash, tempPath string, err error) {
+	state, contentHash, tempPath = item.applyStatus, item.contentHash, item.tempPath
+	if item.applyStatus == "" {
+		state = "pending"
+	}
+	if !pathWithinRoot(item.sourcePath, sourceRoot) || !pathWithinRoot(item.targetPath, targetRoot) || filepath.Clean(item.sourcePath) == filepath.Clean(item.targetPath) {
+		return "blocked", contentHash, "", errors.New("planned source or target escapes its reviewed root")
+	}
+	_, err = store.GetBookmark(ctx, item.connector, item.mangaID)
+	if err != nil {
+		return "blocked", contentHash, "", fmt.Errorf("source bookmark is no longer active; keeping the legacy archive: %w", err)
+	}
+	canonical, err := store.CanonicalTitleForSource(ctx, item.connector, item.mangaID)
+	if err != nil {
+		return "blocked", contentHash, "", fmt.Errorf("resolve current canonical title: %w", err)
+	}
+	plannedCanonicalPath, err := canonicalArchiveTarget(targetRoot, canonical.DirectoryName, item.connector, item.mangaID, item.language, item.chapterTitle, filepath.Ext(item.targetPath))
+	if err != nil || filepath.Clean(plannedCanonicalPath) != filepath.Clean(item.targetPath) {
+		return "blocked", contentHash, "", errors.New("current canonical title path differs from the reviewed target")
+	}
+	if state, _, found, err := store.ChapterState(ctx, item.connector, item.mangaID, item.chapterID, item.language); err != nil {
+		return "failed", contentHash, tempPath, fmt.Errorf("inspect current chapter state: %w", err)
+	} else if found && state == "downloading" {
+		return "deferred", contentHash, tempPath, errors.New("chapter is actively downloading; source archive kept for a later pass")
+	}
+	if err := ensureSafeTargetDirectory(targetRoot, item.targetPath); err != nil {
+		return "blocked", contentHash, tempPath, err
+	}
+
+	sourceInfo, sourceErr := os.Lstat(item.sourcePath)
+	if sourceErr != nil && !errors.Is(sourceErr, os.ErrNotExist) {
+		return "failed", contentHash, tempPath, fmt.Errorf("inspect legacy source archive: %w", sourceErr)
+	}
+	targetInfo, targetErr := os.Lstat(item.targetPath)
+	if targetErr != nil && !errors.Is(targetErr, os.ErrNotExist) {
+		return "failed", contentHash, tempPath, fmt.Errorf("inspect canonical target archive: %w", targetErr)
+	}
+	if targetErr == nil && (!targetInfo.Mode().IsRegular() || targetInfo.Mode()&os.ModeSymlink != 0) {
+		return "blocked", contentHash, tempPath, errors.New("canonical target exists but is not a regular file")
+	}
+	if sourceErr != nil {
+		if state != "database-recorded" && state != "applied" {
+			return "blocked", contentHash, tempPath, errors.New("legacy source is missing before a completed database checkpoint; archive kept unverified")
+		}
+		if targetErr != nil || contentHash == "" {
+			return "blocked", contentHash, tempPath, errors.New("source is missing and the verified target hash is unavailable")
+		}
+		targetHash, hashErr := hashArchive(item.targetPath)
+		if hashErr != nil || targetHash != contentHash {
+			return "blocked", contentHash, tempPath, errors.New("source is missing and canonical target does not match its saved hash")
+		}
+		if err := verifyImportedArchive(ctx, store, item); err != nil {
+			return "failed", contentHash, tempPath, err
+		}
+		return "applied", contentHash, "", nil
+	}
+	if !sourceInfo.Mode().IsRegular() || sourceInfo.Mode()&os.ModeSymlink != 0 || sourceInfo.Size() != item.sizeBytes || sourceInfo.ModTime().UnixNano() != item.modifiedNS {
+		return "blocked", contentHash, tempPath, errors.New("legacy source type, size, or modification time differs from the reviewed plan")
+	}
+	sourceHash, err := hashArchive(item.sourcePath)
+	if err != nil {
+		return "failed", contentHash, tempPath, fmt.Errorf("hash legacy source archive: %w", err)
+	}
+	if contentHash != "" && sourceHash != contentHash {
+		return "blocked", contentHash, tempPath, errors.New("legacy source hash differs from the saved transfer checkpoint")
+	}
+	contentHash = sourceHash
+	if targetErr == nil {
+		targetHash, err := hashArchive(item.targetPath)
+		if err != nil {
+			return "failed", contentHash, tempPath, fmt.Errorf("hash existing canonical target: %w", err)
+		}
+		if targetHash != contentHash {
+			return "blocked", contentHash, tempPath, errors.New("canonical target already exists with different contents; legacy source preserved")
+		}
+		pageCount, err := domain.CountCBZPages(item.targetPath)
+		if err != nil || pageCount != item.pageCount {
+			return "blocked", contentHash, tempPath, errors.New("identical target archive failed the reviewed page-count check")
+		}
+		if item.applyStatus == "copying" && item.tempPath == transferTempPath(item.sourcePath, item.targetPath) {
+			if tempInfo, tempErr := os.Lstat(item.tempPath); tempErr == nil && os.SameFile(targetInfo, tempInfo) {
+				if err := os.Remove(item.tempPath); err != nil {
+					return "failed", contentHash, item.tempPath, fmt.Errorf("remove recovered transfer temp link: %w", err)
+				}
+			}
+		}
+		state = "target-copied"
+	} else {
+		tempPath = transferTempPath(item.sourcePath, item.targetPath)
+		if item.applyStatus == "copying" {
+			if item.tempPath != tempPath {
+				return "blocked", contentHash, item.tempPath, errors.New("recorded transfer temp path differs from the deterministic plan path")
+			}
+			recovered, recoverErr := recoverTransferTemp(item.tempPath, item.targetPath, item.pageCount, contentHash)
+			if recoverErr != nil {
+				return "failed", contentHash, item.tempPath, recoverErr
+			}
+			if recovered {
+				state = "target-copied"
+				tempPath = ""
+				if err := updateTransferApplyState(ctx, planDB, item.sourcePath, state, "", contentHash, "", false); err != nil {
+					return "failed", contentHash, "", fmt.Errorf("save recovered-copy checkpoint: %w", err)
+				}
+			} else {
+				tempPath = transferTempPath(item.sourcePath, item.targetPath)
+			}
+		}
+		if state != "target-copied" {
+			if err := updateTransferApplyState(ctx, planDB, item.sourcePath, "copying", "", contentHash, tempPath, false); err != nil {
+				return "failed", contentHash, tempPath, fmt.Errorf("save copy checkpoint: %w", err)
+			}
+			if err := copyArchiveNoReplace(item.sourcePath, tempPath, item.targetPath, item.sizeBytes, item.modifiedNS, item.pageCount, contentHash); err != nil {
+				return "failed", contentHash, "", err
+			}
+			tempPath = ""
+			state = "target-copied"
+			if err := updateTransferApplyState(ctx, planDB, item.sourcePath, state, "", contentHash, tempPath, false); err != nil {
+				return "failed", contentHash, tempPath, fmt.Errorf("save verified-copy checkpoint: %w", err)
+			}
+		}
+	}
+
+	archive := model.ExistingChapter{Connector: item.connector, MangaID: item.mangaID, TitleKey: item.titleKey, Title: item.chapterTitle, Path: item.targetPath, PageCount: item.pageCount}
+	if err := store.ImportExistingArchive(ctx, archive, item.chapterID, item.language); err != nil {
+		if errors.Is(err, model.ErrChapterDownloadActive) {
+			return "deferred", contentHash, tempPath, err
+		}
+		if errors.Is(err, model.ErrExistingChapterPathConflict) {
+			return "blocked", contentHash, tempPath, err
+		}
+		return "failed", contentHash, tempPath, fmt.Errorf("record verified archive in library: %w", err)
+	}
+	if err := verifyImportedArchive(ctx, store, item); err != nil {
+		return "failed", contentHash, tempPath, err
+	}
+	if err := updateTransferApplyState(ctx, planDB, item.sourcePath, "database-recorded", "", contentHash, tempPath, false); err != nil {
+		return "failed", contentHash, tempPath, fmt.Errorf("save database checkpoint: %w", err)
+	}
+	if err := removeVerifiedSource(item.sourcePath, contentHash, item.sizeBytes, item.modifiedNS); err != nil {
+		return "database-recorded", contentHash, tempPath, err
+	}
+	return "applied", contentHash, "", nil
+}
+
+func verifyImportedArchive(ctx context.Context, store *model.Store, item plannedApplyItem) error {
+	downloaded, err := store.GetDownloadedChapter(ctx, item.connector, item.mangaID, item.titleKey)
+	if err != nil {
+		return fmt.Errorf("verify imported download row: %w", err)
+	}
+	if filepath.Clean(downloaded.Path) != filepath.Clean(item.targetPath) || downloaded.PageCount != item.pageCount {
+		return errors.New("download database row does not match the verified canonical archive")
+	}
+	state, path, found, err := store.ChapterState(ctx, item.connector, item.mangaID, item.chapterID, item.language)
+	if err != nil {
+		return fmt.Errorf("verify downloaded chapter state: %w", err)
+	}
+	if !found || state != "downloaded" || filepath.Clean(path) != filepath.Clean(item.targetPath) {
+		return errors.New("chapter state does not point at the verified canonical archive")
+	}
+	return nil
+}
+
+// recoverTransferTemp resumes only the temp path persisted before a copy began.
+// An incomplete regular temp is removed and copied again; unknown file types are
+// left in place for review. A complete temp is published without replacement.
+func recoverTransferTemp(temp, target string, pageCount int, expectedHash string) (bool, error) {
+	info, err := os.Lstat(temp)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect recorded transfer temp %q: %w", temp, err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return false, fmt.Errorf("recorded transfer temp %q is not a regular file; preserve it for review", temp)
+	}
+	hash, err := hashArchive(temp)
+	if err != nil {
+		return false, fmt.Errorf("hash recorded transfer temp %q: %w", temp, err)
+	}
+	if hash != expectedHash {
+		if err := os.Remove(temp); err != nil {
+			return false, fmt.Errorf("remove incomplete task-owned transfer temp %q: %w", temp, err)
+		}
+		return false, nil
+	}
+	pages, err := domain.CountCBZPages(temp)
+	if err != nil || pages != pageCount {
+		return false, fmt.Errorf("complete transfer temp page count is %d, want %d: %v; preserve it for review", pages, pageCount, err)
+	}
+	if err := os.Link(temp, target); err != nil {
+		return false, fmt.Errorf("publish recovered transfer temp without replacing target: %w", err)
+	}
+	targetHash, err := hashArchive(target)
+	if err != nil || targetHash != expectedHash {
+		return false, errors.New("recovered canonical archive failed its SHA-256 verification")
+	}
+	if err := os.Remove(temp); err != nil {
+		return false, fmt.Errorf("remove recovered transfer temp link %q: %w", temp, err)
+	}
+	return true, nil
+}
+
+func ensureSafeTargetDirectory(root, target string) error {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return err
+	}
+	target, err = filepath.Abs(target)
+	if err != nil {
+		return err
+	}
+	if !pathWithinRoot(target, root) {
+		return errors.New("canonical target escapes the configured title root")
+	}
+	rootInfo, err := os.Lstat(root)
+	if err != nil {
+		return fmt.Errorf("inspect target root: %w", err)
+	}
+	if !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return errors.New("target root is not a real directory")
+	}
+	relativeDir, err := filepath.Rel(root, filepath.Dir(target))
+	if err != nil {
+		return err
+	}
+	current := root
+	if relativeDir == "." {
+		return nil
+	}
+	for _, part := range strings.Split(relativeDir, string(filepath.Separator)) {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(current, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+				return fmt.Errorf("create canonical directory %q: %w", current, err)
+			}
+			info, err = os.Lstat(current)
+		}
+		if err != nil {
+			return fmt.Errorf("inspect canonical directory %q: %w", current, err)
+		}
+		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("canonical directory %q is not a real directory", current)
+		}
+	}
+	return nil
+}
+
+func transferTempPath(source, target string) string {
+	digest := sha256.Sum256([]byte(filepath.Clean(source) + "\x00" + filepath.Clean(target)))
+	return filepath.Join(filepath.Dir(target), ".hakuneko-transfer-"+hex.EncodeToString(digest[:8])+".tmp")
+}
+
+func copyArchiveNoReplace(source, temp, target string, sizeBytes, modifiedNS int64, pageCount int, expectedHash string) error {
+	if _, err := os.Lstat(temp); err == nil {
+		return fmt.Errorf("transfer temp path already exists; preserve it for review: %q", temp)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect transfer temp path %q: %w", temp, err)
+	}
+	sourceInfo, err := os.Lstat(source)
+	if err != nil {
+		return fmt.Errorf("inspect source before copy: %w", err)
+	}
+	if !sourceInfo.Mode().IsRegular() || sourceInfo.Mode()&os.ModeSymlink != 0 || sourceInfo.Size() != sizeBytes || sourceInfo.ModTime().UnixNano() != modifiedNS {
+		return errors.New("source changed before copy; preserve it and refresh the plan")
+	}
+	input, err := os.Open(source)
+	if err != nil {
+		return fmt.Errorf("open legacy source archive: %w", err)
+	}
+	defer input.Close()
+	output, err := os.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("create transfer temp archive: %w", err)
+	}
+	cleanupTemp := true
+	defer func() {
+		_ = output.Close()
+		if cleanupTemp {
+			_ = os.Remove(temp)
+		}
+	}()
+	hash := sha256.New()
+	written, err := io.Copy(io.MultiWriter(output, hash), input)
+	if err != nil {
+		return fmt.Errorf("copy legacy archive to canonical directory: %w", err)
+	}
+	if written != sizeBytes || hex.EncodeToString(hash.Sum(nil)) != expectedHash {
+		return errors.New("copied archive size or SHA-256 differs from the source")
+	}
+	if err := output.Sync(); err != nil {
+		return fmt.Errorf("sync copied archive: %w", err)
+	}
+	if err := output.Close(); err != nil {
+		return fmt.Errorf("close copied archive: %w", err)
+	}
+	after, err := os.Lstat(source)
+	if err != nil {
+		return fmt.Errorf("recheck legacy source after copy: %w", err)
+	}
+	if after.Size() != sizeBytes || after.ModTime().UnixNano() != modifiedNS {
+		return errors.New("legacy source changed during copy")
+	}
+	pages, err := domain.CountCBZPages(temp)
+	if err != nil || pages != pageCount {
+		return fmt.Errorf("copied archive page count is %d, want %d: %v", pages, pageCount, err)
+	}
+	if err := os.Link(temp, target); err != nil {
+		return fmt.Errorf("publish canonical archive without replacing an existing file: %w", err)
+	}
+	targetHash, err := hashArchive(target)
+	if err != nil || targetHash != expectedHash {
+		return errors.New("published canonical archive failed its SHA-256 verification")
+	}
+	if err := os.Remove(temp); err != nil {
+		cleanupTemp = false
+		return fmt.Errorf("remove verified transfer temp link %q: %w", temp, err)
+	}
+	cleanupTemp = false
+	return nil
+}
+
+func hashArchive(path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func removeVerifiedSource(source, expectedHash string, expectedSize, expectedModifiedNS int64) error {
+	info, err := os.Lstat(source)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect legacy source before removal: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != expectedSize || info.ModTime().UnixNano() != expectedModifiedNS {
+		return errors.New("legacy source changed after database import; keeping it")
+	}
+	hash, err := hashArchive(source)
+	if err != nil {
+		return fmt.Errorf("verify legacy source before removal: %w", err)
+	}
+	if hash != expectedHash {
+		return errors.New("legacy source hash changed after database import; keeping it")
+	}
+	if err := os.Remove(source); err != nil {
+		return fmt.Errorf("remove verified legacy source: %w", err)
+	}
+	return nil
+}
+
+func updateTransferApplyState(ctx context.Context, planDB *sql.DB, sourcePath, state, failure, contentHash, tempPath string, applied bool) error {
+	var appliedAt int64
+	if applied {
+		appliedAt = time.Now().UTC().Unix()
+	}
+	_, err := planDB.ExecContext(ctx, `UPDATE transfer_items SET apply_status=?,apply_error=?,content_hash=?,temp_path=?,applied_at=? WHERE source_path=?`, state, failure, contentHash, tempPath, appliedAt, sourcePath)
+	return err
+}
+
+func applyErrText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func loadArchives(ctx context.Context, manifest *sql.DB) ([]archiveRecord, error) {
@@ -522,8 +1065,9 @@ func writePlan(ctx context.Context, path string, summary planSummary, items []tr
 		}
 	}()
 	if _, err := planDB.ExecContext(ctx, `PRAGMA journal_mode=DELETE;
-CREATE TABLE plan_meta(id INTEGER PRIMARY KEY CHECK(id=1),database_path TEXT NOT NULL,audit_manifest TEXT NOT NULL,source_root TEXT NOT NULL,target_root TEXT NOT NULL,created_at INTEGER NOT NULL,archives INTEGER NOT NULL,matched INTEGER NOT NULL,ready INTEGER NOT NULL,already_tracked INTEGER NOT NULL,no_chapter INTEGER NOT NULL,ambiguous INTEGER NOT NULL,status_counts_json TEXT NOT NULL);
-CREATE TABLE transfer_items(source_path TEXT PRIMARY KEY,target_path TEXT NOT NULL,connector TEXT NOT NULL,manga_id TEXT NOT NULL,title TEXT NOT NULL,title_key TEXT NOT NULL,chapter_title TEXT NOT NULL,language TEXT NOT NULL,status TEXT NOT NULL,reason TEXT NOT NULL,size_bytes INTEGER NOT NULL,modified_ns INTEGER NOT NULL,page_count INTEGER NOT NULL);`); err != nil {
+		CREATE TABLE plan_meta(id INTEGER PRIMARY KEY CHECK(id=1),database_path TEXT NOT NULL,audit_manifest TEXT NOT NULL,source_root TEXT NOT NULL,target_root TEXT NOT NULL,created_at INTEGER NOT NULL,archives INTEGER NOT NULL,matched INTEGER NOT NULL,ready INTEGER NOT NULL,already_tracked INTEGER NOT NULL,no_chapter INTEGER NOT NULL,ambiguous INTEGER NOT NULL,status_counts_json TEXT NOT NULL);
+		CREATE TABLE transfer_items(source_path TEXT PRIMARY KEY,target_path TEXT NOT NULL,connector TEXT NOT NULL,manga_id TEXT NOT NULL,chapter_id TEXT NOT NULL,title TEXT NOT NULL,title_key TEXT NOT NULL,chapter_title TEXT NOT NULL,language TEXT NOT NULL,status TEXT NOT NULL,reason TEXT NOT NULL,size_bytes INTEGER NOT NULL,modified_ns INTEGER NOT NULL,page_count INTEGER NOT NULL,apply_status TEXT NOT NULL DEFAULT 'pending',apply_error TEXT NOT NULL DEFAULT '',content_hash TEXT NOT NULL DEFAULT '',temp_path TEXT NOT NULL DEFAULT '',applied_at INTEGER NOT NULL DEFAULT 0);
+		PRAGMA user_version=5;`); err != nil {
 		return fmt.Errorf("create transfer plan schema: %w", err)
 	}
 	counts, err := json.Marshal(summary.StatusCounts)
@@ -537,13 +1081,13 @@ CREATE TABLE transfer_items(source_path TEXT PRIMARY KEY,target_path TEXT NOT NU
 	if err != nil {
 		return fmt.Errorf("begin transfer plan item transaction: %w", err)
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO transfer_items(source_path,target_path,connector,manga_id,title,title_key,chapter_title,language,status,reason,size_bytes,modified_ns,page_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO transfer_items(source_path,target_path,connector,manga_id,chapter_id,title,title_key,chapter_title,language,status,reason,size_bytes,modified_ns,page_count) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		_ = tx.Rollback()
 		return err
 	}
 	for _, item := range items {
-		if _, err := stmt.ExecContext(ctx, item.sourcePath, item.targetPath, item.connector, item.mangaID, item.title, item.titleKey, item.chapterTitle, item.language, item.status, item.reason, item.sizeBytes, item.modifiedNS, item.pageCount); err != nil {
+		if _, err := stmt.ExecContext(ctx, item.sourcePath, item.targetPath, item.connector, item.mangaID, item.chapterID, item.title, item.titleKey, item.chapterTitle, item.language, item.status, item.reason, item.sizeBytes, item.modifiedNS, item.pageCount); err != nil {
 			_ = stmt.Close()
 			_ = tx.Rollback()
 			return fmt.Errorf("write planned archive %q: %w", item.sourcePath, err)
