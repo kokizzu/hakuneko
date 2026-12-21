@@ -249,8 +249,14 @@ export async function applyCanonicalSourcePlan({ baseURL, plan, fetchImpl = fetc
   }
 
   let chapters = await getChapters(baseURL, plan.source.connector, plan.source.mangaId, true, fetchImpl);
-  const cachedIDs = new Set(chapters.map((chapter) => chapter.id));
-  if (plan.chapterIds.some((id) => !cachedIDs.has(id))) {
+  const cachedByID = chapterMap(chapters);
+  const needsRefresh = plan.chapterIds.some((id) => {
+    const chapter = cachedByID.get(id);
+    if (!chapter) return true;
+    return chapter.downloadable === false && chapter.downloaded !== true &&
+      !['queued', 'downloading'].includes(chapter.queueState);
+  });
+  if (needsRefresh) {
     chapters = await getChapters(baseURL, plan.source.connector, plan.source.mangaId, false, fetchImpl);
   }
   const byID = chapterMap(chapters);

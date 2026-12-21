@@ -124,6 +124,54 @@ test('apply links the source and queues only chapters still missing at apply tim
   assert.equal(calls.filter((call) => call.path === '/api/manga/queue-chapters').length, 1);
 });
 
+test('apply refreshes cached unavailable chapters before deciding they cannot be queued', async () => {
+  const selectedInput = { ...input, chapterIds: ['ch-pending'] };
+  const plan = await buildCanonicalSourcePlan({
+    baseURL,
+    input: selectedInput,
+    fetchImpl: async (url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/api/bookmarks') return jsonResponse(separateBookmarks());
+      if (parsed.pathname === '/api/manga/chapters') {
+        return jsonResponse(chapterResponse([chapter('ch-pending', { downloadable: false })]));
+      }
+      throw new Error(`unexpected request ${parsed.pathname}`);
+    },
+  });
+  let linked = false;
+  const chapterRequests = [];
+  const fetchImpl = async (url, options = {}) => {
+    const parsed = new URL(url);
+    const method = options.method || 'GET';
+    if (parsed.pathname === '/api/bookmarks' && method === 'GET') {
+      return jsonResponse(linked ? {
+        items: [{ sources: [source('mangadex', 'md-source', 'target-title', 'Example Manga (MD)'), source('mangahere', 'mh-target', 'target-title', 'Example Manga')] }],
+        total: 1,
+      } : separateBookmarks());
+    }
+    if (parsed.pathname === '/api/manga/chapters' && method === 'GET') {
+      const cached = parsed.searchParams.get('cached') === '1';
+      chapterRequests.push(cached);
+      return jsonResponse(chapterResponse([chapter('ch-pending', { downloadable: cached ? false : true })]));
+    }
+    if (parsed.pathname === '/api/bookmarks/link-source' && method === 'POST') {
+      linked = true;
+      return jsonResponse({ linked: true, canonicalTitle: 'Example Manga' });
+    }
+    if (parsed.pathname === '/api/manga/queue-chapters' && method === 'POST') {
+      assert.deepEqual(JSON.parse(options.body).chapterIds, ['ch-pending']);
+      return jsonResponse({ queued: 1, requested: 1 });
+    }
+    throw new Error(`unexpected request ${method} ${parsed.pathname}`);
+  };
+
+  const result = await applyCanonicalSourcePlan({ baseURL, plan, fetchImpl });
+
+  assert.deepEqual(chapterRequests, [true, false]);
+  assert.equal(result.queued, 1);
+  assert.equal(result.notDownloadable, 0);
+});
+
 test('apply imports a missing source with scanning disabled before linking or queueing', async () => {
   const missingSourceInput = { ...input, chapterIds: ['ch-pending'] };
   const plan = await buildCanonicalSourcePlan({
