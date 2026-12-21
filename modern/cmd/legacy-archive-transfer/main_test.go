@@ -43,6 +43,20 @@ func TestRetrySQLiteBusyRetriesTransientLock(t *testing.T) {
 	}
 }
 
+func TestRetrySQLiteBusyOutlastsShortConcurrentWrite(t *testing.T) {
+	attempts := 0
+	err := retrySQLiteBusy(context.Background(), func() error {
+		attempts++
+		if attempts <= 4 {
+			return sqliteBusyTestError(5)
+		}
+		return nil
+	})
+	if err != nil || attempts != 5 {
+		t.Fatalf("busy retry = err %v after %d attempts; want success after 5 attempts", err, attempts)
+	}
+}
+
 func TestReportTransferPlanIncludesBlockedItemReason(t *testing.T) {
 	ctx := context.Background()
 	base := t.TempDir()

@@ -397,7 +397,9 @@ type transferPlanReport struct {
 	FailureSamples    []transferApplyFailure `json:"failureSamples"`
 }
 
-const transferSQLiteBusyAttempts = 4
+// Live library writes can hold SQLite's lock across a short download update.
+// Retry for up to 3.3 seconds before leaving the source archive untouched.
+const transferSQLiteBusyAttempts = 12
 
 func reportTransferPlan(ctx context.Context, planPath string) (transferPlanReport, error) {
 	if strings.TrimSpace(planPath) == "" {
