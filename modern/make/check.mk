@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-catalog test-source-url-canonicalization verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-comizy test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-catalog test-source-url-canonicalization verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -24,6 +24,9 @@ test-ysk-comics:
 
 test-xoxocomic:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestXoxocomic' -count=1
+
+test-comizy:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestComizy|TestBookmarkFromSupportedMangaURLs|TestAvailableSourcesDescribeRegisteredConnectors)$$' -count=1
 
 test-catalog:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestAdditionalSiteCatalogSearchAdapters$$' -count=1

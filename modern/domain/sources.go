@@ -64,6 +64,9 @@ func connectorSourceMetadata(connector Connector) (baseURL, language string) {
 	if source, ok := connector.(yskComicsConnector); ok {
 		return source.siteBase, "en"
 	}
+	if source, ok := connector.(comizyConnector); ok {
+		return source.base, "en"
+	}
 	if _, ok := connector.(mangaHubConnector); ok {
 		return "https://mangahub.io", "multi"
 	}
@@ -222,6 +225,17 @@ func BookmarkFromURL(raw string) (model.Bookmark, error) {
 				continue
 			}
 			title = strings.ReplaceAll(strings.ReplaceAll(slug, "-", " "), "_", " ")
+		} else if source.ID == "comizy" {
+			seriesPath, slug, ok := comizySeriesPath(parsed.Path)
+			if !ok {
+				continue
+			}
+			parsed.Scheme = "https"
+			parsed.Host = "comizy.io"
+			parsed.Path = seriesPath
+			parsed.RawPath = ""
+			parsed.RawQuery = ""
+			title = strings.ReplaceAll(slug, "-", " ")
 		} else if source.ID == "arcticcoldwar" {
 			if _, _, ok := arcticColdWarChapterParts(strings.TrimSpace(titleFromMangaURL(parsed))); !ok {
 				continue

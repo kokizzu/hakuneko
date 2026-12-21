@@ -28,6 +28,7 @@ help:
 	@printf '%s\n' '  make test-asurascans run Asura chapter-title and rekey regressions'
 	@printf '%s\n' '  make test-mangafire run MangaFire current and legacy URL and chapter-list regressions'
 	@printf '%s\n' '  make test-xoxocomic run Xoxocomic chapter-title and page regressions'
+	@printf '%s\n' '  make test-comizy run Comizy chapter and page parsing regressions'
 	@printf '%s\n' '  make test-reader run focused downloaded-reader regressions'
 	@printf '%s\n' '  make test-catalog run focused catalog-search adapter regressions'
 	@printf '%s\n' '  make test-existing-download-importer run the canonical archive importer regression'

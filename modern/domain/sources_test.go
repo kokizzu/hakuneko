@@ -37,6 +37,7 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 		"nexustoon":       "https://nexustoon.com",
 		"roliascan":       "https://roliascan.com",
 		"yskcomics":       "https://www.ysk-comics.com",
+		"comizy":          "https://comizy.io",
 	} {
 		var found bool
 		for _, source := range sources {
@@ -52,6 +53,11 @@ func TestAvailableSourcesDescribeRegisteredConnectors(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("source %q was not returned", id)
+		}
+	}
+	for _, source := range sources {
+		if source.ID == "comizy" && source.Language != "en" {
+			t.Errorf("comizy language = %q; want en", source.Language)
 		}
 	}
 }
@@ -91,6 +97,8 @@ func TestBookmarkFromSupportedMangaURLs(t *testing.T) {
 		{"https://ocecomic.com/comic/154856/a-game-of-thrones", "ocecomic", "a game of thrones", ""},
 		{"https://xcomic.me/source/2vawxm", "xcomicme", "2vawxm", ""},
 		{"https://nexustoon.com/comic/elf-who-likes-to-be-humiliated/", "nexustoon", "elf who likes to be humiliated", ""},
+		{"https://comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom/chapter-15-5?ref=reader", "comizy", "betrayed by the hero i formed a milf party with his mom", "https://comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom"},
+		{"https://www.comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom", "comizy", "betrayed by the hero i formed a milf party with his mom", "https://comizy.io/betrayed-by-the-hero-i-formed-a-milf-party-with-his-mom"},
 		{"https://www.ysk-comics.com/en/comic/Animosity-2016", "yskcomics", "Animosity (2016)", ""},
 		{"https://ysk-comics.com/en/comic/Animosity-2016?utm_source=search", "yskcomics", "Animosity (2016)", "https://www.ysk-comics.com/en/comic/Animosity-2016"},
 	}
