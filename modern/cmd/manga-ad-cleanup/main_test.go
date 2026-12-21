@@ -169,6 +169,50 @@ func TestRewriteArchiveRefusesChangedArchiveHash(t *testing.T) {
 	}
 }
 
+func TestValidateBlockedArchiveAcceptsOnlyAdPagesAndRejectsChangedPlan(t *testing.T) {
+	root := t.TempDir()
+	archivePath := filepath.Join(root, "title", "chapter.cbz")
+	ad := []byte("confirmed ad image bytes")
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "_ads"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "_ads", "banner.gif"), ad, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeCleanupArchive(t, archivePath, []struct {
+		name string
+		data []byte
+	}{{"01.png", ad}, {"02.png", ad}})
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adHash := cleanupBytesSHA256(ad)
+	block := blockedArchiveItem{
+		ArchivePath: archivePath, ArchiveSHA256: cleanupFileSHA256(t, archivePath), ArchiveBytes: info.Size(), ArchiveModTimeNS: info.ModTime().UnixNano(),
+		BeforePageCount: 2, Reason: blockedNoPagesReason,
+		Matches: []removalEntry{
+			{Index: 0, Name: "01.png", CRC32: crc32.ChecksumIEEE(ad), Size: int64(len(ad)), SHA256: adHash, CopyPath: "banner.gif"},
+			{Index: 1, Name: "02.png", CRC32: crc32.ChecksumIEEE(ad), Size: int64(len(ad)), SHA256: adHash, CopyPath: "banner.gif"},
+		},
+	}
+	adsByHash := map[string]model.AdImageSignature{adHash: {SHA256: adHash, ByteSize: int64(len(ad)), CopyPath: "banner.gif", Classification: "confirmed-ad"}}
+	if err := validateBlockedArchive(root, block, adsByHash); err != nil {
+		t.Fatalf("validateBlockedArchive() rejected an unchanged ad-only archive: %v", err)
+	}
+
+	writeCleanupArchive(t, archivePath, []struct {
+		name string
+		data []byte
+	}{{"01.png", ad}, {"02.png", ad}, {"03.png", []byte("manga page")}})
+	if err := validateBlockedArchive(root, block, adsByHash); err == nil {
+		t.Fatal("validateBlockedArchive() accepted a changed archive that now has a manga page")
+	}
+}
+
 func TestRewriteArchiveWithRestoredAdsInsertsOriginalImageAtRecordedPosition(t *testing.T) {
 	root := t.TempDir()
 	archivePath := filepath.Join(root, "chapter.cbz")

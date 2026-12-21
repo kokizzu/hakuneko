@@ -22,6 +22,7 @@ import (
 )
 
 const cleanupPlanVersion = 1
+const blockedNoPagesReason = "all pages are confirmed advertisements; preserve archive because cleanup would leave no readable pages"
 
 type inventoryPlanDocument struct {
 	Version                  int                 `json:"version"`
@@ -46,15 +47,26 @@ type inventoryMatchDoc struct {
 }
 
 type cleanupPlan struct {
-	Version                  int               `json:"version"`
-	Root                     string            `json:"root"`
-	InventoryPath            string            `json:"inventoryPath"`
-	InventorySHA256          string            `json:"inventorySha256"`
-	ConfirmedAdCatalogSHA256 string            `json:"confirmedAdCatalogSha256"`
-	GeneratedAt              time.Time         `json:"generatedAt"`
-	ReviewedAt               time.Time         `json:"reviewedAt,omitempty"`
-	CompletedAt              time.Time         `json:"completedAt,omitempty"`
-	Items                    []archivePlanItem `json:"items"`
+	Version                  int                  `json:"version"`
+	Root                     string               `json:"root"`
+	InventoryPath            string               `json:"inventoryPath"`
+	InventorySHA256          string               `json:"inventorySha256"`
+	ConfirmedAdCatalogSHA256 string               `json:"confirmedAdCatalogSha256"`
+	GeneratedAt              time.Time            `json:"generatedAt"`
+	ReviewedAt               time.Time            `json:"reviewedAt,omitempty"`
+	CompletedAt              time.Time            `json:"completedAt,omitempty"`
+	Items                    []archivePlanItem    `json:"items"`
+	BlockedItems             []blockedArchiveItem `json:"blockedItems,omitempty"`
+}
+
+type blockedArchiveItem struct {
+	ArchivePath      string         `json:"archivePath"`
+	ArchiveSHA256    string         `json:"archiveSha256"`
+	ArchiveBytes     int64          `json:"archiveBytes"`
+	ArchiveModTimeNS int64          `json:"archiveModTimeNs"`
+	BeforePageCount  int            `json:"beforePageCount"`
+	Reason           string         `json:"reason"`
+	Matches          []removalEntry `json:"matches"`
 }
 
 type restoreManifestDocument struct {
@@ -106,7 +118,7 @@ func main() {
 		if err := writeCleanupPlan(*planPath, plan); err != nil {
 			fatal("write ad-removal plan: %v", err)
 		}
-		fmt.Printf("planned %d exact confirmed ad entries in %d archives; %d linked chapter rows; no archive changed\n", countPlanEntries(plan), len(plan.Items), countChapterRefs(plan))
+		fmt.Printf("planned %d exact confirmed ad entries in %d archives; preserved %d ad-only archives (%d ad pages); %d linked chapter rows; no archive changed\n", countPlanEntries(plan), len(plan.Items), len(plan.BlockedItems), countBlockedEntries(plan), countChapterRefs(plan))
 	case "review":
 		plan, err := readCleanupPlan(*planPath)
 		if err != nil {
@@ -119,7 +131,7 @@ func main() {
 		if err := writeCleanupPlan(*planPath, plan); err != nil {
 			fatal("save reviewed ad-removal plan: %v", err)
 		}
-		fmt.Printf("reviewed %d exact ad entries in %d archives; %d linked chapter rows; no archive changed\n", countPlanEntries(plan), len(plan.Items), countChapterRefs(plan))
+		fmt.Printf("reviewed %d exact ad entries in %d archives; preserved %d ad-only archives (%d ad pages); %d linked chapter rows; no archive changed\n", countPlanEntries(plan), len(plan.Items), len(plan.BlockedItems), countBlockedEntries(plan), countChapterRefs(plan))
 	case "apply":
 		plan, err := readCleanupPlan(*planPath)
 		if err != nil {
@@ -128,13 +140,13 @@ func main() {
 		if err := applyCleanupPlan(ctx, store, *databasePath, *root, *inventoryPath, *planPath, &plan); err != nil {
 			fatal("apply ad-removal plan: %v", err)
 		}
-		fmt.Printf("applied ad-page cleanup to %d archives; removed %d exact ad entries; retained chapter rows updated=%d\n", countAppliedArchives(plan), countPlanEntries(plan), countChapterRefs(plan))
+		fmt.Printf("applied ad-page cleanup to %d archives; removed %d exact ad entries; preserved %d ad-only archives (%d ad pages); retained chapter rows updated=%d\n", countAppliedArchives(plan), countPlanEntries(plan), len(plan.BlockedItems), countBlockedEntries(plan), countChapterRefs(plan))
 	case "verify":
 		summary, err := verifyCleanupResults(ctx, store, *root, *planPath)
 		if err != nil {
 			fatal("verify ad-page cleanup: %v", err)
 		}
-		fmt.Printf("verified %d cleaned archives, %d preserved restore images, and %d downloaded chapter rows; reading state was not inspected or changed\n", summary.Archives, summary.RestoreImages, summary.ChapterRows)
+		fmt.Printf("verified %d cleaned archives, %d preserved restore images, %d downloaded chapter rows, and %d unchanged ad-only archives (%d ad pages); reading state was not inspected or changed\n", summary.Archives, summary.RestoreImages, summary.ChapterRows, summary.BlockedArchives, summary.BlockedEntries)
 	case "restore":
 		if err := restoreRemovedAds(ctx, store, *databasePath, *root, *archive, *restoreAll); err != nil {
 			fatal("restore ad pages: %v", err)
@@ -217,17 +229,25 @@ func createCleanupPlan(ctx context.Context, store *model.Store, root, inventoryP
 		})
 	}
 	items := make([]archivePlanItem, 0, len(itemsByPath))
+	blocked := make([]blockedArchiveItem, 0)
 	for archivePath, item := range itemsByPath {
-		if item.BeforePageCount-len(item.Matches) < 1 {
-			return cleanupPlan{}, fmt.Errorf("refuse to leave no image pages in %s", archivePath)
-		}
 		if err := populateArchiveEntryMetadata(rootPath, item); err != nil {
 			return cleanupPlan{}, fmt.Errorf("validate exact ad matches in %s: %w", archivePath, err)
+		}
+		if item.BeforePageCount-len(item.Matches) < 1 {
+			blocked = append(blocked, blockedArchiveItem{
+				ArchivePath: item.ArchivePath, ArchiveSHA256: item.ArchiveSHA256,
+				ArchiveBytes: item.ArchiveBytes, ArchiveModTimeNS: item.ArchiveModTimeNS,
+				BeforePageCount: item.BeforePageCount, Reason: blockedNoPagesReason,
+				Matches: append([]removalEntry(nil), item.Matches...),
+			})
+			continue
 		}
 		item.AfterPageCount = item.BeforePageCount - len(item.Matches)
 		items = append(items, *item)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ArchivePath < items[j].ArchivePath })
+	sort.Slice(blocked, func(i, j int) bool { return blocked[i].ArchivePath < blocked[j].ArchivePath })
 	if err := validateExistingUnrestoredRemovalRecords(rootPath, items); err != nil {
 		return cleanupPlan{}, err
 	}
@@ -238,12 +258,12 @@ func createCleanupPlan(ctx context.Context, store *model.Store, root, inventoryP
 	return cleanupPlan{
 		Version: cleanupPlanVersion, Root: rootPath, InventoryPath: absoluteInventory,
 		InventorySHA256: bytesSHA256(inventoryBytes), ConfirmedAdCatalogSHA256: fingerprint,
-		GeneratedAt: time.Now().UTC(), Items: items,
+		GeneratedAt: time.Now().UTC(), Items: items, BlockedItems: blocked,
 	}, nil
 }
 
 func reviewCleanupPlan(ctx context.Context, store *model.Store, root, inventoryPath string, plan *cleanupPlan) error {
-	if plan == nil || plan.Version != cleanupPlanVersion || len(plan.Items) == 0 {
+	if plan == nil || plan.Version != cleanupPlanVersion || (len(plan.Items) == 0 && len(plan.BlockedItems) == 0) {
 		return errors.New("cleanup plan has an unsupported version or no archive items")
 	}
 	rootPath, err := canonicalDirectory(root)
@@ -280,6 +300,11 @@ func reviewCleanupPlan(ctx context.Context, store *model.Store, root, inventoryP
 			return fmt.Errorf("item %d %s: %w", index+1, item.ArchivePath, err)
 		}
 	}
+	for index, item := range plan.BlockedItems {
+		if err := validateBlockedArchive(rootPath, item, adsByHash); err != nil {
+			return fmt.Errorf("blocked archive %d %s: %w", index+1, item.ArchivePath, err)
+		}
+	}
 	return nil
 }
 
@@ -308,6 +333,11 @@ func applyCleanupPlan(ctx context.Context, store *model.Store, databasePath, roo
 	adsByHash := make(map[string]model.AdImageSignature, len(ads))
 	for _, ad := range ads {
 		adsByHash[ad.SHA256] = ad
+	}
+	for index, item := range plan.BlockedItems {
+		if err := validateBlockedArchive(rootPath, item, adsByHash); err != nil {
+			return fmt.Errorf("blocked archive %d %s changed after review: %w", index+1, item.ArchivePath, err)
+		}
 	}
 	for index := range plan.Items {
 		item := &plan.Items[index]
@@ -423,9 +453,11 @@ func finishAppliedArchive(ctx context.Context, store *model.Store, databasePath,
 }
 
 type cleanupVerificationSummary struct {
-	Archives      int
-	RestoreImages int
-	ChapterRows   int
+	Archives        int
+	RestoreImages   int
+	ChapterRows     int
+	BlockedArchives int
+	BlockedEntries  int
 }
 
 func verifyCleanupResults(ctx context.Context, store *model.Store, root, planPath string) (cleanupVerificationSummary, error) {
@@ -442,8 +474,16 @@ func verifyCleanupResults(ctx context.Context, store *model.Store, root, planPat
 	if err != nil || planRoot != rootPath {
 		return summary, errors.New("cleanup plan root does not match the requested download root")
 	}
-	if plan.CompletedAt.IsZero() || len(plan.Items) == 0 {
+	if plan.CompletedAt.IsZero() || (len(plan.Items) == 0 && len(plan.BlockedItems) == 0) {
 		return summary, errors.New("cleanup plan is incomplete or empty")
+	}
+	ads, _, err := loadConfirmedAds(ctx, store, rootPath)
+	if err != nil {
+		return summary, fmt.Errorf("load confirmed ad signatures for verification: %w", err)
+	}
+	adsByHash := make(map[string]model.AdImageSignature, len(ads))
+	for _, ad := range ads {
+		adsByHash[ad.SHA256] = ad
 	}
 
 	manifestPath := filepath.Join(rootPath, "_ads", "restore-manifest.json")
@@ -537,6 +577,13 @@ func verifyCleanupResults(ctx context.Context, store *model.Store, root, planPat
 			}
 		}
 		summary.Archives++
+	}
+	for itemIndex, item := range plan.BlockedItems {
+		if err := validateBlockedArchive(rootPath, item, adsByHash); err != nil {
+			return summary, fmt.Errorf("blocked archive %d/%d %s: %w", itemIndex+1, len(plan.BlockedItems), item.ArchivePath, err)
+		}
+		summary.BlockedArchives++
+		summary.BlockedEntries += len(item.Matches)
 	}
 	if summary.RestoreImages != countPlanEntries(plan) {
 		return summary, fmt.Errorf("verified %d of %d preserved ad images", summary.RestoreImages, countPlanEntries(plan))
@@ -690,6 +737,60 @@ func validateArchivePlanItem(root string, item archivePlanItem, adsByHash map[st
 	}
 	if pages != item.BeforePageCount || pages-len(item.Matches) != item.AfterPageCount || item.AfterPageCount < 1 {
 		return fmt.Errorf("page count changed or removal would leave no pages: before=%d current=%d removed=%d after=%d", item.BeforePageCount, pages, len(item.Matches), item.AfterPageCount)
+	}
+	return nil
+}
+
+func validateBlockedArchive(root string, item blockedArchiveItem, adsByHash map[string]model.AdImageSignature) error {
+	if item.Reason != blockedNoPagesReason || item.BeforePageCount < 1 || len(item.Matches) != item.BeforePageCount {
+		return errors.New("blocked item does not describe an archive containing only confirmed ad pages")
+	}
+	archivePath, info, err := safeArchivePath(root, item.ArchivePath)
+	if err != nil {
+		return err
+	}
+	if archivePath != item.ArchivePath || info.Size() != item.ArchiveBytes || info.ModTime().UnixNano() != item.ArchiveModTimeNS {
+		return errors.New("blocked archive path, size, or modification time changed after planning")
+	}
+	hash, err := fileSHA256(archivePath)
+	if err != nil {
+		return fmt.Errorf("hash blocked archive: %w", err)
+	}
+	if hash != item.ArchiveSHA256 {
+		return errors.New("blocked archive hash changed after planning")
+	}
+	pages, err := domain.CountCBZPages(archivePath)
+	if err != nil {
+		return fmt.Errorf("count blocked archive pages: %w", err)
+	}
+	if pages != item.BeforePageCount || pages-len(item.Matches) >= 1 {
+		return fmt.Errorf("blocked archive now has %d pages and %d confirmed ad entries; it no longer matches the all-ad-only review", pages, len(item.Matches))
+	}
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return fmt.Errorf("open blocked archive: %w", err)
+	}
+	defer archive.Close()
+	seen := make(map[int]struct{}, len(item.Matches))
+	for _, match := range item.Matches {
+		if match.Index < 0 || match.Index >= len(archive.File) {
+			return fmt.Errorf("blocked ad entry index %d is outside the archive", match.Index)
+		}
+		if _, duplicate := seen[match.Index]; duplicate {
+			return fmt.Errorf("blocked ad entry index %d is duplicated", match.Index)
+		}
+		seen[match.Index] = struct{}{}
+		entry := archive.File[match.Index]
+		if entry.Name != match.Name || entry.CRC32 != match.CRC32 || int64(entry.UncompressedSize64) != match.Size {
+			return fmt.Errorf("blocked ad entry %d metadata changed after planning", match.Index)
+		}
+		ad, ok := adsByHash[match.SHA256]
+		if !ok || ad.CopyPath != match.CopyPath || ad.ByteSize != match.Size {
+			return fmt.Errorf("blocked ad entry %d does not map to a current confirmed-ad signature", match.Index)
+		}
+		if err := verifyPlannedAdEntry(root, entry, match); err != nil {
+			return fmt.Errorf("verify blocked ad entry %d: %w", match.Index, err)
+		}
 	}
 	return nil
 }
@@ -1079,6 +1180,14 @@ func writeCleanupPlan(path string, plan cleanupPlan) error {
 func countPlanEntries(plan cleanupPlan) int {
 	count := 0
 	for _, item := range plan.Items {
+		count += len(item.Matches)
+	}
+	return count
+}
+
+func countBlockedEntries(plan cleanupPlan) int {
+	count := 0
+	for _, item := range plan.BlockedItems {
 		count += len(item.Matches)
 	}
 	return count
