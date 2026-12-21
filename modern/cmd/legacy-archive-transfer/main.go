@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -73,6 +74,7 @@ func main() {
 	plan := flag.String("plan", "", "new durable SQLite transfer plan path")
 	applyPlan := flag.Bool("apply-plan", false, "apply the exact ready items recorded in an existing transfer plan")
 	reportPlan := flag.Bool("report-plan", false, "read-only report of a saved transfer plan and apply failures")
+	compareConflicts := flag.Bool("compare-conflicts", false, "read-only compare image page sequences for existing-target conflicts")
 	limit := flag.Int("limit", 0, "maximum ready plan items to apply in this run; zero applies all resumable items")
 	flag.Parse()
 
@@ -92,6 +94,18 @@ func main() {
 	}
 	if *reportPlan {
 		result, err := reportTransferPlan(context.Background(), *plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *compareConflicts {
+		result, err := compareBlockedPageConflicts(context.Background(), *plan)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -397,6 +411,37 @@ type transferPlanReport struct {
 	FailureSamples    []transferApplyFailure `json:"failureSamples"`
 }
 
+type transferConflictPageReport struct {
+	Plan              string                     `json:"plan"`
+	Database          string                     `json:"database"`
+	Compared          int                        `json:"compared"`
+	SamePageSequence  int                        `json:"samePageSequence"`
+	SafeDuplicateCopy int                        `json:"safeDuplicateCopy"`
+	Items             []transferConflictPageItem `json:"items"`
+}
+
+type transferConflictPageItem struct {
+	SourcePath               string `json:"sourcePath"`
+	TargetPath               string `json:"targetPath"`
+	Connector                string `json:"connector"`
+	MangaID                  string `json:"mangaId"`
+	ChapterID                string `json:"chapterId"`
+	Title                    string `json:"title"`
+	TitleKey                 string `json:"titleKey"`
+	SourcePageCount          int    `json:"sourcePageCount"`
+	TargetPageCount          int    `json:"targetPageCount"`
+	SourceArchiveSHA256      string `json:"sourceArchiveSha256,omitempty"`
+	SourcePageSequenceSHA256 string `json:"sourcePageSequenceSha256,omitempty"`
+	TargetPageSequenceSHA256 string `json:"targetPageSequenceSha256,omitempty"`
+	SourceStatMatchesPlan    bool   `json:"sourceStatMatchesPlan"`
+	SourceHashMatchesPlan    bool   `json:"sourceHashMatchesPlan"`
+	TargetDownloadPath       string `json:"targetDownloadPath,omitempty"`
+	TargetRecordedPageCount  int    `json:"targetRecordedPageCount"`
+	SamePageSequence         bool   `json:"samePageSequence"`
+	SafeDuplicateCopy        bool   `json:"safeDuplicateCopy"`
+	Reason                   string `json:"reason"`
+}
+
 // Live library writes can hold SQLite's lock across a short download update.
 // Retry for up to 3.3 seconds before leaving the source archive untouched.
 const transferSQLiteBusyAttempts = 12
@@ -499,6 +544,149 @@ func reportTransferPlan(ctx context.Context, planPath string) (transferPlanRepor
 		return transferPlanReport{}, err
 	}
 	return report, nil
+}
+
+func compareBlockedPageConflicts(ctx context.Context, planPath string) (transferConflictPageReport, error) {
+	if strings.TrimSpace(planPath) == "" {
+		return transferConflictPageReport{}, errors.New("transfer plan path is required")
+	}
+	planPath, err := filepath.Abs(planPath)
+	if err != nil {
+		return transferConflictPageReport{}, fmt.Errorf("resolve transfer plan path: %w", err)
+	}
+	planDB, err := openReadOnly(planPath)
+	if err != nil {
+		return transferConflictPageReport{}, fmt.Errorf("open transfer plan read-only: %w", err)
+	}
+	defer planDB.Close()
+	var version int
+	if err := planDB.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return transferConflictPageReport{}, fmt.Errorf("read transfer plan schema version: %w", err)
+	}
+	if version != 5 {
+		return transferConflictPageReport{}, fmt.Errorf("transfer plan schema version is %d; conflict comparison requires version 5", version)
+	}
+	report := transferConflictPageReport{Plan: planPath}
+	var sourceRoot, targetRoot string
+	if err := planDB.QueryRowContext(ctx, `SELECT database_path,source_root,target_root FROM plan_meta WHERE id=1`).Scan(&report.Database, &sourceRoot, &targetRoot); err != nil {
+		return transferConflictPageReport{}, fmt.Errorf("read transfer plan roots: %w", err)
+	}
+	for label, path := range map[string]*string{"database": &report.Database, "source root": &sourceRoot, "target root": &targetRoot} {
+		*path, err = filepath.Abs(*path)
+		if err != nil {
+			return transferConflictPageReport{}, fmt.Errorf("resolve %s path: %w", label, err)
+		}
+	}
+	library, err := openReadOnly(report.Database)
+	if err != nil {
+		return transferConflictPageReport{}, fmt.Errorf("open library read-only: %w", err)
+	}
+	defer library.Close()
+	rows, err := planDB.QueryContext(ctx, `SELECT source_path,target_path,connector,manga_id,chapter_id,title,title_key,size_bytes,modified_ns,page_count,content_hash FROM transfer_items WHERE status='ready' AND apply_status='blocked' AND apply_error='canonical target already exists with different contents; legacy source preserved' ORDER BY source_path`)
+	if err != nil {
+		return transferConflictPageReport{}, fmt.Errorf("read existing-target conflicts: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item transferConflictPageItem
+		var sizeBytes, modifiedNS int64
+		var plannedPages int
+		var plannedSourceHash string
+		if err := rows.Scan(&item.SourcePath, &item.TargetPath, &item.Connector, &item.MangaID, &item.ChapterID, &item.Title, &item.TitleKey, &sizeBytes, &modifiedNS, &plannedPages, &plannedSourceHash); err != nil {
+			return report, fmt.Errorf("scan existing-target conflict: %w", err)
+		}
+		report.Compared++
+		if !pathWithinRoot(item.SourcePath, sourceRoot) || !pathWithinRoot(item.TargetPath, targetRoot) {
+			item.Reason = "source or target path escapes its reviewed root; preserve source"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		sourceInfo, sourceErr := os.Lstat(item.SourcePath)
+		targetInfo, targetErr := os.Lstat(item.TargetPath)
+		item.SourceStatMatchesPlan = sourceErr == nil && sourceInfo.Mode().IsRegular() && sourceInfo.Mode()&os.ModeSymlink == 0 && sourceInfo.Size() == sizeBytes && sourceInfo.ModTime().UnixNano() == modifiedNS
+		if sourceErr == nil && item.SourceStatMatchesPlan {
+			item.SourceArchiveSHA256, sourceErr = hashArchive(item.SourcePath)
+			item.SourceHashMatchesPlan = sourceErr == nil && plannedSourceHash != "" && item.SourceArchiveSHA256 == plannedSourceHash
+		}
+		if sourceErr == nil && item.SourceStatMatchesPlan && item.SourceHashMatchesPlan {
+			item.SourcePageSequenceSHA256, item.SourcePageCount, sourceErr = archivePageSequenceDigest(item.SourcePath)
+		}
+		if targetErr == nil && targetInfo.Mode().IsRegular() && targetInfo.Mode()&os.ModeSymlink == 0 {
+			item.TargetPageSequenceSHA256, item.TargetPageCount, targetErr = archivePageSequenceDigest(item.TargetPath)
+		} else if targetErr == nil {
+			targetErr = errors.New("target is not a regular file")
+		}
+		item.SamePageSequence = sourceErr == nil && targetErr == nil && item.SourcePageCount > 0 && item.SourcePageCount == item.TargetPageCount && item.SourcePageCount == plannedPages && item.SourcePageSequenceSHA256 == item.TargetPageSequenceSHA256
+		var recordedPath string
+		dbErr := library.QueryRowContext(ctx, `SELECT download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, item.TitleKey).Scan(&recordedPath, &item.TargetRecordedPageCount)
+		if dbErr == nil {
+			item.TargetDownloadPath = recordedPath
+		}
+		item.SafeDuplicateCopy = item.SourceStatMatchesPlan && item.SourceHashMatchesPlan && item.SamePageSequence && dbErr == nil && filepath.Clean(recordedPath) == filepath.Clean(item.TargetPath) && item.TargetRecordedPageCount == item.TargetPageCount
+		switch {
+		case sourceErr != nil:
+			item.Reason = "legacy source unavailable or unreadable; preserve source"
+		case targetErr != nil:
+			item.Reason = "canonical target unavailable or unreadable; preserve source"
+		case !item.SourceStatMatchesPlan:
+			item.Reason = "legacy source changed since plan creation; preserve source"
+		case !item.SourceHashMatchesPlan:
+			item.Reason = "legacy source archive hash differs from the plan; preserve source"
+		case !item.SamePageSequence:
+			item.Reason = "reader page count or ordered page bytes differ; preserve source"
+		case dbErr != nil:
+			item.Reason = "exact downloaded-chapter database row is missing; preserve source"
+		case filepath.Clean(recordedPath) != filepath.Clean(item.TargetPath):
+			item.Reason = "database row points to another archive path; preserve source"
+		case item.TargetRecordedPageCount != item.TargetPageCount:
+			item.Reason = "database page count differs from canonical target; preserve source"
+		default:
+			item.Reason = "reader pages match and the database points to the canonical target; safe duplicate copy"
+		}
+		if item.SamePageSequence {
+			report.SamePageSequence++
+		}
+		if item.SafeDuplicateCopy {
+			report.SafeDuplicateCopy++
+		}
+		report.Items = append(report.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return report, fmt.Errorf("read existing-target conflicts: %w", err)
+	}
+	return report, nil
+}
+
+func archivePageSequenceDigest(path string) (string, int, error) {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer archive.Close()
+	sequenceHash := sha256.New()
+	pageCount := 0
+	for _, entry := range archive.File {
+		if !domain.IsImageArchiveEntry(entry) {
+			continue
+		}
+		reader, err := entry.Open()
+		if err != nil {
+			return "", pageCount, fmt.Errorf("open image entry %q: %w", entry.Name, err)
+		}
+		pageHash := sha256.New()
+		pageBytes, copyErr := io.Copy(pageHash, reader)
+		closeErr := reader.Close()
+		if copyErr != nil {
+			return "", pageCount, fmt.Errorf("read image entry %q: %w", entry.Name, copyErr)
+		}
+		if closeErr != nil {
+			return "", pageCount, fmt.Errorf("close image entry %q: %w", entry.Name, closeErr)
+		}
+		_, _ = fmt.Fprintf(sequenceHash, "%d:", pageBytes)
+		_, _ = sequenceHash.Write(pageHash.Sum(nil))
+		pageCount++
+	}
+	return hex.EncodeToString(sequenceHash.Sum(nil)), pageCount, nil
 }
 
 func applyTransferPlan(ctx context.Context, databasePath, planPath, targetRoot string, limit int) (transferApplySummary, error) {

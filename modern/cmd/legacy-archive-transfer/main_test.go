@@ -19,6 +19,143 @@ type sqliteBusyTestError int
 func (err sqliteBusyTestError) Error() string { return "test SQLite error" }
 func (err sqliteBusyTestError) Code() int     { return int(err) }
 
+func TestArchivePageSequenceDigestUsesReaderOrderAndBytes(t *testing.T) {
+	base := t.TempDir()
+	pageA := []byte("same image bytes A")
+	pageB := []byte("same image bytes B")
+	first := filepath.Join(base, "first.cbz")
+	second := filepath.Join(base, "second.cbz")
+	swapped := filepath.Join(base, "swapped.cbz")
+	changed := filepath.Join(base, "changed.cbz")
+	writeTestPageArchive(t, first, []testArchivePage{{name: "001.jpg", data: pageA}, {name: "002.jpg", data: pageB}})
+	writeTestPageArchive(t, second, []testArchivePage{{name: "cover.webp", data: pageA}, {name: "page.png", data: pageB}})
+	writeTestPageArchive(t, swapped, []testArchivePage{{name: "page1.jpg", data: pageB}, {name: "page2.jpg", data: pageA}})
+	writeTestPageArchive(t, changed, []testArchivePage{{name: "page1.jpg", data: pageA}, {name: "page2.jpg", data: []byte("changed image bytes")}})
+
+	firstDigest, firstCount, err := archivePageSequenceDigest(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondDigest, secondCount, err := archivePageSequenceDigest(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstCount != 2 || secondCount != 2 || firstDigest != secondDigest {
+		t.Fatalf("same reader pages = (%d, %s), (%d, %s); want two equal page sequences", firstCount, firstDigest, secondCount, secondDigest)
+	}
+
+	for _, path := range []string{swapped, changed} {
+		digest, count, err := archivePageSequenceDigest(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count != 2 || digest == firstDigest {
+			t.Fatalf("different reader pages in %s = (%d, %s); want two pages with a different sequence digest", path, count, digest)
+		}
+	}
+}
+
+func TestCompareBlockedPageConflictsRequiresExactDatabaseTarget(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	sourceRoot := filepath.Join(base, "legacy")
+	targetRoot := filepath.Join(base, "canonical")
+	sourcePath := filepath.Join(sourceRoot, "Series", "Chapter 1.cbz")
+	targetPath := filepath.Join(targetRoot, "Series", "fixture", "en", "Chapter 1.cbz")
+	writeTestPageArchive(t, sourcePath, []testArchivePage{{name: "001.jpg", data: []byte("page one")}, {name: "002.jpg", data: []byte("page two")}})
+	writeTestPageArchive(t, targetPath, []testArchivePage{{name: "cover.webp", data: []byte("page one")}, {name: "page.png", data: []byte("page two")}})
+	info, err := os.Stat(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	titleKey := domain.ChapterTitleKey("Chapter 1", "en")
+	databasePath := filepath.Join(base, "library.sqlite")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{{Connector: "fixture", ConnectorName: "Fixture", MangaID: "series-1", Title: "Series"}}); err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, "fixture", "series-1", "chapter-1", "Chapter 1", "en", "available", "", ""); err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	if err := store.ImportExistingArchive(ctx, model.ExistingChapter{Connector: "fixture", MangaID: "series-1", TitleKey: titleKey, Title: "Chapter 1", Path: targetPath, PageCount: 2}, "chapter-1", "en"); err != nil {
+		_ = store.Close()
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	planPath := filepath.Join(base, "transfer-plan.sqlite")
+	item := transferItem{sourcePath: sourcePath, targetPath: targetPath, connector: "fixture", mangaID: "series-1", chapterID: "chapter-1", title: "Series", titleKey: titleKey, chapterTitle: "Chapter 1", language: "en", status: "ready", sizeBytes: info.Size(), modifiedNS: info.ModTime().UnixNano(), pageCount: 2}
+	summary := planSummary{Database: databasePath, AuditManifest: filepath.Join(base, "audit.sqlite"), SourceRoot: sourceRoot, TargetRoot: targetRoot, Plan: planPath, Archives: 1, Ready: 1, ReadyBytes: info.Size(), StatusCounts: map[string]int{"ready": 1}}
+	if err := writePlan(ctx, planPath, summary, []transferItem{item}); err != nil {
+		t.Fatal(err)
+	}
+	sourceHash, err := hashArchive(sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planDB, err := sql.Open("sqlite", planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := updateTransferApplyState(ctx, planDB, sourcePath, "blocked", "canonical target already exists with different contents; legacy source preserved", sourceHash, "", false); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	if err := planDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := compareBlockedPageConflicts(ctx, planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Compared != 1 || report.SamePageSequence != 1 || report.SafeDuplicateCopy != 1 || len(report.Items) != 1 || !report.Items[0].SourceHashMatchesPlan || !report.Items[0].SafeDuplicateCopy {
+		t.Fatalf("conflict report = %+v; want one exact page duplicate whose database row points to the canonical target", report)
+	}
+}
+
+type testArchivePage struct {
+	name string
+	data []byte
+}
+
+func writeTestPageArchive(t *testing.T, path string, pages []testArchivePage) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(file)
+	for _, page := range pages {
+		entry, err := archive.Create(page.name)
+		if err != nil {
+			_ = file.Close()
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(page.data); err != nil {
+			_ = file.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		_ = file.Close()
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRetrySQLiteBusyRetriesTransientLock(t *testing.T) {
 	attempts := 0
 	err := retrySQLiteBusy(context.Background(), func() error {
