@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -211,6 +212,98 @@ func TestMangaChapterRouteCanReturnCachedChaptersWithoutWaitingForSource(t *test
 	}
 	if len(result.Chapters) != 1 || result.Chapters[0].ID != "chapter-1" || result.Chapters[0].Downloadable {
 		t.Fatalf("cached chapters = %+v; want the stored row, temporarily not downloadable", result.Chapters)
+	}
+}
+
+func TestMangaChapterRouteDeduplicatesSameTitleKeyAndKeepsQueueAndReadState(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{Connector: "mangadot", ConnectorName: "MangaDot", MangaID: "https://mangadot.net/manga/73446", Title: "Fixture Manga"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	chapterOneKey := domain.ChapterTitleKey("Chapter 1", "en")
+	archivePath := filepath.Join(root, "Chapter 1.cbz")
+	if err := os.WriteFile(archivePath, []byte("fixture archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: chapterOneKey, Title: "Chapter 1", Path: archivePath, PageCount: 75,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetChapterReadState(ctx, bookmark.Connector, bookmark.MangaID, "chapter-1-old", chapterOneKey, "Chapter 1", true); err != nil {
+		t.Fatal(err)
+	}
+	chapterTwoKey := domain.ChapterTitleKey("Chapter 2", "en")
+	if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, "chapter-2-new", "Chapter 2", "en", "queued", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, bookmark.Connector, bookmark.MangaID, []model.CachedChapter{
+		{ID: "chapter-1-old", Title: "Chapter 1", Language: "en"},
+		{ID: "chapter-1-new", Title: "Chapter 1", Language: "en"},
+		{ID: "chapter-2-old", Title: "Chapter 2", Language: "en"},
+		{ID: "chapter-2-new", Title: "Chapter 2", Language: "en"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := domain.NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	app := New(store, domain.NewLibrary(store, ""), scanner, t.TempDir(), filepath.Join(root, "library.sqlite"), filepath.Join(root, "downloads")).App()
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/manga/chapters?connector=mangadot&mangaId="+url.QueryEscape(bookmark.MangaID)+"&cached=1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("cached chapter list status = %d", response.StatusCode)
+	}
+	defer response.Body.Close()
+	var result struct {
+		Total           int `json:"total"`
+		DownloadedCount int `json:"downloadedCount"`
+		DownloadedPages int `json:"downloadedPageCount"`
+		Chapters        []struct {
+			ID         string `json:"id"`
+			TitleKey   string `json:"titleKey"`
+			Downloaded bool   `json:"downloaded"`
+			Read       bool   `json:"read"`
+			PageCount  int    `json:"pageCount"`
+			QueueState string `json:"queueState"`
+		} `json:"chapters"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 2 || result.DownloadedCount != 1 || len(result.Chapters) != 2 || result.DownloadedPages != 75 {
+		t.Fatalf("chapter totals = %d total, %d downloaded, %d pages, rows=%+v; want two unique chapters and 75 pages", result.Total, result.DownloadedCount, result.DownloadedPages, result.Chapters)
+	}
+	byKey := make(map[string]struct {
+		ID         string
+		Downloaded bool
+		Read       bool
+		PageCount  int
+		QueueState string
+	}, len(result.Chapters))
+	for _, chapter := range result.Chapters {
+		byKey[chapter.TitleKey] = struct {
+			ID         string
+			Downloaded bool
+			Read       bool
+			PageCount  int
+			QueueState string
+		}{chapter.ID, chapter.Downloaded, chapter.Read, chapter.PageCount, chapter.QueueState}
+	}
+	chapterOne := byKey[chapterOneKey]
+	if chapterOne.ID == "" || !chapterOne.Downloaded || !chapterOne.Read || chapterOne.PageCount != 75 {
+		t.Fatalf("chapter 1 = %+v; want one downloaded/read row with saved page count", chapterOne)
+	}
+	chapterTwo := byKey[chapterTwoKey]
+	if chapterTwo.ID != "chapter-2-new" || chapterTwo.QueueState != "queued" {
+		t.Fatalf("chapter 2 = %+v; want queued source ID retained", chapterTwo)
 	}
 }
 

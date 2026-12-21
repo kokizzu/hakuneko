@@ -88,6 +88,7 @@ func TestMangaDotListsCompleteEnglishChapterAPI(t *testing.T) {
 			_, _ = fmt.Fprint(w, `[
 				{"id":18,"chapter_number":18,"chapter_title":"Chapter 18","language":"en","page_count":22},
 				{"id":19,"chapter_number":19,"chapter_title":"Chapter 19","language":"en","page_count":16},
+				{"id":21,"chapter_number":18,"chapter_title":"Chapter 18","language":"en","page_count":22},
 				{"id":20,"chapter_number":20,"chapter_title":"Chapter 20","language":"ja","page_count":18}
 			]`)
 		default:

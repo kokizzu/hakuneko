@@ -82,6 +82,11 @@
     return `${row.connector}\u0000${row.mangaId}`;
   }
 
+  function bookmarkSources(row) {
+    if (Array.isArray(row.sources) && row.sources.length) return row.sources;
+    return [{ connector: row.connector, connectorName: row.connectorName, mangaId: row.mangaId, sourceTitle: row.title, isPrimary: true }];
+  }
+
   function mangaRatingDetails(row) {
     return [
       row.ratingMatchedTitle,
@@ -807,10 +812,17 @@
                 {:else}<span class="smallMuted" title={mangaRatingDetails(row) || 'No verified community rating'}>—</span>{/if}
               </td>
               <td>
-                <span class="sourcePill">{row.connectorName || row.connector}</span><ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} />
+                <div class="bookmarkSourceList" aria-label="Manga connectors">
+                  {#each bookmarkSources(row) as source (`${source.connector}:${source.mangaId}`)}
+                    <span class="sourcePill" class:alternateSourcePill={!source.isPrimary} title={source.sourceTitle || source.connectorName || source.connector}>
+                      {source.connectorName || source.connector}{#if row.sources?.length > 1}<small>{source.isPrimary ? 'main' : 'alt'}</small>{/if}
+                    </span>
+                  {/each}
+                  <ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} />
+                </div>
                 {#if row.sources?.length > 1}
                   <details class="alternateSourceDetails">
-                    <summary>{row.sources.length} sources</summary>
+                    <summary>Source titles and links</summary>
                     <ul>{#each row.sources as source (`${source.connector}:${source.mangaId}`)}<li><a href={mangaURL(source)}>{source.connectorName || source.connector}{source.isPrimary ? ' · main' : ' · alternate'}</a><small>{source.sourceTitle}</small></li>{/each}</ul>
                   </details>
                 {/if}
@@ -848,7 +860,13 @@
               <a class="mangaLink" href={mangaURL(row)}>{row.title}</a>
               {#if row.tags?.length}<small class="mangaBookmarkTags">Tags: {row.tags.join(', ')}</small>{/if}
               <div class="bookmarkCoverMeta">
-                <span class="sourcePill">{row.connectorName || row.connector}</span>
+                <div class="bookmarkSourceList" aria-label="Manga connectors">
+                  {#each bookmarkSources(row) as source (`${source.connector}:${source.mangaId}`)}
+                    <span class="sourcePill" class:alternateSourcePill={!source.isPrimary} title={source.sourceTitle || source.connectorName || source.connector}>
+                      {source.connectorName || source.connector}{#if row.sources?.length > 1}<small>{source.isPrimary ? 'main' : 'alt'}</small>{/if}
+                    </span>
+                  {/each}
+                </div>
                 <ConnectorHealth connector={row.connector} outcomes={connectorOutcomes} />
                 {#if row.rating !== null && row.rating !== undefined}
                   {#if mangaRatingHref(row)}<a class="mangaRating" href={mangaRatingHref(row)} target="_blank" rel="noreferrer" title={mangaRatingDetails(row)} aria-label={mangaRatingAccessibleLabel(row)}>★ {Number(row.rating).toFixed(2)}</a>
@@ -857,7 +875,7 @@
               </div>
               {#if row.sources?.length > 1}
                 <details class="alternateSourceDetails">
-                  <summary>{row.sources.length} sources · main: {row.connectorName || row.connector}</summary>
+                  <summary>Source titles and links</summary>
                   <ul>{#each row.sources as source (`${source.connector}:${source.mangaId}`)}<li><a href={mangaURL(source)}>{source.connectorName || source.connector}{source.isPrimary ? ' · main' : ' · alternate'}</a><small>{source.sourceTitle}</small></li>{/each}</ul>
                 </details>
               {/if}

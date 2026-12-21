@@ -396,7 +396,7 @@
         <button class="quietButton" disabled>Continue reading</button>
       {/if}
     </div>
-    <p class="subheading">Browse source chapters, download a chapter, or continue reading a local copy.</p>
+    <p class="subheading">Source: <span class="sourcePill">{bookmark?.connectorName || connector}</span> · Browse chapters, download a chapter, or continue reading a local copy.</p>
     <div class="chapterTotals" aria-label="Chapter totals">
       <div class="mangaChapterSummary">
         <span>Downloaded <strong>{chapterCounts.downloaded.toLocaleString()}/{chapterCounts.total.toLocaleString()}</strong> chapters · {#if chapterCounts.pagesReady}<strong>{chapterCounts.pages.toLocaleString()}</strong> pages{:else}page counts pending{/if}</span>

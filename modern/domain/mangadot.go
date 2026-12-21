@@ -105,7 +105,24 @@ func mangaDotAPIChapters(ctx context.Context, client *http.Client, mangaURI *url
 			Language: "en",
 		})
 	}
-	return uniqueChapters(chapters), nil
+	return uniqueMangaDotChapterTitles(chapters), nil
+}
+
+func uniqueMangaDotChapterTitles(items []Chapter) []Chapter {
+	seen := make(map[string]struct{}, len(items))
+	result := make([]Chapter, 0, len(items))
+	for _, item := range items {
+		key := ChapterTitleKey(item.Title, item.Language)
+		if key == "" {
+			key = item.ID + "\x00" + item.Language
+		}
+		if _, duplicate := seen[key]; duplicate {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, item)
+	}
+	return result
 }
 
 func mangaDotChapterNumberText(raw json.RawMessage) string {

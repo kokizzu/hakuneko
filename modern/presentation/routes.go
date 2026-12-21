@@ -606,6 +606,73 @@ type mangaChapterResponse struct {
 	QueueError   string `json:"queueError,omitempty"`
 }
 
+func dedupeMangaChapterResponses(chapters []mangaChapterResponse) []mangaChapterResponse {
+	result := make([]mangaChapterResponse, 0, len(chapters))
+	indexByTitleKey := make(map[string]int, len(chapters))
+	for _, chapter := range chapters {
+		key := strings.TrimSpace(chapter.TitleKey)
+		if key == "" {
+			result = append(result, chapter)
+			continue
+		}
+		index, found := indexByTitleKey[key]
+		if !found {
+			indexByTitleKey[key] = len(result)
+			result = append(result, chapter)
+			continue
+		}
+
+		current := result[index]
+		preferred, other := current, chapter
+		if mangaChapterResponsePriority(chapter) > mangaChapterResponsePriority(current) {
+			preferred, other = chapter, current
+		}
+		preferred.Downloaded = current.Downloaded || chapter.Downloaded
+		preferred.Read = current.Read || chapter.Read
+		preferred.Downloadable = !preferred.Downloaded &&
+			(current.Downloadable || chapter.Downloadable) &&
+			preferred.QueueState != "queued" && preferred.QueueState != "downloading"
+		if preferred.PageCount < other.PageCount {
+			preferred.PageCount = other.PageCount
+		}
+		if preferred.ID == "" {
+			preferred.ID = other.ID
+		}
+		if preferred.Title == "" {
+			preferred.Title = other.Title
+		}
+		if preferred.Language == "" {
+			preferred.Language = other.Language
+		}
+		if preferred.QueueError == "" {
+			preferred.QueueError = other.QueueError
+		}
+		result[index] = preferred
+	}
+	return result
+}
+
+func mangaChapterResponsePriority(chapter mangaChapterResponse) int {
+	priority := 0
+	switch chapter.QueueState {
+	case "downloading":
+		priority = 50
+	case "queued":
+		priority = 40
+	case "error":
+		priority = 30
+	case "skipped":
+		priority = 20
+	}
+	if chapter.ID != "" {
+		priority += 2
+	}
+	if chapter.Downloadable {
+		priority++
+	}
+	return priority
+}
+
 func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 	connector, mangaID := c.Query("connector"), c.Query("mangaId")
 	if connector == "" || mangaID == "" {
@@ -746,6 +813,7 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			chapters = append(chapters, mangaChapterResponse{Title: chapter.Title, TitleKey: chapter.TitleKey, Downloaded: true, Read: readChapterKeys[chapter.TitleKey], PageCount: chapter.PageCount})
 		}
 	}
+	chapters = dedupeMangaChapterResponses(chapters)
 	downloadedCount := 0
 	downloadedPageCount := 0
 	pageCountsReady := true
