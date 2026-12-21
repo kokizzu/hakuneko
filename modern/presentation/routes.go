@@ -673,7 +673,11 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 	}
 	if cacheOnly || sourceErr != nil {
 		for _, chapter := range cached {
-			titleKey := domain.ChapterTitleKey(chapter.Title, chapter.Language)
+			title := chapter.Title
+			if connector == "asurascans" {
+				title = domain.CleanAsuraChapterTitle(title)
+			}
+			titleKey := domain.ChapterTitleKey(title, chapter.Language)
 			if titleKey == "" {
 				continue
 			}
@@ -682,7 +686,7 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 				seen[titleKey] = true
 			}
 			chapters = append(chapters, mangaChapterResponse{
-				ID: chapter.ID, Title: chapter.Title, Language: chapter.Language, TitleKey: titleKey,
+				ID: chapter.ID, Title: title, Language: chapter.Language, TitleKey: titleKey,
 				Downloaded: isDownloaded, Read: readChapterKeys[titleKey], PageCount: downloadedChapter.PageCount, Downloadable: false,
 				QueueState: queueStates[chapter.ID].State, QueueError: queueStates[chapter.ID].Error,
 			})
@@ -693,7 +697,11 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 				continue
 			}
 			language := chapter.Language
-			titleKey := domain.ChapterTitleKey(chapter.Title, language)
+			title := chapter.Title
+			if connector == "asurascans" {
+				title = domain.CleanAsuraChapterTitle(title)
+			}
+			titleKey := domain.ChapterTitleKey(title, language)
 			if titleKey == "" {
 				continue
 			}
@@ -702,7 +710,7 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 				seen[titleKey] = true
 			}
 			chapters = append(chapters, mangaChapterResponse{
-				ID: chapter.ID, Title: chapter.Title, Language: language, TitleKey: titleKey,
+				ID: chapter.ID, Title: title, Language: language, TitleKey: titleKey,
 				Downloaded:   isDownloaded,
 				Read:         readChapterKeys[titleKey],
 				PageCount:    downloadedChapter.PageCount,

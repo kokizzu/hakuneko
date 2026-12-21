@@ -55,7 +55,7 @@ func (l *Library) RekeyDownloadedChapters(ctx context.Context) error {
 		case "mangatown":
 			title = stripMangaTitlePrefixFold(title, mangaTitle)
 		case "asurascans":
-			title = cleanAsuraChapterTitle(title)
+			title = CleanAsuraChapterTitle(title)
 		}
 		language := chapterLanguage(title)
 		if language == "" && connector != "mangadex" {
@@ -159,7 +159,7 @@ func (l *Library) ImportExistingDownloads(ctx context.Context, baseDir string, u
 					if bookmark.Connector == "mangatown" {
 						chapterTitle = stripMangaTitlePrefixFold(chapterTitle, bookmark.Title)
 					} else if bookmark.Connector == "asurascans" {
-						chapterTitle = cleanAsuraChapterTitle(chapterTitle)
+						chapterTitle = CleanAsuraChapterTitle(chapterTitle)
 					}
 					language := chapterLanguage(chapterTitle)
 					if language == "" {

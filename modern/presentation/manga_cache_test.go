@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -97,6 +98,73 @@ func TestMangaChapterRouteFallsBackToSQLiteSourceCache(t *testing.T) {
 	}
 	if result.Chapters[1].ID != "chapter-2" || result.Chapters[1].Downloaded || result.Chapters[1].Downloadable {
 		t.Fatalf("cached available chapter = %+v", result.Chapters[1])
+	}
+}
+
+func TestMangaChapterRouteNormalizesCachedAsuraAgeLabelBeforeMatchingDownload(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	bookmark := model.Bookmark{
+		Connector:     "asurascans",
+		ConnectorName: "Asura Scans",
+		MangaID:       "https://asurascans.com/comics/invincible-mumu-a2cee785",
+		Title:         "Invincible Mumu",
+	}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(root, "Chapter 10.cbz")
+	if err := os.WriteFile(archivePath, []byte("fixture archive"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector,
+		MangaID:   bookmark.MangaID,
+		TitleKey:  domain.ChapterTitleKey("Chapter 10", "en"),
+		Title:     "Chapter 10",
+		Path:      archivePath,
+		PageCount: 32,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	chapterID := bookmark.MangaID + "/chapter/10"
+	if err := store.ReplaceChapterCache(ctx, bookmark.Connector, bookmark.MangaID, []model.CachedChapter{{
+		ID: chapterID, Title: "Chapter 10 last week", Language: "en",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := domain.NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	app := New(store, domain.NewLibrary(store, ""), scanner, t.TempDir(), filepath.Join(root, "library.sqlite"), filepath.Join(root, "downloads")).App()
+	response, err := app.Test(httptest.NewRequest("GET", "/api/manga/chapters?connector=asurascans&mangaId="+url.QueryEscape(bookmark.MangaID)+"&cached=1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.StatusCode != 200 {
+		t.Fatalf("cached Asura chapter list status = %d", response.StatusCode)
+	}
+	defer response.Body.Close()
+	var result struct {
+		Total           int `json:"total"`
+		DownloadedCount int `json:"downloadedCount"`
+		Chapters        []struct {
+			Title      string `json:"title"`
+			Downloaded bool   `json:"downloaded"`
+			PageCount  int    `json:"pageCount"`
+		} `json:"chapters"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 1 || result.DownloadedCount != 1 || len(result.Chapters) != 1 {
+		t.Fatalf("cached Asura chapter totals = %d total, %d downloaded, rows=%+v; want one downloaded chapter without an age-label duplicate", result.Total, result.DownloadedCount, result.Chapters)
+	}
+	if result.Chapters[0].Title != "Chapter 10" || !result.Chapters[0].Downloaded || result.Chapters[0].PageCount != 32 {
+		t.Fatalf("cached Asura chapter = %+v; want downloaded Chapter 10 with 32 pages", result.Chapters[0])
 	}
 }
 

@@ -16,7 +16,8 @@ import (
 
 var asuraRelativeAgeSuffix = regexp.MustCompile(`(?i)\s+(?:(?:\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago)|(?:last\s+(?:week|month|year)))\s*$`)
 
-func cleanAsuraChapterTitle(title string) string {
+// CleanAsuraChapterTitle removes relative-age text that Asura appends to chapter links.
+func CleanAsuraChapterTitle(title string) string {
 	return strings.TrimSpace(asuraRelativeAgeSuffix.ReplaceAllString(title, ""))
 }
 
@@ -66,7 +67,7 @@ func asuraChapters(ctx context.Context, client *http.Client, base string, bookma
 		if err != nil {
 			return
 		}
-		title := cleanAsuraChapterTitle(cleanText(node))
+		title := CleanAsuraChapterTitle(cleanText(node))
 		if title == "" {
 			title = "Chapter " + parts[3]
 		}

@@ -64,8 +64,8 @@ func TestAsuraCleanChapterTitleRemovesRelativeAgeLabels(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := cleanAsuraChapterTitle(test.input); got != test.want {
-				t.Fatalf("cleanAsuraChapterTitle(%q) = %q, want %q", test.input, got, test.want)
+			if got := CleanAsuraChapterTitle(test.input); got != test.want {
+				t.Fatalf("CleanAsuraChapterTitle(%q) = %q, want %q", test.input, got, test.want)
 			}
 		})
 	}
