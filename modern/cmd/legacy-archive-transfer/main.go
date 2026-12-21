@@ -353,6 +353,8 @@ type plannedApplyItem struct {
 	appliedAt   int64
 }
 
+const transferSQLiteBusyAttempts = 4
+
 func applyTransferPlan(ctx context.Context, databasePath, planPath, targetRoot string, limit int) (transferApplySummary, error) {
 	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(planPath) == "" || strings.TrimSpace(targetRoot) == "" {
 		return transferApplySummary{}, errors.New("database, transfer plan, and target root are required to apply a plan")
@@ -597,7 +599,7 @@ func applyOneTransferItem(ctx context.Context, planDB *sql.DB, store *model.Stor
 	}
 
 	archive := model.ExistingChapter{Connector: item.connector, MangaID: item.mangaID, TitleKey: item.titleKey, Title: item.chapterTitle, Path: item.targetPath, PageCount: item.pageCount}
-	if err := store.ImportExistingArchive(ctx, archive, item.chapterID, item.language); err != nil {
+	if err := importExistingArchiveWithRetry(ctx, store, archive, item.chapterID, item.language); err != nil {
 		if errors.Is(err, model.ErrChapterDownloadActive) {
 			return "deferred", contentHash, tempPath, err
 		}
@@ -616,6 +618,39 @@ func applyOneTransferItem(ctx context.Context, planDB *sql.DB, store *model.Stor
 		return "database-recorded", contentHash, tempPath, err
 	}
 	return "applied", contentHash, "", nil
+}
+
+func importExistingArchiveWithRetry(ctx context.Context, store *model.Store, archive model.ExistingChapter, chapterID, language string) error {
+	return retrySQLiteBusy(ctx, func() error {
+		return store.ImportExistingArchive(ctx, archive, chapterID, language)
+	})
+}
+
+func retrySQLiteBusy(ctx context.Context, operation func() error) error {
+	var err error
+	for attempt := 0; attempt < transferSQLiteBusyAttempts; attempt++ {
+		if err = operation(); err == nil || !isSQLiteBusyError(err) || attempt+1 == transferSQLiteBusyAttempts {
+			return err
+		}
+		timer := time.NewTimer(time.Duration(attempt+1) * 50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return err
+}
+
+func isSQLiteBusyError(err error) bool {
+	var coded interface{ Code() int }
+	if errors.As(err, &coded) {
+		return coded.Code()&0xff == 5
+	}
+	return strings.Contains(strings.ToUpper(err.Error()), "SQLITE_BUSY")
 }
 
 func verifyImportedArchive(ctx context.Context, store *model.Store, item plannedApplyItem) error {

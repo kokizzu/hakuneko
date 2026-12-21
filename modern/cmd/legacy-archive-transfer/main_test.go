@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,35 @@ import (
 	"github.com/kokizzu/hakuneko-modern/model"
 	_ "modernc.org/sqlite"
 )
+
+type sqliteBusyTestError int
+
+func (err sqliteBusyTestError) Error() string { return "test SQLite error" }
+func (err sqliteBusyTestError) Code() int     { return int(err) }
+
+func TestRetrySQLiteBusyRetriesTransientLock(t *testing.T) {
+	attempts := 0
+	err := retrySQLiteBusy(context.Background(), func() error {
+		attempts++
+		if attempts < 3 {
+			return sqliteBusyTestError(5)
+		}
+		return nil
+	})
+	if err != nil || attempts != 3 {
+		t.Fatalf("busy retry = err %v after %d attempts; want success after 3 attempts", err, attempts)
+	}
+
+	attempts = 0
+	wantErr := errors.New("non-lock failure")
+	err = retrySQLiteBusy(context.Background(), func() error {
+		attempts++
+		return wantErr
+	})
+	if !errors.Is(err, wantErr) || attempts != 1 {
+		t.Fatalf("non-busy retry = err %v after %d attempts; want original error after 1 attempt", err, attempts)
+	}
+}
 
 func TestNormalizedArchiveExtension(t *testing.T) {
 	tests := []struct {
