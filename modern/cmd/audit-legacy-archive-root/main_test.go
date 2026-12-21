@@ -25,6 +25,8 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "fixture", connectorName: "Manga Here", mangaID: "a", title: "Cafe\u0301: First", canonicalTitle: "Café: First", titleID: "title-a", directoryName: "cafe-first"},
 		{connector: "fixture", connectorName: "Manga Here", mangaID: "b", title: "Duplicate", titleID: "title-b", directoryName: "duplicate"},
 		{connector: "fixture", connectorName: "Manga Here", mangaID: "c", title: "Duplicate", titleID: "title-c", directoryName: "duplicate-2"},
+		{connector: "isekaiscan", connectorName: "Isekaiscan", mangaID: "isekai-title", title: "The Exact Isekai Title", titleID: "title-isekai", directoryName: "the-exact-isekai-title"},
+		{connector: "kisscomic", connectorName: "Kisscomic", mangaID: "comic-title", title: "The Exact Comic Title", titleID: "title-comic", directoryName: "the-exact-comic-title"},
 	})
 
 	status, _, connector, mangaID, titleID, _, directory := resolveArchiveIdentity("Manga-HERE", "Cafe\u0301 First", index)
@@ -42,6 +44,19 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Manga Here", "Not Bookmarked", index); status != "unknown-title" {
 		t.Fatalf("unknown title status = %q; want unknown-title", status)
+	}
+	for _, test := range []struct {
+		connectorFolder string
+		titleFolder     string
+		wantConnector   string
+	}{
+		{connectorFolder: "IsekaiScan.to", titleFolder: "The Exact Isekai Title", wantConnector: "isekaiscan"},
+		{connectorFolder: "ReadComicOnline.li (KissComic)", titleFolder: "The Exact Comic Title", wantConnector: "kisscomic"},
+	} {
+		status, _, connector, _, _, _, _ := resolveArchiveIdentity(test.connectorFolder, test.titleFolder, index)
+		if status != "matched" || connector != test.wantConnector {
+			t.Errorf("legacy connector folder %q = status %q, connector %q; want matched %q", test.connectorFolder, status, connector, test.wantConnector)
+		}
 	}
 }
 
@@ -95,6 +110,24 @@ func TestAuditWritesReadOnlyMatchManifestAndRefusesOverwrite(t *testing.T) {
 	}
 	if len(result.Samples) != 3 || result.Samples[0].Path == "" || result.Samples[0].Status == "" {
 		t.Fatalf("audit mismatch samples = %+v; want visible paths and categories", result.Samples)
+	}
+	report, err := reportManifest(ctx, manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.State != "complete" || report.ArchiveFiles != 4 || report.Unmatched["unknown-connector"] != 1 {
+		t.Fatalf("read-only report = %+v; want the completed four-archive manifest summary", report)
+	}
+	var unknownConnector *folderStatusReport
+	for i := range report.BlockedByFolder {
+		group := &report.BlockedByFolder[i]
+		if group.TopLevel == "Unknown" && group.Status == "unknown-connector" {
+			unknownConnector = group
+			break
+		}
+	}
+	if unknownConnector == nil || unknownConnector.Count != 1 || len(unknownConnector.Samples) != 1 || unknownConnector.Samples[0].Path != filepath.Join("Unknown", "Series", "Ch.1.cbr") {
+		t.Fatalf("unknown connector report = %+v; want count and a relative source path sample", unknownConnector)
 	}
 	manifest, err := sql.Open("sqlite", manifestPath+"?mode=ro")
 	if err != nil {

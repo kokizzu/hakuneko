@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -75,6 +75,10 @@ LEGACY_ARCHIVE_MANIFEST ?= $(HOME)/.local/state/codex/hakuneko-title-storage/leg
 legacy-archive-audit:
 	test -n "$(LEGACY_ARCHIVE_ROOT)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/audit-legacy-archive-root --database "$(LEGACY_ARCHIVE_DATABASE)" --source-root "$(LEGACY_ARCHIVE_ROOT)" --manifest "$(LEGACY_ARCHIVE_MANIFEST)"
+
+LEGACY_ARCHIVE_REPORT_MANIFEST ?= $(HOME)/.local/state/codex/hakuneko-title-storage/legacy-archive-audit-20261222-v2.sqlite
+legacy-archive-audit-report:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/audit-legacy-archive-root --report-manifest "$(LEGACY_ARCHIVE_REPORT_MANIFEST)"
 
 LEGACY_ARCHIVE_CHAPTER_MANIFEST ?= $(HOME)/.local/state/codex/hakuneko-title-storage/legacy-archive-audit-20261222-v2.sqlite
 legacy-archive-chapter-report:

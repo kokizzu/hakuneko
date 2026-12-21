@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -41,6 +42,11 @@ type archiveRecord struct {
 	modifiedNS                             int64
 }
 
+var legacyConnectorFolderAliases = map[string][]string{
+	"isekaiscan": {"IsekaiScan.to"},
+	"kisscomic":  {"ReadComicOnline.li (KissComic)"},
+}
+
 type sample struct {
 	Path   string `json:"path"`
 	Status string `json:"status"`
@@ -61,13 +67,55 @@ type summary struct {
 	ElapsedMS        int64          `json:"elapsedMs"`
 }
 
+type manifestReport struct {
+	Manifest                string               `json:"manifest"`
+	Database                string               `json:"database"`
+	SourceRoot              string               `json:"sourceRoot"`
+	State                   string               `json:"state"`
+	TotalFiles              int                  `json:"totalFiles"`
+	ArchiveFiles            int                  `json:"archiveFiles"`
+	Matched                 int                  `json:"matchedExistingSource"`
+	MatchedWithoutCanonical int                  `json:"matchedWithoutCanonicalTitle"`
+	Unmatched               map[string]int       `json:"unmatchedByReason"`
+	BlockedByFolder         []folderStatusReport `json:"blockedByFolder"`
+}
+
+type folderStatusReport struct {
+	TopLevel string                  `json:"topLevel"`
+	Status   string                  `json:"status"`
+	Count    int                     `json:"count"`
+	Samples  []archiveManifestSample `json:"samples,omitempty"`
+}
+
+type archiveManifestSample struct {
+	Path        string `json:"path"`
+	TitleFolder string `json:"titleFolder"`
+	Extension   string `json:"extension"`
+	Reason      string `json:"reason,omitempty"`
+	Connector   string `json:"connector,omitempty"`
+	Title       string `json:"title,omitempty"`
+}
+
 func main() {
 	database := flag.String("database", "", "read-only HakuNeko SQLite database")
 	root := flag.String("source-root", "", "legacy archive root to inspect")
 	manifest := flag.String("manifest", "", "new durable SQLite match-audit path")
+	reportManifestPath := flag.String("report-manifest", "", "read-only grouped report from an existing audit manifest")
 	flag.Parse()
 
 	started := time.Now()
+	if strings.TrimSpace(*reportManifestPath) != "" {
+		result, err := reportManifest(context.Background(), *reportManifestPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	result, err := audit(context.Background(), *database, *root, *manifest)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -78,6 +126,85 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+func reportManifest(ctx context.Context, manifestPath string) (manifestReport, error) {
+	if strings.TrimSpace(manifestPath) == "" {
+		return manifestReport{}, errors.New("report-manifest is required")
+	}
+	absPath, err := filepath.Abs(manifestPath)
+	if err != nil {
+		return manifestReport{}, fmt.Errorf("resolve audit manifest path: %w", err)
+	}
+	db, err := openReadOnlySQLite(absPath)
+	if err != nil {
+		return manifestReport{}, fmt.Errorf("open audit manifest read-only: %w", err)
+	}
+	defer db.Close()
+
+	result := manifestReport{Manifest: absPath}
+	var unmatchedJSON string
+	if err := db.QueryRowContext(ctx, `SELECT database_path,source_root,state,total_files,archive_files,matched,matched_without_canonical,unmatched_json FROM audit_meta WHERE id=1`).Scan(
+		&result.Database, &result.SourceRoot, &result.State, &result.TotalFiles, &result.ArchiveFiles, &result.Matched, &result.MatchedWithoutCanonical, &unmatchedJSON); err != nil {
+		return manifestReport{}, fmt.Errorf("read audit manifest summary: %w", err)
+	}
+	if result.State != "complete" {
+		return manifestReport{}, fmt.Errorf("audit manifest state is %q, not complete", result.State)
+	}
+	if err := json.Unmarshal([]byte(unmatchedJSON), &result.Unmatched); err != nil {
+		return manifestReport{}, fmt.Errorf("decode audit mismatch counts: %w", err)
+	}
+	if result.Unmatched == nil {
+		result.Unmatched = map[string]int{}
+	}
+
+	rows, err := db.QueryContext(ctx, `SELECT source_path,top_level,title_folder,extension,status,reason,connector,title
+FROM archives WHERE status <> 'matched' OR directory_name = ''
+ORDER BY top_level,status,source_path`)
+	if err != nil {
+		return manifestReport{}, fmt.Errorf("query blocked archive rows: %w", err)
+	}
+	defer rows.Close()
+	groupIndexes := make(map[string]int)
+	for rows.Next() {
+		var path, topLevel, titleFolder, extension, status, reason, connector, title string
+		if err := rows.Scan(&path, &topLevel, &titleFolder, &extension, &status, &reason, &connector, &title); err != nil {
+			return manifestReport{}, fmt.Errorf("read blocked archive row: %w", err)
+		}
+		key := topLevel + "\x00" + status
+		index, found := groupIndexes[key]
+		if !found {
+			index = len(result.BlockedByFolder)
+			groupIndexes[key] = index
+			result.BlockedByFolder = append(result.BlockedByFolder, folderStatusReport{TopLevel: topLevel, Status: status})
+		}
+		group := &result.BlockedByFolder[index]
+		group.Count++
+		if len(group.Samples) < 3 {
+			relativePath, relErr := filepath.Rel(result.SourceRoot, path)
+			if relErr != nil || strings.HasPrefix(relativePath, ".."+string(filepath.Separator)) {
+				relativePath = path
+			}
+			group.Samples = append(group.Samples, archiveManifestSample{
+				Path: relativePath, TitleFolder: titleFolder, Extension: extension,
+				Reason: reason, Connector: connector, Title: title,
+			})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return manifestReport{}, fmt.Errorf("finish blocked archive query: %w", err)
+	}
+	sort.Slice(result.BlockedByFolder, func(i, j int) bool {
+		left, right := result.BlockedByFolder[i], result.BlockedByFolder[j]
+		if left.Count != right.Count {
+			return left.Count > right.Count
+		}
+		if left.TopLevel != right.TopLevel {
+			return left.TopLevel < right.TopLevel
+		}
+		return left.Status < right.Status
+	})
+	return result, nil
 }
 
 func audit(ctx context.Context, databasePath, sourceRoot, manifestPath string) (summary, error) {
@@ -282,7 +409,7 @@ func buildSourceIndex(sources []sourceRecord) sourceIndex {
 	index := sourceIndex{byConnector: map[string]map[string]map[sourceKey]sourceRecord{}}
 	for _, source := range sources {
 		key := sourceKey{connector: source.connector, mangaID: source.mangaID}
-		aliases := []string{source.connector, source.connectorName}
+		aliases := append([]string{source.connector, source.connectorName}, legacyConnectorFolderAliases[strings.ToLower(source.connector)]...)
 		for _, alias := range aliases {
 			connectorKey := folderKey(alias)
 			if connectorKey == "" {
