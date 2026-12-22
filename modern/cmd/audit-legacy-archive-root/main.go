@@ -38,6 +38,11 @@ type legacyConnectorFolderAlias struct {
 	title  string
 }
 
+type legacyTitleFolderAlias struct {
+	mangaID string
+	folder  string
+}
+
 type archiveRecord struct {
 	path, topLevel, titleFolder, extension string
 	status, reason                         string
@@ -56,6 +61,10 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	"mangak":      {{folder: "ReadWebtoons", title: "Miss Mystic"}},
 	"mangakatana": {{folder: "MangaHasu", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend"}},
 	"mangaread":   {{folder: "MangaHasu", title: "A Warrior Exiled by the Hero and His Lover"}},
+}
+
+var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
+	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 }
 
 type sample struct {
@@ -421,10 +430,16 @@ func buildSourceIndex(sources []sourceRecord) sourceIndex {
 	for _, source := range sources {
 		key := sourceKey{connector: source.connector, mangaID: source.mangaID}
 		aliases := append([]string{source.connector, source.connectorName}, legacyConnectorFolderAliases[strings.ToLower(source.connector)]...)
+		titles := []string{source.title, source.canonicalTitle}
 		for _, alias := range legacyScopedConnectorFolderAliases[strings.ToLower(source.connector)] {
 			aliasTitleKey := folderKey(alias.title)
 			if aliasTitleKey != "" && (aliasTitleKey == folderKey(source.title) || aliasTitleKey == folderKey(source.canonicalTitle)) {
 				aliases = append(aliases, alias.folder)
+			}
+		}
+		for _, alias := range legacyScopedTitleFolderAliases[strings.ToLower(source.connector)] {
+			if alias.mangaID == source.mangaID {
+				titles = append(titles, alias.folder)
 			}
 		}
 		for _, alias := range aliases {
@@ -435,7 +450,7 @@ func buildSourceIndex(sources []sourceRecord) sourceIndex {
 			if index.byConnector[connectorKey] == nil {
 				index.byConnector[connectorKey] = map[string]map[sourceKey]sourceRecord{}
 			}
-			for _, title := range []string{source.title, source.canonicalTitle} {
+			for _, title := range titles {
 				titleKey := folderKey(title)
 				if titleKey == "" {
 					continue

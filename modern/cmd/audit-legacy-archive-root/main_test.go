@@ -32,6 +32,8 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "mangaread", connectorName: "MangaRead", mangaID: "warrior-exiled", title: "A Warrior Exiled by the Hero and His Lover", canonicalTitle: "A Warrior Exiled by the Hero and His Lover", titleID: "title-warrior-exiled", directoryName: "a-warrior-exiled-by-the-hero-and-his-lover"},
 		{connector: "mangaread", connectorName: "MangaRead", mangaID: "other-manga-read", title: "Other MangaRead Title", canonicalTitle: "Other MangaRead Title", titleID: "title-other-manga-read", directoryName: "other-mangaread-title"},
 		{connector: "mangakatana", connectorName: "Mangakatana", mangaID: "evil-dragon", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", canonicalTitle: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", titleID: "title-evil-dragon", directoryName: "an-evil-dragon-that-was-sealed-away-for-300-years-became-my-friend"},
+		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta/", title: "Komik Gachiakuta Chapter 1", canonicalTitle: "Komik Gachiakuta Chapter 1", titleID: "title-komikindo-gachiakuta", directoryName: "komik-gachiakuta-chapter-1"},
+		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta-part-2/", title: "Gachiakuta Part 2", canonicalTitle: "Gachiakuta Part 2", titleID: "title-komikindo-gachiakuta-part-2", directoryName: "gachiakuta-part-2"},
 	})
 
 	status, _, connector, mangaID, titleID, _, directory := resolveArchiveIdentity("Manga-HERE", "Cafe\u0301 First", index)
@@ -74,6 +76,14 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaHasu", "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend Part 2", index); status != "unknown-title" {
 		t.Fatalf("title-scoped MangaHasu alias status = %q for unrelated series; want unknown-title", status)
+	}
+	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("KomikIndo", "Gachiakuta", index)
+	if status != "matched" || connector != "komikindo" || mangaID != "/manga/gachiakuta/" || titleID != "title-komikindo-gachiakuta" {
+		t.Fatalf("exact KomikIndo Gachiakuta folder = status %q connector %q mangaID %q titleID %q; want exact KomikIndo source", status, connector, mangaID, titleID)
+	}
+	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("KomikIndo", "Gachiakuta Part 2", index)
+	if status != "matched" || connector != "komikindo" || mangaID != "/manga/gachiakuta-part-2/" || titleID != "title-komikindo-gachiakuta-part-2" {
+		t.Fatalf("KomikIndo sequel folder = status %q connector %q mangaID %q titleID %q; want exact sequel source", status, connector, mangaID, titleID)
 	}
 }
 
