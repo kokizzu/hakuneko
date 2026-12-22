@@ -665,6 +665,47 @@ func dedupeMangaChapterResponses(chapters []mangaChapterResponse) []mangaChapter
 	return result
 }
 
+// MangaDot has returned the same numbered chapter with both "Chapter N" and
+// "Episode N" labels across scans. Treat those labels as aliases only when
+// the exact source and language match. Keep the downloaded title key on the
+// response because reader routes resolve local archives by that key.
+func downloadedMangaChapterForTitle(connector, title, language string, localByKey map[string]model.DownloadedChapter) (model.DownloadedChapter, bool) {
+	key := domain.ChapterTitleKey(title, language)
+	if downloaded, found := localByKey[key]; found {
+		return downloaded, true
+	}
+	if !strings.EqualFold(strings.TrimSpace(connector), "mangadot") {
+		return model.DownloadedChapter{}, false
+	}
+	alias, ok := mangaDotChapterEpisodeAlias(title)
+	if !ok {
+		return model.DownloadedChapter{}, false
+	}
+	downloaded, found := localByKey[domain.ChapterTitleKey(alias, language)]
+	return downloaded, found
+}
+
+func mangaDotChapterEpisodeAlias(title string) (string, bool) {
+	parts := strings.Fields(domain.NormalizeChapterTitle(title))
+	if len(parts) != 2 {
+		return "", false
+	}
+	if parts[1] == "" || parts[1][0] < '0' || parts[1][0] > '9' {
+		return "", false
+	}
+	if _, err := strconv.ParseFloat(parts[1], 64); err != nil {
+		return "", false
+	}
+	switch parts[0] {
+	case "chapter":
+		return "Episode " + parts[1], true
+	case "episode":
+		return "Chapter " + parts[1], true
+	default:
+		return "", false
+	}
+}
+
 func mangaChapterResponsePriority(chapter mangaChapterResponse) int {
 	priority := 0
 	switch chapter.QueueState {
@@ -779,13 +820,14 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			if titleKey == "" {
 				continue
 			}
-			downloadedChapter, isDownloaded := localByKey[titleKey]
+			downloadedChapter, isDownloaded := downloadedMangaChapterForTitle(connector, title, chapter.Language, localByKey)
 			if isDownloaded {
+				titleKey = downloadedChapter.TitleKey
 				seen[titleKey] = true
 			}
 			chapters = append(chapters, mangaChapterResponse{
 				ID: chapter.ID, Title: title, Connector: connector, ConnectorName: bookmark.ConnectorName, MangaID: mangaID, Language: chapter.Language, TitleKey: titleKey,
-				Downloaded: isDownloaded, Read: readChapterKeys[titleKey], PageCount: downloadedChapter.PageCount, Downloadable: false,
+				Downloaded: isDownloaded, Read: readChapterKeys[titleKey] || readChapterKeys[domain.ChapterTitleKey(title, chapter.Language)], PageCount: downloadedChapter.PageCount, Downloadable: false,
 				QueueState: queueStates[chapter.ID].State, QueueError: queueStates[chapter.ID].Error,
 			})
 		}
@@ -803,14 +845,15 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			if titleKey == "" {
 				continue
 			}
-			downloadedChapter, isDownloaded := localByKey[titleKey]
+			downloadedChapter, isDownloaded := downloadedMangaChapterForTitle(connector, title, language, localByKey)
 			if isDownloaded {
+				titleKey = downloadedChapter.TitleKey
 				seen[titleKey] = true
 			}
 			chapters = append(chapters, mangaChapterResponse{
 				ID: chapter.ID, Title: title, Connector: connector, ConnectorName: bookmark.ConnectorName, MangaID: mangaID, Language: language, TitleKey: titleKey,
 				Downloaded:   isDownloaded,
-				Read:         readChapterKeys[titleKey],
+				Read:         readChapterKeys[titleKey] || readChapterKeys[domain.ChapterTitleKey(title, language)],
 				PageCount:    downloadedChapter.PageCount,
 				Downloadable: chapter.ID != "" && (language == "en" || language == "id") && !isDownloaded && queueStates[chapter.ID].State != "queued" && queueStates[chapter.ID].State != "downloading",
 				QueueState:   queueStates[chapter.ID].State, QueueError: queueStates[chapter.ID].Error,
