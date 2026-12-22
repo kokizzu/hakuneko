@@ -66,6 +66,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 		{folder: "MangaFreak", title: "KissxSis"},
 		{folder: "MangaTown", title: "Mushoku Tensei Isekai Ittara Honki Dasu"},
 	},
+	"mangadot": {{folder: "MangaDex", title: "A Saintess That Can't Be Exiled"}},
 	"xcomic": {{folder: "MangaDex", title: "A Day With Rinko-chan"}},
 }
 
