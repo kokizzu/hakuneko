@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-copy-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-copy-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -130,6 +130,35 @@ legacy-archive-transfer-apply:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_TARGET_ROOT)"
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --database "$(LEGACY_ARCHIVE_DATABASE)" --target-root "$(LEGACY_ARCHIVE_TRANSFER_TARGET_ROOT)" --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --apply-plan --limit "$(LEGACY_ARCHIVE_TRANSFER_LIMIT)"
+
+CANONICAL_CHAPTER_DUPLICATE_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
+CANONICAL_CHAPTER_DUPLICATE_ROOT ?= /media/kyz/sshhlashtor/Manga
+CANONICAL_CHAPTER_DUPLICATE_REPORT ?= $(HOME)/.local/state/codex/hakuneko-title-storage/canonical-chapter-duplicates-20261223-v1.json
+canonical-chapter-duplicate-audit:
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_DATABASE)"
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_ROOT)"
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_REPORT)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/canonical-chapter-duplicate-audit --database "$(CANONICAL_CHAPTER_DUPLICATE_DATABASE)" --download-root "$(CANONICAL_CHAPTER_DUPLICATE_ROOT)" --report "$(CANONICAL_CHAPTER_DUPLICATE_REPORT)"
+
+CANONICAL_CHAPTER_DUPLICATE_PLAN ?= $(HOME)/.local/state/codex/hakuneko-title-storage/canonical-chapter-duplicate-cleanup-plan-20261223-v1.json
+canonical-chapter-duplicate-cleanup-plan:
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_DATABASE)"
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_ROOT)"
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_REPORT)"
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_PLAN)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/canonical-chapter-duplicate-audit --database "$(CANONICAL_CHAPTER_DUPLICATE_DATABASE)" --download-root "$(CANONICAL_CHAPTER_DUPLICATE_ROOT)" --plan-from-report "$(CANONICAL_CHAPTER_DUPLICATE_REPORT)" --plan "$(CANONICAL_CHAPTER_DUPLICATE_PLAN)"
+
+canonical-chapter-duplicate-cleanup-apply:
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_DATABASE)"
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_ROOT)"
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_PLAN)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/canonical-chapter-duplicate-audit --database "$(CANONICAL_CHAPTER_DUPLICATE_DATABASE)" --download-root "$(CANONICAL_CHAPTER_DUPLICATE_ROOT)" --plan "$(CANONICAL_CHAPTER_DUPLICATE_PLAN)" --apply-plan
+
+canonical-chapter-duplicate-cleanup-verify:
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_DATABASE)"
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_ROOT)"
+	test -n "$(CANONICAL_CHAPTER_DUPLICATE_PLAN)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/canonical-chapter-duplicate-audit --database "$(CANONICAL_CHAPTER_DUPLICATE_DATABASE)" --download-root "$(CANONICAL_CHAPTER_DUPLICATE_ROOT)" --plan "$(CANONICAL_CHAPTER_DUPLICATE_PLAN)" --verify-plan
 
 ARCHIVE_EXTENSION_ROOT ?= /media/kyz/sshflashtor/Manga
 ARCHIVE_EXTENSION_PLAN ?= $(HOME)/.local/state/codex/hakuneko-title-storage/archive-extension-normalization-20261222.json

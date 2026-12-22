@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-comizy test-cover test-manga-chapter-cache test-existing-download-importer test-sqlite-write-lock test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-bookmark-title-update test-catalog test-source-url-canonicalization test-legacy-archive-audit test-legacy-archive-chapter-report test-legacy-archive-transfer test-normalize-archive-extensions verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-comizy test-cover test-manga-chapter-cache test-existing-download-importer test-sqlite-write-lock test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-bookmark-title-update test-catalog test-source-url-canonicalization test-legacy-archive-audit test-legacy-archive-chapter-report test-legacy-archive-transfer test-normalize-archive-extensions test-canonical-chapter-duplicate-audit verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -96,6 +96,13 @@ test-legacy-archive-chapter-report:
 test-legacy-archive-transfer:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/legacy-archive-transfer
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./model -run '^TestImportExistingArchiveDoesNotReplaceAnActiveDownload$$'
+
+.PHONY: test-canonical-chapter-archive-digest
+test-canonical-chapter-archive-digest:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^TestArchivePageSequenceDigestUsesOrderedImageBytes$$' -count=1
+
+test-canonical-chapter-duplicate-audit:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/canonical-chapter-duplicate-audit
 
 test-normalize-archive-extensions:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/normalize-archive-extensions

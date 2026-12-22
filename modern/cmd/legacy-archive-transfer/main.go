@@ -1,7 +1,6 @@
 package main
 
 import (
-	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -1297,35 +1296,7 @@ func validateTrackedDuplicateSource(sourceRoot string, item trackedCopyItem) (bo
 }
 
 func archivePageSequenceDigest(path string) (string, int, error) {
-	archive, err := zip.OpenReader(path)
-	if err != nil {
-		return "", 0, err
-	}
-	defer archive.Close()
-	sequenceHash := sha256.New()
-	pageCount := 0
-	for _, entry := range archive.File {
-		if !domain.IsImageArchiveEntry(entry) {
-			continue
-		}
-		reader, err := entry.Open()
-		if err != nil {
-			return "", pageCount, fmt.Errorf("open image entry %q: %w", entry.Name, err)
-		}
-		pageHash := sha256.New()
-		pageBytes, copyErr := io.Copy(pageHash, reader)
-		closeErr := reader.Close()
-		if copyErr != nil {
-			return "", pageCount, fmt.Errorf("read image entry %q: %w", entry.Name, copyErr)
-		}
-		if closeErr != nil {
-			return "", pageCount, fmt.Errorf("close image entry %q: %w", entry.Name, closeErr)
-		}
-		_, _ = fmt.Fprintf(sequenceHash, "%d:", pageBytes)
-		_, _ = sequenceHash.Write(pageHash.Sum(nil))
-		pageCount++
-	}
-	return hex.EncodeToString(sequenceHash.Sum(nil)), pageCount, nil
+	return domain.ArchivePageSequenceDigest(path)
 }
 
 func applyReviewedConflictDuplicates(ctx context.Context, planPath, reportPath string) (transferConflictApplySummary, error) {

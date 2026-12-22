@@ -2,6 +2,9 @@ package domain
 
 import (
 	"archive/zip"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -44,6 +47,42 @@ func CountCBZPages(path string) (int, error) {
 		}
 	}
 	return count, nil
+}
+
+// ArchivePageSequenceDigest hashes the ordered image bytes in a CBZ archive.
+// Non-image entries and ZIP metadata are ignored so byte-identical manga pages
+// can be recognized even when they were packed with different archive names or
+// comments. Page order and each page's length are included in the digest.
+func ArchivePageSequenceDigest(path string) (string, int, error) {
+	archive, err := zip.OpenReader(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer archive.Close()
+	sequenceHash := sha256.New()
+	pageCount := 0
+	for _, entry := range archive.File {
+		if !IsImageArchiveEntry(entry) {
+			continue
+		}
+		reader, err := entry.Open()
+		if err != nil {
+			return "", pageCount, fmt.Errorf("open image entry %q: %w", entry.Name, err)
+		}
+		pageHash := sha256.New()
+		pageBytes, copyErr := io.Copy(pageHash, reader)
+		closeErr := reader.Close()
+		if copyErr != nil {
+			return "", pageCount, fmt.Errorf("read image entry %q: %w", entry.Name, copyErr)
+		}
+		if closeErr != nil {
+			return "", pageCount, fmt.Errorf("close image entry %q: %w", entry.Name, closeErr)
+		}
+		_, _ = fmt.Fprintf(sequenceHash, "%d:", pageBytes)
+		_, _ = sequenceHash.Write(pageHash.Sum(nil))
+		pageCount++
+	}
+	return hex.EncodeToString(sequenceHash.Sum(nil)), pageCount, nil
 }
 
 // IsImageArchiveEntry recognizes a chapter image by its filename or the

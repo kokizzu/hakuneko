@@ -258,11 +258,15 @@ try {
             try { return new URL(entry.name).pathname.startsWith('/api/manga/'); } catch { return false; }
           })
           .map((entry) => ({ path: new URL(entry.name).pathname, ms: Math.round(entry.duration) }));
+        const chapterHeaders = [...document.querySelectorAll('.mangaChapterTable thead th')].map((header) => header.textContent.trim());
+        const chapterConnectors = [...document.querySelectorAll('.mangaChapterTable tbody tr td:first-child .sourcePill')].map((cell) => cell.textContent.trim());
         return {
           title: document.querySelector('.mangaHeadingTitle')?.textContent.trim() || '',
           result: document.querySelector('.chapterResultCount')?.textContent.trim() || '',
           view: [...document.querySelectorAll('.coverViewToggle button')].find((button) => button.getAttribute('aria-pressed') === 'true')?.textContent.trim() || '',
           tableRows: document.querySelectorAll('.mangaChapterTable tbody tr').length,
+          chapterHeaders,
+          chapterConnectors,
           coverCards: document.querySelectorAll('.chapterCoverCard').length,
           thumbnails: thumbnails.length,
           coverImages: images.length,
@@ -277,7 +281,11 @@ try {
       })()`);
       assert.equal(chapterView.view.toLowerCase(), requestedMangaView, `chapter page opened in requested ${requestedMangaView} view: ${JSON.stringify(chapterView)}`);
       assert.ok(chapterView.tableRows > 0 || chapterView.coverCards > 0, `chapter view rendered rows or cards: ${JSON.stringify(chapterView)}`);
-      process.stdout.write(`manga first chapter view: ${chapterViewReadyAt - navigationStartedAt}ms; title=${JSON.stringify(chapterView.title)}; ${chapterView.result}; view=${chapterView.view}; rows=${chapterView.tableRows}; cards=${chapterView.coverCards}; thumbnails=${chapterView.thumbnails}; images=${chapterView.loadedVisibleCoverImages}/${chapterView.visibleCoverImages} visible (${chapterView.coverImages} total); chapter API ms=${chapterView.chapterRequestMs.join(',') || 'pending'}; manga API=${chapterView.apiRequests.map((request) => `${request.path}:${request.ms}ms`).join(',') || 'none'}; DOMContentLoaded=${chapterView.domContentLoadedMs}ms; load=${chapterView.loadEventMs}ms; refreshing=${chapterView.refreshing}\n`);
+      if (requestedMangaView === 'table') {
+        assert.equal(chapterView.chapterHeaders[0], 'Connector', `chapter table starts with the connector column: ${JSON.stringify(chapterView.chapterHeaders)}`);
+        assert.equal(chapterView.chapterConnectors.length, chapterView.tableRows, `each chapter row displays its source connector: ${JSON.stringify(chapterView.chapterConnectors)}`);
+      }
+      process.stdout.write(`manga first chapter view: ${chapterViewReadyAt - navigationStartedAt}ms; title=${JSON.stringify(chapterView.title)}; ${chapterView.result}; view=${chapterView.view}; rows=${chapterView.tableRows}; connectors=${chapterView.chapterConnectors.join(',') || 'n/a'}; cards=${chapterView.coverCards}; thumbnails=${chapterView.thumbnails}; images=${chapterView.loadedVisibleCoverImages}/${chapterView.visibleCoverImages} visible (${chapterView.coverImages} total); chapter API ms=${chapterView.chapterRequestMs.join(',') || 'pending'}; manga API=${chapterView.apiRequests.map((request) => `${request.path}:${request.ms}ms`).join(',') || 'none'}; DOMContentLoaded=${chapterView.domContentLoadedMs}ms; load=${chapterView.loadEventMs}ms; refreshing=${chapterView.refreshing}\n`);
     }
     if (page.label === 'bookmarks') {
       const bookmarkLink = await evaluate(`(() => {
