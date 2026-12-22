@@ -65,6 +65,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	"mangahere": {
 		{folder: "MangaFreak", title: "KissxSis"},
 		{folder: "MangaTown", title: "Mushoku Tensei Isekai Ittara Honki Dasu"},
+		{folder: "MangaNT", title: "Shinmai Ossan Bouken sha Saikyou paati ni shinu hodo kitae rarete Muteki ni naru"},
 	},
 	"mangadot": {{folder: "MangaDex", title: "A Saintess That Can't Be Exiled"}},
 	"kissmangain": {{folder: "MangaHere", title: "A Returner's Magic Should Be Special"}},
@@ -80,6 +81,7 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},
 	"mangadex":  {{mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", folder: "Deathbound Duke's Daughter And Seven Noblemen"}},
+	"mangahere": {{mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", folder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)"}},
 }
 
 type sample struct {

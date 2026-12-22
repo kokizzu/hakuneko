@@ -36,6 +36,8 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "xcomic", connectorName: "XComic", mangaID: "https://xcomic.net/source/2vawxm", title: "A Day With Rinko-chan", canonicalTitle: "A Day With Rinko-chan", titleID: "title-rinko", directoryName: "a-day-with-rinko-chan"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "https://www.mangahere.cc/manga/kissxsis/", title: "KissxSis", canonicalTitle: "KissxSis", titleID: "title-kissxsis", directoryName: "kissxsis"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "other-mangahere-title", title: "Other MangaHere Title", canonicalTitle: "Other MangaHere Title", titleID: "title-other-mangahere", directoryName: "other-mangahere-title"},
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", title: "Shinmai Ossan Bouken sha Saikyou paati ni shinu hodo kitae rarete Muteki ni naru", canonicalTitle: "Shinmai Ossan Bouken sha Saikyou paati ni shinu hodo kitae rarete Muteki ni naru", titleID: "title-shinmai-paati", directoryName: "shinmai-ossan-paati"},
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/shinmai_ossan_boukensha_saikyou_party_ni_shinu_hodo_kitaerarete_muteki_ni_naru/", title: "Shinmai Ossan Boukensha Saikyou Party ni Shinu Hodo Kitaerarete Muteki ni Naru", canonicalTitle: "Shinmai Ossan Boukensha Saikyou Party ni Shinu Hodo Kitaerarete Muteki ni Naru", titleID: "title-shinmai-party", directoryName: "shinmai-ossan-party"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "mushoku", title: "Mushoku Tensei Isekai Ittara Honki Dasu", canonicalTitle: "Mushoku Tensei: Isekai Ittara Honki Dasu", titleID: "title-mushoku", directoryName: "mushoku-tensei-isekai-ittara-honki-dasu"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "mushoku-roxy", title: "Mushoku Tensei: Roxy is Serious", canonicalTitle: "Mushoku Tensei: Roxy is Serious", titleID: "title-mushoku-roxy", directoryName: "mushoku-tensei-roxy-is-serious"},
 		{connector: "mangant", connectorName: "MangaNT", mangaID: "/manga/boys-abyss-32356", title: "Shounen no Abyss", canonicalTitle: "Shounen no Abyss", titleID: "title-boys-abyss", directoryName: "shounen-no-abyss"},
@@ -84,11 +86,19 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "MangaHere", titleFolder: "A Returner's Magic Should Be Special", wantConnector: "kissmangain"},
 		{connectorFolder: "MangaNelo", titleFolder: "Deathbound Duke's Daughter And Seven Noblemen", wantConnector: "mangadex"},
 		{connectorFolder: "Manganato", titleFolder: "Deathbound Duke's Daughter And Seven Noblemen", wantConnector: "mangadex"},
+		{connectorFolder: "MangaNT", titleFolder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)", wantConnector: "mangahere"},
 	} {
 		status, _, connector, _, _, _, _ := resolveArchiveIdentity(test.connectorFolder, test.titleFolder, index)
 		if status != "matched" || connector != test.wantConnector {
 			t.Errorf("legacy connector folder %q = status %q, connector %q; want matched %q", test.connectorFolder, status, connector, test.wantConnector)
 		}
+	}
+	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("MangaNT", "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)", index)
+	if status != "matched" || connector != "mangahere" || mangaID != "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/" || titleID != "title-shinmai-paati" {
+		t.Fatalf("exact MangaNT Shinmai folder = status %q connector %q mangaID %q titleID %q; want exact MangaHere source", status, connector, mangaID, titleID)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaNT", "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga) Side Story", index); status != "unknown-title" {
+		t.Fatalf("MangaNT Shinmai side-story folder status = %q; want unknown-title", status)
 	}
 	for _, connectorFolder := range []string{"MangaNelo", "Manganato"} {
 		status, _, connector, mangaID, titleID, _, _ := resolveArchiveIdentity(connectorFolder, "Deathbound Duke's Daughter And Seven Noblemen", index)
