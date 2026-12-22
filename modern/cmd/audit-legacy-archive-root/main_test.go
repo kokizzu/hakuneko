@@ -68,6 +68,25 @@ func TestResolveMangaKakalotFunHonkaiFolderToExactMangaHereBookmark(t *testing.T
 	}
 }
 
+func TestResolveMangaKakalotFunHonkaiMoonShadowFolderToExactMangaHereBookmark(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/honkai_impact_3rd_moon_shadow/", title: "Honkai Impact 3rd Moon Shadow", canonicalTitle: "Honkai Impact 3rd Moon Shadow", titleID: "title-honkai-moon-shadow", directoryName: "honkai-impact-3rd-moon-shadow"},
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/honkai_impact_3rd_anti_entropy_invasion/", title: "Honkai Impact 3rd Anti Entropy Invasion", canonicalTitle: "Honkai Impact 3rd Anti Entropy Invasion", titleID: "title-honkai-anti-entropy", directoryName: "honkai-impact-3rd-anti-entropy-invasion"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("MangaKakalotFun", "Honkai Impact 3 - Moon Shadow", index)
+	if status != "matched" || connector != "mangahere" || mangaID != "/manga/honkai_impact_3rd_moon_shadow/" || titleID != "title-honkai-moon-shadow" || title != "Honkai Impact 3rd Moon Shadow" || directory != "honkai-impact-3rd-moon-shadow" {
+		t.Fatalf("MangaKakalotFun Honkai Impact 3 - Moon Shadow = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact MangaHere Moon Shadow bookmark", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaKakalotFun", "Honkai Impact 3 - Anti-Entropy Invasion", index); status != "matched" {
+		t.Fatalf("MangaKakalotFun Anti-Entropy Invasion status = %q; want exact alias to remain matched independently", status)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaKakalotFun", "Honkai Impact 3 - Valkyries Dining Escapades", index); status != "unknown-title" {
+		t.Fatalf("MangaKakalotFun Valkyries Dining Escapades status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveMangaDexAkame15FolderToExactMangaKatanaBookmark(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "mangakatana", connectorName: "Mangakatana", mangaID: "https://mangakatana.com/manga/akame-ga-kiru-1-5.24681", title: "Akame ga Kiru! 1.5", canonicalTitle: "Akame ga Kiru! 1.5", titleID: "title-akame-15", directoryName: "akame-ga-kiru-1-5"},

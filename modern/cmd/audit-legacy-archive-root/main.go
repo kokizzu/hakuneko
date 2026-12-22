@@ -76,6 +76,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	"mangahere": {
 		{folder: "MangaDex", title: "Houkago Bitch Craft"},
 		{folder: "MangaFreak", title: "KissxSis"},
+		{folder: "MangaKakalotFun", title: "Honkai Impact 3rd Moon Shadow"},
 		{folder: "MangaKakalotFun", title: "Honkai Impact 3rd Anti Entropy Invasion"},
 		{folder: "MangaNelo", title: "Medical Return"},
 		{folder: "MangaTown", title: "Mushoku Tensei Isekai Ittara Honki Dasu"},
@@ -109,6 +110,7 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 	"mangahere": {
 		{mangaID: "/manga/houkago_bitch_craft/", folder: "After School Bitchcraft"},
 		{mangaID: "/manga/honkai_impact_3rd_anti_entropy_invasion/", folder: "Honkai Impact 3 - Anti-Entropy Invasion"},
+		{mangaID: "/manga/honkai_impact_3rd_moon_shadow/", folder: "Honkai Impact 3 - Moon Shadow"},
 		{mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", folder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)"},
 	},
 	"mangakakalotfun": {{mangaID: "astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", folder: "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem!"}},
