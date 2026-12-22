@@ -70,6 +70,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 }
 
 var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
+	"batoto":    {{mangaID: "/series/109915/tada-de-wa-dakaremasen", folder: "Tada de wa Dakaremasen"}},
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},
 }

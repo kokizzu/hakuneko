@@ -39,6 +39,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "mushoku", title: "Mushoku Tensei Isekai Ittara Honki Dasu", canonicalTitle: "Mushoku Tensei: Isekai Ittara Honki Dasu", titleID: "title-mushoku", directoryName: "mushoku-tensei-isekai-ittara-honki-dasu"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "mushoku-roxy", title: "Mushoku Tensei: Roxy is Serious", canonicalTitle: "Mushoku Tensei: Roxy is Serious", titleID: "title-mushoku-roxy", directoryName: "mushoku-tensei-roxy-is-serious"},
 		{connector: "mangant", connectorName: "MangaNT", mangaID: "/manga/boys-abyss-32356", title: "Shounen no Abyss", canonicalTitle: "Shounen no Abyss", titleID: "title-boys-abyss", directoryName: "shounen-no-abyss"},
+		{connector: "batoto", connectorName: "Batoto (by AnyACG)", mangaID: "/series/109915/tada-de-wa-dakaremasen", title: "Komik Tada de wa Dakaremasen", canonicalTitle: "Komik Tada de wa Dakaremasen", titleID: "title-tada-de-wa-dakaremasen", directoryName: "komik-tada-de-wa-dakaremasen"},
 		{connector: "mangakatana", connectorName: "Mangakatana", mangaID: "evil-dragon", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", canonicalTitle: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", titleID: "title-evil-dragon", directoryName: "an-evil-dragon-that-was-sealed-away-for-300-years-became-my-friend"},
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta/", title: "Komik Gachiakuta Chapter 1", canonicalTitle: "Komik Gachiakuta Chapter 1", titleID: "title-komikindo-gachiakuta", directoryName: "komik-gachiakuta-chapter-1"},
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta-part-2/", title: "Gachiakuta Part 2", canonicalTitle: "Gachiakuta Part 2", titleID: "title-komikindo-gachiakuta-part-2", directoryName: "gachiakuta-part-2"},
@@ -75,6 +76,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "MangaFreak", titleFolder: "KissxSis", wantConnector: "mangahere"},
 		{connectorFolder: "MangaTown", titleFolder: "Mushoku Tensei - Isekai Ittara Honki Dasu", wantConnector: "mangahere"},
 		{connectorFolder: "MangaNT", titleFolder: "Boy's Abyss", wantConnector: "mangant"},
+		{connectorFolder: "Batoto (by AnyACG)", titleFolder: "Tada de wa Dakaremasen", wantConnector: "batoto"},
 	} {
 		status, _, connector, _, _, _, _ := resolveArchiveIdentity(test.connectorFolder, test.titleFolder, index)
 		if status != "matched" || connector != test.wantConnector {
@@ -101,6 +103,9 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaNT", "Boy's Abyss: Different Series", index); status != "unknown-title" {
 		t.Fatalf("title-scoped MangaNT alias status = %q for unrelated title; want unknown-title", status)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Batoto (by AnyACG)", "Tada de wa Dakaremasen Side Story", index); status != "unknown-title" {
+		t.Fatalf("title-scoped Batoto alias status = %q for unrelated title; want unknown-title", status)
 	}
 	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("KomikIndo", "Gachiakuta", index)
 	if status != "matched" || connector != "komikindo" || mangaID != "/manga/gachiakuta/" || titleID != "title-komikindo-gachiakuta" {
