@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-comizy test-cover test-manga-chapter-cache test-existing-download-importer test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-catalog test-source-url-canonicalization test-legacy-archive-audit test-legacy-archive-chapter-report test-legacy-archive-transfer test-normalize-archive-extensions verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-comizy test-cover test-manga-chapter-cache test-existing-download-importer test-sqlite-write-lock test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-catalog test-source-url-canonicalization test-legacy-archive-audit test-legacy-archive-chapter-report test-legacy-archive-transfer test-normalize-archive-extensions verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -36,6 +36,9 @@ test-comicextra:
 
 test-existing-download-importer:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model -run '^(TestExistingDownloadsImporterSkipsCanonicalVariantContainer|TestForgetDownloadedChapterMappingRefusesChapterStateReferences|TestQueueMangaChaptersRecoversLegacyTitlePrefixedArchive)$$'
+
+test-sqlite-write-lock:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./model -run '^TestStoreWriteTransactionsAcquireImmediateLock$$'
 
 test-cover:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestCompareChapterTitlesUsesNaturalNumbers|TestFetchMangaCoverImageUsesFirstNaturalChapterWithoutChangingBookmark|TestFetchMangaCoverImageIgnoresStaleCachedChaptersWhenLiveTitleIsMissing|TestFetchMangaCoverImageUsesDownloadedFirstChapterWithoutNetwork|TestFetchMangaCoverImageFallsBackToDownloadedChapterWhenFirstChapterHasNoPages|TestFetchMangaCoverImageSkipsConfirmedAdvertisementPage|TestEncodeCoverJPEGResizesToThumbnailBounds|TestCoverSourceDimensionsAcceptsReportedHighResolutionPage|TestEncodeCoverJPEGCropsVeryTallCoverAtTop|TestEncodeCoverJPEGRejectsNonImageData|TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest|TestDownloadedAdPageInvalidatesCachedMangaCover|TestMangaCoverBackfillUsesLocalArchiveAndPreservesReadProgress|TestMangaCoverBackfillTriesLinkedSourceAfterPrimaryFailure|TestCoverCacheExpiresAndMissingSourcesAreRecognized|TestChapterArchiveFilenameTruncatesLongTitlesWithoutCollisions|TestScannerDownloadsChapterWithLongTitleUsingBoundedFilename)$$'

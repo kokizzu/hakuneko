@@ -16,6 +16,49 @@ func TestDefaultMaxConcurrentDownloadsIsSixteen(t *testing.T) {
 	}
 }
 
+func TestStoreWriteTransactionsAcquireImmediateLock(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "library.sqlite")
+	store, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	other, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = other.Close() })
+	if _, err := other.ExecContext(ctx, "PRAGMA busy_timeout=10"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `CREATE TABLE lock_probe (value INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM lock_probe").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := other.ExecContext(ctx, "INSERT INTO lock_probe(value) VALUES(1)"); err == nil {
+		t.Fatal("another connection committed after the write transaction opened; want the writer lock to be acquired before the read snapshot")
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO lock_probe(value) VALUES(2)"); err != nil {
+		t.Fatalf("write after transaction read: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("commit immediate write transaction: %v", err)
+	}
+}
+
 func TestImportLegacyIsNormalizedAndIdempotent(t *testing.T) {
 	store, err := Open(t.TempDir() + "/library.sqlite")
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -163,7 +164,7 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteDataSourceName(path))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -197,7 +198,7 @@ func OpenExisting(path string) (*Store, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("database file is unavailable: %w", err)
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteDataSourceName(path))
 	if err != nil {
 		return nil, fmt.Errorf("open existing database: %w", err)
 	}
@@ -207,6 +208,26 @@ func OpenExisting(path string) (*Store, error) {
 		return nil, fmt.Errorf("configure existing database: %w", err)
 	}
 	return &Store{db: db, path: path}, nil
+}
+
+func sqliteDataSourceName(path string) string {
+	if path == ":memory:" {
+		path = "file::memory:"
+	}
+	var dsn *url.URL
+	if strings.HasPrefix(path, "file:") {
+		parsed, err := url.Parse(path)
+		if err == nil {
+			dsn = parsed
+		}
+	}
+	if dsn == nil {
+		dsn = &url.URL{Scheme: "file", Path: path}
+	}
+	query := dsn.Query()
+	query.Set("_txlock", "immediate")
+	dsn.RawQuery = query.Encode()
+	return dsn.String()
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -1451,13 +1472,20 @@ ORDER BY c.connector,c.manga_id,c.title COLLATE NOCASE,c.chapter_id`, connector,
 
 func (s *Store) RecordDownloadedChapter(ctx context.Context, item ExistingChapter) error {
 	now := time.Now().UTC().Unix()
-	_, err := s.db.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at,file_size_bytes)
-VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END,downloaded_at=excluded.downloaded_at,file_size_bytes=excluded.file_size_bytes`,
-		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, now, downloadedFileTimestamp(item.Path, now), downloadedFileSize(item.Path))
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return s.syncCanonicalTitleSource(ctx, item.Connector, item.MangaID)
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at,file_size_bytes)
+VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(connector,manga_id,title_key) DO UPDATE SET title=excluded.title,download_path=excluded.download_path,page_count=CASE WHEN excluded.page_count>0 THEN excluded.page_count ELSE downloaded_chapters.page_count END,downloaded_at=excluded.downloaded_at,file_size_bytes=excluded.file_size_bytes`,
+		item.Connector, item.MangaID, item.TitleKey, item.Title, item.Path, item.PageCount, now, downloadedFileTimestamp(item.Path, now), downloadedFileSize(item.Path)); err != nil {
+		return err
+	}
+	if _, _, err := syncCanonicalTitleSourceTx(ctx, tx, item.Connector, item.MangaID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ImportExistingArchive records a verified local archive and marks its exact cached chapter downloaded.
