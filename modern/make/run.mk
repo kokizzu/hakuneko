@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-copy-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -114,6 +114,17 @@ legacy-archive-transfer-conflict-apply:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_CONFLICT_REPORT)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --conflict-report "$(LEGACY_ARCHIVE_TRANSFER_CONFLICT_REPORT)" --apply-reviewed-conflicts
+
+LEGACY_ARCHIVE_TRANSFER_TRACKED_REPORT ?= $(LEGACY_ARCHIVE_TRANSFER_PLAN).tracked-copies.json
+legacy-archive-transfer-tracked-copy-report:
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_REPORT)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --compare-tracked-copies --tracked-copy-report "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_REPORT)"
+
+legacy-archive-transfer-tracked-copy-apply:
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_REPORT)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --apply-reviewed-tracked-duplicates --tracked-copy-report "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_REPORT)"
 
 legacy-archive-transfer-apply:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_TARGET_ROOT)"

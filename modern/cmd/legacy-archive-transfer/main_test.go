@@ -163,6 +163,90 @@ func TestApplyReviewedConflictKeepsSourceWhenDatabaseTargetChangesAfterReview(t 
 	}
 }
 
+func TestCompareTrackedPageCopiesRequiresExactOrderedPageBytes(t *testing.T) {
+	fixture := newTrackedCopyFixture(t, true)
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Compared != 1 || report.SamePageSequence != 0 || report.SafeDuplicateCopy != 0 || len(report.Items) != 1 || report.Items[0].SafeDuplicateCopy {
+		t.Fatalf("tracked-copy report = %+v; want one preserved source with different page bytes", report)
+	}
+}
+
+func TestApplyReviewedTrackedDuplicateRemovesExactCopyAndPreservesReadingProgress(t *testing.T) {
+	fixture := newTrackedCopyFixture(t, false)
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Compared != 1 || report.SamePageSequence != 1 || report.SafeDuplicateCopy != 1 || len(report.Items) != 1 || !report.Items[0].SafeDuplicateCopy {
+		t.Fatalf("tracked-copy report = %+v; want one exact page duplicate whose database row points to the canonical target", report)
+	}
+	reportPath := writeTrackedCopyReport(t, fixture.base, report)
+
+	result, err := applyReviewedTrackedDuplicates(context.Background(), fixture.planPath, reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Selected != 1 || result.Removed != 1 || result.Preserved != 0 || result.Failed != 0 {
+		t.Fatalf("tracked-copy cleanup = %+v; want one exact source removed and no failures", result)
+	}
+	if _, err := os.Lstat(fixture.sourcePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verified duplicate source still exists or has an unexpected stat error: %v", err)
+	}
+	if info, err := os.Lstat(fixture.targetPath); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("canonical archive = %v, err=%v; want preserved regular file", info, err)
+	}
+
+	store, err := model.Open(fixture.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	downloaded, err := store.GetDownloadedChapter(context.Background(), "fixture", "series-1", fixture.titleKey)
+	if err != nil || downloaded.Path != fixture.targetPath || downloaded.PageCount != 2 {
+		t.Fatalf("canonical download after duplicate cleanup = %+v, err=%v", downloaded, err)
+	}
+	progress, found, err := store.GetReadingProgress(context.Background(), "fixture", "series-1")
+	if err != nil || !found || progress.ChapterID != "chapter-1" || progress.Page != 1 {
+		t.Fatalf("reading progress after duplicate cleanup = %+v found=%v err=%v; want unchanged chapter 1 page 1", progress, found, err)
+	}
+}
+
+func newTrackedCopyFixture(t *testing.T, differentPages bool) blockedConflictFixture {
+	t.Helper()
+	fixture := newBlockedConflictFixture(t)
+	if differentPages {
+		writeTestPageArchive(t, fixture.sourcePath, []testArchivePage{{name: "001.jpg", data: []byte("different page one")}, {name: "002.jpg", data: []byte("different page two")}})
+	}
+	planDB, err := sql.Open("sqlite", fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planDB.Exec(`UPDATE transfer_items SET target_path='',status='already-tracked',reason='chapter is already recorded as downloaded',size_bytes=0,modified_ns=0,page_count=0,apply_status='pending',apply_error='',content_hash='' WHERE source_path=?`, fixture.sourcePath); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	if err := planDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return fixture
+}
+
+func writeTrackedCopyReport(t *testing.T, base string, report trackedCopyReport) string {
+	t.Helper()
+	path := filepath.Join(base, "reviewed-tracked-copies.json")
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 type blockedConflictFixture struct {
 	base, planPath, databasePath, sourcePath, targetPath, titleKey string
 }

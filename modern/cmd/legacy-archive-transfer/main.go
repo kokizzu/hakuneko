@@ -80,6 +80,9 @@ func main() {
 	compareConflicts := flag.Bool("compare-conflicts", false, "read-only compare image page sequences for existing-target conflicts")
 	applyConflicts := flag.Bool("apply-reviewed-conflicts", false, "remove only identical duplicate sources listed in a reviewed conflict report")
 	conflictReport := flag.String("conflict-report", "", "saved exact conflict comparison report for reviewed duplicate cleanup")
+	compareTracked := flag.Bool("compare-tracked-copies", false, "read-only compare legacy archives already tracked by the library")
+	applyTracked := flag.Bool("apply-reviewed-tracked-duplicates", false, "remove exact duplicate copies from a reviewed tracked-copy report")
+	trackedCopyReport := flag.String("tracked-copy-report", "", "saved tracked-copy comparison report")
 	excludeSourcePath := flag.String("exclude-source-path", "", "exact source archive to preserve for separate review while building a transfer plan")
 	canonicalTitleID := flag.String("canonical-title-id", "", "include only archive rows assigned to this exact canonical title ID")
 	limit := flag.Int("limit", 0, "maximum ready plan items to apply in this run; zero applies all resumable items")
@@ -137,6 +140,37 @@ func main() {
 	}
 	if *applyConflicts {
 		result, err := applyReviewedConflictDuplicates(context.Background(), *plan, *conflictReport)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		result.ElapsedMS = time.Since(started).Milliseconds()
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *compareTracked {
+		result, err := compareTrackedPageCopies(context.Background(), *plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if strings.TrimSpace(*trackedCopyReport) != "" {
+			if err := writeTrackedCopyReportFile(*trackedCopyReport, result); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *applyTracked {
+		result, err := applyReviewedTrackedDuplicates(context.Background(), *plan, *trackedCopyReport)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -523,6 +557,57 @@ type transferConflictPageReport struct {
 	Items             []transferConflictPageItem `json:"items"`
 }
 
+type trackedCopyReport struct {
+	Plan              string            `json:"plan"`
+	Database          string            `json:"database"`
+	Compared          int               `json:"compared"`
+	SamePageSequence  int               `json:"samePageSequence"`
+	SafeDuplicateCopy int               `json:"safeDuplicateCopy"`
+	Items             []trackedCopyItem `json:"items"`
+}
+
+type trackedCopyItem struct {
+	SourcePath               string `json:"sourcePath"`
+	TargetPath               string `json:"targetPath"`
+	Connector                string `json:"connector"`
+	MangaID                  string `json:"mangaId"`
+	ChapterID                string `json:"chapterId"`
+	Title                    string `json:"title"`
+	TitleKey                 string `json:"titleKey"`
+	SourcePageCount          int    `json:"sourcePageCount"`
+	TargetPageCount          int    `json:"targetPageCount"`
+	SourceArchiveSHA256      string `json:"sourceArchiveSha256,omitempty"`
+	SourcePageSequenceSHA256 string `json:"sourcePageSequenceSha256,omitempty"`
+	TargetPageSequenceSHA256 string `json:"targetPageSequenceSha256,omitempty"`
+	SourceSizeBytes          int64  `json:"sourceSizeBytes"`
+	SourceModifiedNS         int64  `json:"sourceModifiedNs"`
+	TargetDownloadPath       string `json:"targetDownloadPath,omitempty"`
+	TargetRecordedPageCount  int    `json:"targetRecordedPageCount"`
+	SamePageSequence         bool   `json:"samePageSequence"`
+	SafeDuplicateCopy        bool   `json:"safeDuplicateCopy"`
+	Reason                   string `json:"reason"`
+}
+
+type trackedCopyApplyOutcome struct {
+	SourcePath string `json:"sourcePath"`
+	TargetPath string `json:"targetPath"`
+	Status     string `json:"status"`
+	Reason     string `json:"reason"`
+}
+
+type trackedCopyApplySummary struct {
+	Plan          string                    `json:"plan"`
+	Database      string                    `json:"database"`
+	Report        string                    `json:"report"`
+	Selected      int                       `json:"selected"`
+	Removed       int                       `json:"removed"`
+	AlreadyAbsent int                       `json:"alreadyAbsent"`
+	Preserved     int                       `json:"preserved"`
+	Failed        int                       `json:"failed"`
+	ElapsedMS     int64                     `json:"elapsedMs,omitempty"`
+	Items         []trackedCopyApplyOutcome `json:"items"`
+}
+
 type transferConflictPageItem struct {
 	SourcePath               string `json:"sourcePath"`
 	TargetPath               string `json:"targetPath"`
@@ -827,6 +912,388 @@ func compareBlockedPageConflicts(ctx context.Context, planPath string) (transfer
 		return report, fmt.Errorf("read existing-target conflicts: %w", err)
 	}
 	return report, nil
+}
+
+func compareTrackedPageCopies(ctx context.Context, planPath string) (trackedCopyReport, error) {
+	if strings.TrimSpace(planPath) == "" {
+		return trackedCopyReport{}, errors.New("transfer plan path is required")
+	}
+	planPath, err := filepath.Abs(planPath)
+	if err != nil {
+		return trackedCopyReport{}, fmt.Errorf("resolve transfer plan path: %w", err)
+	}
+	planDB, err := openReadOnly(planPath)
+	if err != nil {
+		return trackedCopyReport{}, fmt.Errorf("open transfer plan read-only: %w", err)
+	}
+	defer planDB.Close()
+	var version int
+	if err := planDB.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return trackedCopyReport{}, fmt.Errorf("read transfer plan schema version: %w", err)
+	}
+	if version != 5 {
+		return trackedCopyReport{}, fmt.Errorf("transfer plan schema version is %d; tracked-copy comparison requires version 5", version)
+	}
+	report := trackedCopyReport{Plan: planPath}
+	var sourceRoot, targetRoot string
+	if err := planDB.QueryRowContext(ctx, `SELECT database_path,source_root,target_root FROM plan_meta WHERE id=1`).Scan(&report.Database, &sourceRoot, &targetRoot); err != nil {
+		return trackedCopyReport{}, fmt.Errorf("read transfer plan roots: %w", err)
+	}
+	for label, path := range map[string]*string{"database": &report.Database, "source root": &sourceRoot, "target root": &targetRoot} {
+		*path, err = filepath.Abs(*path)
+		if err != nil {
+			return trackedCopyReport{}, fmt.Errorf("resolve %s path: %w", label, err)
+		}
+	}
+	library, err := openReadOnly(report.Database)
+	if err != nil {
+		return trackedCopyReport{}, fmt.Errorf("open library read-only: %w", err)
+	}
+	defer library.Close()
+	rows, err := planDB.QueryContext(ctx, `SELECT source_path,connector,manga_id,chapter_id,title,title_key FROM transfer_items WHERE status='already-tracked' AND apply_status='pending' ORDER BY source_path`)
+	if err != nil {
+		return report, fmt.Errorf("read already-tracked legacy archives: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item trackedCopyItem
+		if err := rows.Scan(&item.SourcePath, &item.Connector, &item.MangaID, &item.ChapterID, &item.Title, &item.TitleKey); err != nil {
+			return report, fmt.Errorf("scan already-tracked legacy archive: %w", err)
+		}
+		report.Compared++
+		if !pathWithinRoot(item.SourcePath, sourceRoot) {
+			item.Reason = "legacy source escapes its planned root; preserve source"
+			report.Items = append(report.Items, item)
+			continue
+		}
+		sourceInfo, sourceErr := os.Lstat(item.SourcePath)
+		if sourceErr == nil && (!sourceInfo.Mode().IsRegular() || sourceInfo.Mode()&os.ModeSymlink != 0 || !resolvedPathWithinRoot(item.SourcePath, sourceRoot)) {
+			sourceErr = errors.New("legacy source is not a regular file within the planned root")
+		}
+		if sourceErr == nil {
+			item.SourceSizeBytes = sourceInfo.Size()
+			item.SourceModifiedNS = sourceInfo.ModTime().UnixNano()
+			item.SourceArchiveSHA256, sourceErr = hashArchive(item.SourcePath)
+		}
+		if sourceErr == nil {
+			item.SourcePageSequenceSHA256, item.SourcePageCount, sourceErr = archivePageSequenceDigest(item.SourcePath)
+		}
+		var dbErr error
+		if sourceErr == nil {
+			dbErr = library.QueryRowContext(ctx, `SELECT download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, item.TitleKey).Scan(&item.TargetDownloadPath, &item.TargetRecordedPageCount)
+		}
+		if dbErr == nil && sourceErr == nil {
+			item.TargetPath = item.TargetDownloadPath
+			if !pathWithinRoot(item.TargetPath, targetRoot) {
+				dbErr = errors.New("canonical download escapes its planned root")
+			} else if targetInfo, targetErr := os.Lstat(item.TargetPath); targetErr != nil {
+				dbErr = targetErr
+			} else if !targetInfo.Mode().IsRegular() || targetInfo.Mode()&os.ModeSymlink != 0 || !resolvedPathWithinRoot(item.TargetPath, targetRoot) {
+				dbErr = errors.New("canonical download is not a regular file within the planned root")
+			} else {
+				item.TargetPageSequenceSHA256, item.TargetPageCount, dbErr = archivePageSequenceDigest(item.TargetPath)
+			}
+		}
+		item.SamePageSequence = sourceErr == nil && dbErr == nil && item.SourcePageCount > 0 && item.SourcePageCount == item.TargetPageCount && item.SourcePageSequenceSHA256 == item.TargetPageSequenceSHA256
+		item.SafeDuplicateCopy = item.SamePageSequence && item.TargetRecordedPageCount == item.TargetPageCount && filepath.Clean(item.TargetDownloadPath) == filepath.Clean(item.TargetPath)
+		switch {
+		case sourceErr != nil:
+			item.Reason = "legacy source unavailable or unreadable; preserve source"
+		case dbErr != nil:
+			item.Reason = "canonical download unavailable or unreadable; preserve source"
+		case !item.SamePageSequence:
+			item.Reason = "reader page count or ordered page bytes differ; preserve source"
+		case item.TargetRecordedPageCount != item.TargetPageCount:
+			item.Reason = "database page count differs from canonical archive; preserve source"
+		default:
+			item.Reason = "ordered reader pages match the existing canonical download; safe duplicate copy"
+		}
+		if item.SamePageSequence {
+			report.SamePageSequence++
+		}
+		if item.SafeDuplicateCopy {
+			report.SafeDuplicateCopy++
+		}
+		report.Items = append(report.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return report, fmt.Errorf("read already-tracked legacy archives: %w", err)
+	}
+	return report, nil
+}
+
+func writeTrackedCopyReportFile(path string, report trackedCopyReport) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("tracked-copy report path is required")
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve tracked-copy report path: %w", err)
+	}
+	dir := filepath.Dir(path)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect tracked-copy report directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("tracked-copy report directory is not a regular directory")
+	}
+	temp, err := os.CreateTemp(dir, ".tracked-copy-report-*")
+	if err != nil {
+		return fmt.Errorf("create tracked-copy report staging file: %w", err)
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("set tracked-copy report permissions: %w", err)
+	}
+	if err := json.NewEncoder(temp).Encode(report); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write tracked-copy report: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("sync tracked-copy report: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close tracked-copy report: %w", err)
+	}
+	if err := os.Link(tempPath, path); err != nil {
+		return fmt.Errorf("publish tracked-copy report without overwriting an existing report: %w", err)
+	}
+	return nil
+}
+
+func applyReviewedTrackedDuplicates(ctx context.Context, planPath, reportPath string) (trackedCopyApplySummary, error) {
+	if strings.TrimSpace(planPath) == "" || strings.TrimSpace(reportPath) == "" {
+		return trackedCopyApplySummary{}, errors.New("transfer plan and tracked-copy report are required")
+	}
+	var err error
+	for label, path := range map[string]*string{"plan": &planPath, "tracked-copy report": &reportPath} {
+		*path, err = filepath.Abs(*path)
+		if err != nil {
+			return trackedCopyApplySummary{}, fmt.Errorf("resolve %s path: %w", label, err)
+		}
+		info, err := os.Lstat(*path)
+		if err != nil {
+			return trackedCopyApplySummary{}, fmt.Errorf("inspect %s: %w", label, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return trackedCopyApplySummary{}, fmt.Errorf("%s is not a regular non-symlink file", label)
+		}
+	}
+	if planPath == reportPath {
+		return trackedCopyApplySummary{}, errors.New("tracked-copy report cannot be the transfer plan")
+	}
+	data, err := os.ReadFile(reportPath)
+	if err != nil {
+		return trackedCopyApplySummary{}, fmt.Errorf("read tracked-copy report: %w", err)
+	}
+	var reviewed trackedCopyReport
+	if err := json.Unmarshal(data, &reviewed); err != nil {
+		return trackedCopyApplySummary{}, fmt.Errorf("decode tracked-copy report: %w", err)
+	}
+	if filepath.Clean(reviewed.Plan) != planPath || reviewed.Compared != len(reviewed.Items) {
+		return trackedCopyApplySummary{}, errors.New("tracked-copy report does not match this complete transfer plan")
+	}
+	var sameCount, safeCount int
+	selected := make(map[string]trackedCopyItem, len(reviewed.Items))
+	for _, item := range reviewed.Items {
+		if _, exists := selected[filepath.Clean(item.SourcePath)]; exists {
+			return trackedCopyApplySummary{}, fmt.Errorf("tracked-copy report repeats source path %q", item.SourcePath)
+		}
+		selected[filepath.Clean(item.SourcePath)] = item
+		if item.SamePageSequence {
+			sameCount++
+		}
+		if item.SafeDuplicateCopy {
+			if !item.SamePageSequence || item.SourcePageCount < 1 || item.SourcePageCount != item.TargetPageCount || item.SourceArchiveSHA256 == "" || item.SourcePageSequenceSHA256 == "" || item.SourcePageSequenceSHA256 != item.TargetPageSequenceSHA256 || item.SourceSizeBytes < 0 || item.SourceModifiedNS <= 0 || item.TargetDownloadPath == "" {
+				return trackedCopyApplySummary{}, fmt.Errorf("tracked-copy report contains an incomplete verified duplicate %q", item.SourcePath)
+			}
+			safeCount++
+		}
+	}
+	if sameCount != reviewed.SamePageSequence || safeCount != reviewed.SafeDuplicateCopy {
+		return trackedCopyApplySummary{}, errors.New("tracked-copy report summary does not match its item list")
+	}
+
+	planDB, err := sql.Open("sqlite", planPath)
+	if err != nil {
+		return trackedCopyApplySummary{}, fmt.Errorf("open transfer plan: %w", err)
+	}
+	planDB.SetMaxOpenConns(1)
+	defer planDB.Close()
+	var version int
+	if err := planDB.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return trackedCopyApplySummary{}, fmt.Errorf("read transfer plan schema version: %w", err)
+	}
+	if version != 5 {
+		return trackedCopyApplySummary{}, fmt.Errorf("transfer plan schema version is %d; tracked-copy cleanup requires version 5", version)
+	}
+	summary := trackedCopyApplySummary{Plan: planPath, Report: reportPath, Selected: safeCount}
+	var sourceRoot, targetRoot string
+	if err := planDB.QueryRowContext(ctx, `SELECT database_path,source_root,target_root FROM plan_meta WHERE id=1`).Scan(&summary.Database, &sourceRoot, &targetRoot); err != nil {
+		return trackedCopyApplySummary{}, fmt.Errorf("read transfer plan roots: %w", err)
+	}
+	for label, path := range map[string]*string{"database": &summary.Database, "source root": &sourceRoot, "target root": &targetRoot} {
+		*path, err = filepath.Abs(*path)
+		if err != nil {
+			return trackedCopyApplySummary{}, fmt.Errorf("resolve %s path: %w", label, err)
+		}
+	}
+	if filepath.Clean(reviewed.Database) != filepath.Clean(summary.Database) {
+		return trackedCopyApplySummary{}, errors.New("tracked-copy report belongs to a different library database")
+	}
+	library, err := openReadOnly(summary.Database)
+	if err != nil {
+		return trackedCopyApplySummary{}, fmt.Errorf("open library read-only: %w", err)
+	}
+	defer library.Close()
+
+	for _, item := range reviewed.Items {
+		outcome := trackedCopyApplyOutcome{SourcePath: item.SourcePath, TargetPath: item.TargetPath}
+		if !item.SafeDuplicateCopy {
+			outcome.Status = "preserved"
+			outcome.Reason = item.Reason
+			summary.Preserved++
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		var status, applyStatus, connector, mangaID, chapterID, title, titleKey string
+		if err := planDB.QueryRowContext(ctx, `SELECT status,apply_status,connector,manga_id,chapter_id,title,title_key FROM transfer_items WHERE source_path=?`, item.SourcePath).Scan(&status, &applyStatus, &connector, &mangaID, &chapterID, &title, &titleKey); err != nil {
+			outcome.Status = "preserved"
+			outcome.Reason = "transfer plan row is missing or unreadable"
+			summary.Failed++
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		if status != "already-tracked" || connector != item.Connector || mangaID != item.MangaID || chapterID != item.ChapterID || title != item.Title || titleKey != item.TitleKey || (applyStatus != "pending" && applyStatus != "applied") {
+			outcome.Status = "preserved"
+			outcome.Reason = "transfer plan identity or apply state changed since comparison"
+			summary.Failed++
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		if err := validateTrackedDuplicateTarget(ctx, library, targetRoot, item); err != nil {
+			outcome.Status = "preserved"
+			outcome.Reason = err.Error()
+			summary.Failed++
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		sourceExists, sourceErr := validateTrackedDuplicateSource(sourceRoot, item)
+		if sourceErr != nil {
+			outcome.Status = "preserved"
+			outcome.Reason = sourceErr.Error()
+			summary.Failed++
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		if applyStatus == "applied" || !sourceExists {
+			if sourceExists {
+				outcome.Status = "preserved"
+				outcome.Reason = "transfer plan says duplicate was removed but the source still exists"
+				summary.Failed++
+			} else {
+				outcome.Status = "already-absent"
+				outcome.Reason = "exact duplicate copy is already absent; canonical download remains verified"
+				summary.AlreadyAbsent++
+				if applyStatus == "pending" {
+					if _, err := planDB.ExecContext(ctx, `UPDATE transfer_items SET apply_status='applied',apply_error='exact duplicate copy already absent; canonical target preserved' WHERE source_path=? AND status='already-tracked' AND apply_status='pending'`, item.SourcePath); err != nil {
+						outcome.Status = "preserved"
+						outcome.Reason = fmt.Sprintf("duplicate already absent, but could not record plan state: %v", err)
+						summary.Failed++
+					}
+				}
+			}
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		if err := os.Remove(item.SourcePath); err != nil {
+			outcome.Status = "preserved"
+			outcome.Reason = fmt.Sprintf("remove exact duplicate source: %v", err)
+			summary.Failed++
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		if _, err := planDB.ExecContext(ctx, `UPDATE transfer_items SET apply_status='applied',apply_error='exact duplicate copy removed; canonical target preserved' WHERE source_path=? AND status='already-tracked' AND apply_status='pending'`, item.SourcePath); err != nil {
+			outcome.Status = "removed-plan-update-failed"
+			outcome.Reason = fmt.Sprintf("exact duplicate source was removed, but plan update failed: %v", err)
+			summary.Removed++
+			summary.Failed++
+			summary.Items = append(summary.Items, outcome)
+			continue
+		}
+		outcome.Status = "removed"
+		outcome.Reason = "exact duplicate source removed; canonical archive and library reading state preserved"
+		summary.Removed++
+		summary.Items = append(summary.Items, outcome)
+	}
+	return summary, nil
+}
+
+func validateTrackedDuplicateTarget(ctx context.Context, library *sql.DB, targetRoot string, item trackedCopyItem) error {
+	if !pathWithinRoot(item.TargetPath, targetRoot) || filepath.Clean(item.TargetDownloadPath) != filepath.Clean(item.TargetPath) {
+		return errors.New("canonical target path no longer matches the reviewed report")
+	}
+	targetInfo, err := os.Lstat(item.TargetPath)
+	if err != nil {
+		return fmt.Errorf("inspect canonical target: %w", err)
+	}
+	if !targetInfo.Mode().IsRegular() || targetInfo.Mode()&os.ModeSymlink != 0 || !resolvedPathWithinRoot(item.TargetPath, targetRoot) {
+		return errors.New("canonical target is not a regular file within its planned root")
+	}
+	digest, pageCount, err := archivePageSequenceDigest(item.TargetPath)
+	if err != nil {
+		return fmt.Errorf("read canonical target pages: %w", err)
+	}
+	if pageCount != item.TargetPageCount || digest != item.TargetPageSequenceSHA256 {
+		return errors.New("canonical target page sequence changed since comparison")
+	}
+	var recordedPath string
+	var recordedPageCount int
+	if err := library.QueryRowContext(ctx, `SELECT download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, item.TitleKey).Scan(&recordedPath, &recordedPageCount); err != nil {
+		return fmt.Errorf("read exact canonical download row: %w", err)
+	}
+	if filepath.Clean(recordedPath) != filepath.Clean(item.TargetPath) || recordedPageCount != item.TargetRecordedPageCount || recordedPageCount != item.TargetPageCount {
+		return errors.New("live database no longer points to the exact reviewed canonical target")
+	}
+	return nil
+}
+
+func validateTrackedDuplicateSource(sourceRoot string, item trackedCopyItem) (bool, error) {
+	if !pathWithinRoot(item.SourcePath, sourceRoot) {
+		return false, errors.New("legacy source escapes its planned root")
+	}
+	info, err := os.Lstat(item.SourcePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect legacy source: %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !resolvedPathWithinRoot(item.SourcePath, sourceRoot) {
+		return false, errors.New("legacy source is not a regular file within its planned root")
+	}
+	if info.Size() != item.SourceSizeBytes || info.ModTime().UnixNano() != item.SourceModifiedNS {
+		return false, errors.New("legacy source size or modification time changed since comparison")
+	}
+	hash, err := hashArchive(item.SourcePath)
+	if err != nil {
+		return false, fmt.Errorf("hash legacy source: %w", err)
+	}
+	if hash != item.SourceArchiveSHA256 {
+		return false, errors.New("legacy source archive hash changed since comparison")
+	}
+	digest, pageCount, err := archivePageSequenceDigest(item.SourcePath)
+	if err != nil {
+		return false, fmt.Errorf("read legacy source pages: %w", err)
+	}
+	if pageCount != item.SourcePageCount || digest != item.SourcePageSequenceSHA256 {
+		return false, errors.New("legacy source page sequence changed since comparison")
+	}
+	return true, nil
 }
 
 func archivePageSequenceDigest(path string) (string, int, error) {
