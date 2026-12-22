@@ -187,7 +187,7 @@ import-bookmarks:
 .PHONY: backup-rating-library import-manga-ratings
 RATINGS_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
 RATINGS_CSV ?=
-RATINGS_BACKUP_MOUNT ?= /media/kyz/sshhlashtor
+RATINGS_BACKUP_MOUNT ?= /media/kyz/sshglashtor
 RATINGS_BACKUP_FSTYPE ?= fuse.sshfs
 RATINGS_BACKUP_ROOT ?= $(RATINGS_BACKUP_MOUNT)/_dbBackup
 READING_HISTORY_BACKUP ?= $(RATINGS_BACKUP_ROOT)/hakuneko-reading-history-$(shell date +%Y%m%d-%H%M%S).sqlite
