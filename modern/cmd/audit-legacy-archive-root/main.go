@@ -76,9 +76,9 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 		{folder: "MangaTown", title: "Mushoku Tensei Isekai Ittara Honki Dasu"},
 		{folder: "MangaNT", title: "Shinmai Ossan Bouken sha Saikyou paati ni shinu hodo kitae rarete Muteki ni naru"},
 	},
-	"mangadot": {{folder: "MangaDex", title: "A Saintess That Can't Be Exiled"}},
+	"mangadot":    {{folder: "MangaDex", title: "A Saintess That Can't Be Exiled"}},
 	"kissmangain": {{folder: "MangaHere", title: "A Returner's Magic Should Be Special"}},
-	"xcomic": {{folder: "MangaDex", title: "A Day With Rinko-chan"}},
+	"xcomic":      {{folder: "MangaDex", title: "A Day With Rinko-chan"}},
 	"mangadex": {
 		{folder: "MangaNelo", title: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi"},
 		{folder: "Manganato", title: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi"},
@@ -87,7 +87,10 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 }
 
 var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
-	"batoto":    {{mangaID: "/series/109915/tada-de-wa-dakaremasen", folder: "Tada de wa Dakaremasen"}},
+	"batoto": {
+		{mangaID: "/series/109915/tada-de-wa-dakaremasen", folder: "Tada de wa Dakaremasen"},
+		{mangaID: "/series/26511/the-ruler-of-the-land", folder: "The Ruler of the Land"},
+	},
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},
 	"mangadex": {
@@ -99,7 +102,7 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 		{mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", folder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)"},
 	},
 	"mangakakalotfun": {{mangaID: "astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", folder: "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem!"}},
-	"mangatown": {{mangaID: "https://mangatown.com/manga/ansatsu_skill_de_isekai_saikyou/", folder: "Ansatsu Skill de Isekai Saikyou - Renkinjutsu to Ansatsujutsu o Kiwameta Ore wa, Sekai o Kage kara Shihai Suru"}},
+	"mangatown":       {{mangaID: "https://mangatown.com/manga/ansatsu_skill_de_isekai_saikyou/", folder: "Ansatsu Skill de Isekai Saikyou - Renkinjutsu to Ansatsujutsu o Kiwameta Ore wa, Sekai o Kage kara Shihai Suru"}},
 }
 
 type sample struct {

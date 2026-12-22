@@ -46,6 +46,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "mushoku-roxy", title: "Mushoku Tensei: Roxy is Serious", canonicalTitle: "Mushoku Tensei: Roxy is Serious", titleID: "title-mushoku-roxy", directoryName: "mushoku-tensei-roxy-is-serious"},
 		{connector: "mangant", connectorName: "MangaNT", mangaID: "/manga/boys-abyss-32356", title: "Shounen no Abyss", canonicalTitle: "Shounen no Abyss", titleID: "title-boys-abyss", directoryName: "shounen-no-abyss"},
 		{connector: "batoto", connectorName: "Batoto (by AnyACG)", mangaID: "/series/109915/tada-de-wa-dakaremasen", title: "Komik Tada de wa Dakaremasen", canonicalTitle: "Komik Tada de wa Dakaremasen", titleID: "title-tada-de-wa-dakaremasen", directoryName: "komik-tada-de-wa-dakaremasen"},
+		{connector: "batoto", connectorName: "Batoto (by AnyACG)", mangaID: "/series/26511/the-ruler-of-the-land", title: "Yeolhyeol Gangho", canonicalTitle: "Yeolhyeol Gangho", titleID: "title-ruler-of-the-land", directoryName: "yeolhyeol-gangho"},
 		{connector: "mangadot", connectorName: "MangaDot", mangaID: "https://mangadot.net/manga/64993", title: "A Saintess That Can't Be Exiled", canonicalTitle: "A Saintess That Can't Be Exiled", titleID: "title-saintess", directoryName: "a-saintess-that-cant-be-exiled"},
 		{connector: "kissmangain", connectorName: "Kissmangain", mangaID: "https://kissmanga.in/kissmanga/a-returners-magic-should-be-special-34545345/", title: "A Returner’s Magic Should Be Special", canonicalTitle: "A Returner’s Magic Should Be Special", titleID: "title-returners-magic", directoryName: "a-returners-magic-should-be-special"},
 		{connector: "mangakatana", connectorName: "Mangakatana", mangaID: "evil-dragon", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", canonicalTitle: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", titleID: "title-evil-dragon", directoryName: "an-evil-dragon-that-was-sealed-away-for-300-years-became-my-friend"},
@@ -91,6 +92,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "MangaTown", titleFolder: "Mushoku Tensei - Isekai Ittara Honki Dasu", wantConnector: "mangahere"},
 		{connectorFolder: "MangaNT", titleFolder: "Boy's Abyss", wantConnector: "mangant"},
 		{connectorFolder: "Batoto (by AnyACG)", titleFolder: "Tada de wa Dakaremasen", wantConnector: "batoto"},
+		{connectorFolder: "Batoto (by AnyACG)", titleFolder: "The Ruler of the Land", wantConnector: "batoto"},
 		{connectorFolder: "MangaDex", titleFolder: "A Saintess That Can't Be Exiled", wantConnector: "mangadot"},
 		{connectorFolder: "MangaDex", titleFolder: "After School Bitchcraft", wantConnector: "mangahere"},
 		{connectorFolder: "MangaHere", titleFolder: "A Returner's Magic Should Be Special", wantConnector: "kissmangain"},
@@ -180,6 +182,9 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Batoto (by AnyACG)", "Tada de wa Dakaremasen Side Story", index); status != "unknown-title" {
 		t.Fatalf("title-scoped Batoto alias status = %q for unrelated title; want unknown-title", status)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Batoto (by AnyACG)", "The Ruler of the Land Remastered", index); status != "unknown-title" {
+		t.Fatalf("title-scoped Batoto alias status = %q for remastered edition; want unknown-title", status)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "A Saintess That Can't Be Exiled Side Story", index); status != "unknown-title" {
 		t.Fatalf("title-scoped MangaDex alias status = %q for unrelated title; want unknown-title", status)
