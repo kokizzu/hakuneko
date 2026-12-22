@@ -45,6 +45,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "mangakatana", connectorName: "Mangakatana", mangaID: "evil-dragon", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", canonicalTitle: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", titleID: "title-evil-dragon", directoryName: "an-evil-dragon-that-was-sealed-away-for-300-years-became-my-friend"},
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta/", title: "Komik Gachiakuta Chapter 1", canonicalTitle: "Komik Gachiakuta Chapter 1", titleID: "title-komikindo-gachiakuta", directoryName: "komik-gachiakuta-chapter-1"},
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta-part-2/", title: "Gachiakuta Part 2", canonicalTitle: "Gachiakuta Part 2", titleID: "title-komikindo-gachiakuta-part-2", directoryName: "gachiakuta-part-2"},
+		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", title: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi", canonicalTitle: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi", titleID: "title-deathbound", directoryName: "shini-yasui-koushaku-reijou-to-shichi-nin-no-kikoushi"},
 	})
 
 	status, _, connector, mangaID, titleID, _, directory := resolveArchiveIdentity("Manga-HERE", "Cafe\u0301 First", index)
@@ -81,10 +82,21 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "Batoto (by AnyACG)", titleFolder: "Tada de wa Dakaremasen", wantConnector: "batoto"},
 		{connectorFolder: "MangaDex", titleFolder: "A Saintess That Can't Be Exiled", wantConnector: "mangadot"},
 		{connectorFolder: "MangaHere", titleFolder: "A Returner's Magic Should Be Special", wantConnector: "kissmangain"},
+		{connectorFolder: "MangaNelo", titleFolder: "Deathbound Duke's Daughter And Seven Noblemen", wantConnector: "mangadex"},
+		{connectorFolder: "Manganato", titleFolder: "Deathbound Duke's Daughter And Seven Noblemen", wantConnector: "mangadex"},
 	} {
 		status, _, connector, _, _, _, _ := resolveArchiveIdentity(test.connectorFolder, test.titleFolder, index)
 		if status != "matched" || connector != test.wantConnector {
 			t.Errorf("legacy connector folder %q = status %q, connector %q; want matched %q", test.connectorFolder, status, connector, test.wantConnector)
+		}
+	}
+	for _, connectorFolder := range []string{"MangaNelo", "Manganato"} {
+		status, _, connector, mangaID, titleID, _, _ := resolveArchiveIdentity(connectorFolder, "Deathbound Duke's Daughter And Seven Noblemen", index)
+		if status != "matched" || connector != "mangadex" || mangaID != "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles" || titleID != "title-deathbound" {
+			t.Errorf("exact %s Deathbound folder = status %q connector %q mangaID %q titleID %q; want exact MangaDex source", connectorFolder, status, connector, mangaID, titleID)
+		}
+		if status, _, _, _, _, _, _ := resolveArchiveIdentity(connectorFolder, "Deathbound Duke's Daughter And Seven Noblemen Side Story", index); status != "unknown-title" {
+			t.Errorf("%s Deathbound side-story folder status = %q; want unknown-title", connectorFolder, status)
 		}
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("ReadWebtoons", "Other Manga", index); status != "unknown-title" {

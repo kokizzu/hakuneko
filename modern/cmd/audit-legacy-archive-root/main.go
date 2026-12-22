@@ -69,12 +69,17 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	"mangadot": {{folder: "MangaDex", title: "A Saintess That Can't Be Exiled"}},
 	"kissmangain": {{folder: "MangaHere", title: "A Returner's Magic Should Be Special"}},
 	"xcomic": {{folder: "MangaDex", title: "A Day With Rinko-chan"}},
+	"mangadex": {
+		{folder: "MangaNelo", title: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi"},
+		{folder: "Manganato", title: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi"},
+	},
 }
 
 var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 	"batoto":    {{mangaID: "/series/109915/tada-de-wa-dakaremasen", folder: "Tada de wa Dakaremasen"}},
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},
+	"mangadex":  {{mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", folder: "Deathbound Duke's Daughter And Seven Noblemen"}},
 }
 
 type sample struct {
