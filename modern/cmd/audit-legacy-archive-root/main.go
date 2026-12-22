@@ -81,6 +81,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	"mangadex": {
 		{folder: "MangaNelo", title: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi"},
 		{folder: "Manganato", title: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi"},
+		{folder: "MangaNelo", title: "Saikyou no Madoshi. Hisa ni Ya wo Ukete Shimatta no de Inaka no Eihei ni Naru"},
 	},
 }
 
@@ -88,7 +89,10 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 	"batoto":    {{mangaID: "/series/109915/tada-de-wa-dakaremasen", folder: "Tada de wa Dakaremasen"}},
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},
-	"mangadex":  {{mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", folder: "Deathbound Duke's Daughter And Seven Noblemen"}},
+	"mangadex": {
+		{mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", folder: "Deathbound Duke's Daughter And Seven Noblemen"},
+		{mangaID: "https://mangadex.org/title/078309e3-40cc-4584-822e-ad4577336d58", folder: "The Strongest Wizard Becomes A Countryside Guardsman After Taking An Arrow To The Knee"},
+	},
 	"mangahere": {{mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", folder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)"}},
 	"mangakakalotfun": {{mangaID: "astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", folder: "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem!"}},
 	"mangatown": {{mangaID: "https://mangatown.com/manga/ansatsu_skill_de_isekai_saikyou/", folder: "Ansatsu Skill de Isekai Saikyou - Renkinjutsu to Ansatsujutsu o Kiwameta Ore wa, Sekai o Kage kara Shihai Suru"}},

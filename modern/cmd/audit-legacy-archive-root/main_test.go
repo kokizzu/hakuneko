@@ -51,6 +51,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta/", title: "Komik Gachiakuta Chapter 1", canonicalTitle: "Komik Gachiakuta Chapter 1", titleID: "title-komikindo-gachiakuta", directoryName: "komik-gachiakuta-chapter-1"},
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta-part-2/", title: "Gachiakuta Part 2", canonicalTitle: "Gachiakuta Part 2", titleID: "title-komikindo-gachiakuta-part-2", directoryName: "gachiakuta-part-2"},
 		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", title: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi", canonicalTitle: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi", titleID: "title-deathbound", directoryName: "shini-yasui-koushaku-reijou-to-shichi-nin-no-kikoushi"},
+		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/078309e3-40cc-4584-822e-ad4577336d58", title: "Saikyou no Madoshi. Hisa ni Ya wo Ukete Shimatta no de Inaka no Eihei ni Naru", canonicalTitle: "Saikyou no Madoshi. Hisa ni Ya wo Ukete Shimatta no de Inaka no Eihei ni Naru", titleID: "title-strongest-wizard", directoryName: "saikyou-no-madoshi-hisa-ni-ya-wo-ukete-shimatta-no-de-inaka-no-eihei-ni-naru"},
 		{connector: "mangakakalotfun", connectorName: "MangaKakalotFun", mangaID: "astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", title: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", canonicalTitle: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", titleID: "title-astro-mangakakalot", directoryName: "astro-king"},
 		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/e5b86815-b2f6-4f3e-a5ac-374a9423235f/astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", title: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", canonicalTitle: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", titleID: "title-astro-mangadex", directoryName: "astro-king"},
 	})
@@ -146,6 +147,13 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		if status, _, _, _, _, _, _ := resolveArchiveIdentity(connectorFolder, "Deathbound Duke's Daughter And Seven Noblemen Side Story", index); status != "unknown-title" {
 			t.Errorf("%s Deathbound side-story folder status = %q; want unknown-title", connectorFolder, status)
 		}
+	}
+	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("MangaNelo", "The Strongest Wizard Becomes A Countryside Guardsman After Taking An Arrow To The Knee", index)
+	if status != "matched" || connector != "mangadex" || mangaID != "https://mangadex.org/title/078309e3-40cc-4584-822e-ad4577336d58" || titleID != "title-strongest-wizard" {
+		t.Fatalf("exact MangaNelo Strongest Wizard folder = status %q connector %q mangaID %q titleID %q; want exact MangaDex source", status, connector, mangaID, titleID)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaNelo", "The Strongest Wizard Becomes A Countryside Guardsman After Taking An Arrow To The Knee Side Story", index); status != "unknown-title" {
+		t.Fatalf("MangaNelo Strongest Wizard side-story folder status = %q; want unknown-title", status)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("ReadWebtoons", "Other Manga", index); status != "unknown-title" {
 		t.Fatalf("title-scoped ReadWebtoons alias status = %q for unrelated title; want unknown-title", status)

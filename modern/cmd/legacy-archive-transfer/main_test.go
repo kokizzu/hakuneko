@@ -481,6 +481,8 @@ func TestBuildTransferPlanSelectsOnlyVerifiedUntrackedCBZ(t *testing.T) {
 	writeTestCBZ(t, chapterOne)
 	chapterThree := filepath.Join(sourceRoot, "Fixture", "Series", "Chapter 3.cbz")
 	writeTestCBZ(t, chapterThree)
+	chapterFour := filepath.Join(sourceRoot, "Fixture", "Series", "Chapter 4.cbz")
+	writeTestCBZ(t, chapterFour)
 	chapterTwo := filepath.Join(sourceRoot, "Fixture", "Series", "Chapter 2.rar")
 	if err := os.WriteFile(chapterTwo, []byte("not inspected as a RAR"), 0o600); err != nil {
 		t.Fatal(err)
@@ -510,6 +512,17 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 		if _, err := manifest.Exec(`INSERT INTO archives(source_path,connector,manga_id,title,status,title_id,directory_name,extension,size_bytes,modified_ns) VALUES(?,?,?,?,?,?,?,?,?,?)`, filepath.ToSlash(rel), "fixture", "series-1", "Series", "matched", "title-1", "Series", filepath.Ext(path), info.Size(), info.ModTime().UnixNano()); err != nil {
 			t.Fatal(err)
 		}
+	}
+	chapterFourInfo, err := os.Stat(chapterFour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapterFourRelative, err := filepath.Rel(sourceRoot, chapterFour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manifest.Exec(`INSERT INTO archives(source_path,connector,manga_id,title,status,title_id,directory_name,extension,size_bytes,modified_ns) VALUES(?,?,?,?,?,?,?,?,?,?)`, filepath.ToSlash(chapterFourRelative), "fixture", "series-1", "Series", "matched", "title-other", "Series", filepath.Ext(chapterFour), chapterFourInfo.Size(), chapterFourInfo.ModTime().UnixNano()); err != nil {
+		t.Fatal(err)
 	}
 	if err := manifest.Close(); err != nil {
 		t.Fatal(err)
@@ -581,6 +594,36 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	}
 	if readyAfterExclusion != 1 {
 		t.Fatalf("ready rows after exact exclusion = %d; want 1", readyAfterExclusion)
+	}
+	titleScopedPlanPath := filepath.Join(base, "transfer-plan-title-scoped.sqlite")
+	titleScopedResult, err := buildTransferPlanFiltered(ctx, databasePath, auditPath, targetRoot, titleScopedPlanPath, "", "title-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if titleScopedResult.CanonicalTitleID != "title-1" || titleScopedResult.Archives != 3 || titleScopedResult.Ready != 2 || titleScopedResult.StatusCounts["blocked-reader-format"] != 1 || titleScopedResult.StatusCounts["no-cached-chapter"] != 0 {
+		t.Fatalf("title-scoped plan summary = %+v; want only the three title-1 archives", titleScopedResult)
+	}
+	titleScopedPlan, err := openReadOnly(titleScopedPlanPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var titleScopedItems, unrelatedItems int
+	if err := titleScopedPlan.QueryRow(`SELECT count(*) FROM transfer_items`).Scan(&titleScopedItems); err != nil {
+		_ = titleScopedPlan.Close()
+		t.Fatal(err)
+	}
+	if err := titleScopedPlan.QueryRow(`SELECT count(*) FROM transfer_items WHERE source_path=?`, chapterFour).Scan(&unrelatedItems); err != nil {
+		_ = titleScopedPlan.Close()
+		t.Fatal(err)
+	}
+	if err := titleScopedPlan.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if titleScopedItems != 3 || unrelatedItems != 0 {
+		t.Fatalf("title-scoped plan rows = %d, unrelated rows = %d; want 3 and 0", titleScopedItems, unrelatedItems)
+	}
+	if _, err := buildTransferPlanFiltered(ctx, databasePath, auditPath, targetRoot, filepath.Join(base, "transfer-plan-missing-title.sqlite"), "", "missing-title"); err == nil {
+		t.Fatal("title-scoped transfer plan accepted a canonical title ID absent from the audit manifest")
 	}
 	_, err = buildTransferPlan(ctx, databasePath, auditPath, targetRoot, filepath.Join(base, "transfer-plan-invalid-exclusion.sqlite"), filepath.Join(sourceRoot, "not-in-audit.cbz"))
 	if err == nil {

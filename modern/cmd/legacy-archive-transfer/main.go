@@ -51,21 +51,22 @@ type transferItem struct {
 }
 
 type planSummary struct {
-	Database       string         `json:"database"`
-	AuditManifest  string         `json:"auditManifest"`
-	SourceRoot     string         `json:"sourceRoot"`
-	TargetRoot     string         `json:"targetRoot"`
-	Plan           string         `json:"plan"`
-	Archives       int            `json:"archives"`
-	Matched        int            `json:"matched"`
-	Ready          int            `json:"readyForReview"`
-	ReadyBytes     int64          `json:"readyBytes"`
-	AlreadyTracked int            `json:"alreadyTracked"`
-	Excluded       int            `json:"excludedForReview"`
-	NoChapter      int            `json:"noCachedChapter"`
-	Ambiguous      int            `json:"ambiguousChapter"`
-	StatusCounts   map[string]int `json:"statusCounts"`
-	ElapsedMS      int64          `json:"elapsedMs"`
+	Database         string         `json:"database"`
+	AuditManifest    string         `json:"auditManifest"`
+	SourceRoot       string         `json:"sourceRoot"`
+	TargetRoot       string         `json:"targetRoot"`
+	Plan             string         `json:"plan"`
+	CanonicalTitleID string         `json:"canonicalTitleId,omitempty"`
+	Archives         int            `json:"archives"`
+	Matched          int            `json:"matched"`
+	Ready            int            `json:"readyForReview"`
+	ReadyBytes       int64          `json:"readyBytes"`
+	AlreadyTracked   int            `json:"alreadyTracked"`
+	Excluded         int            `json:"excludedForReview"`
+	NoChapter        int            `json:"noCachedChapter"`
+	Ambiguous        int            `json:"ambiguousChapter"`
+	StatusCounts     map[string]int `json:"statusCounts"`
+	ElapsedMS        int64          `json:"elapsedMs"`
 }
 
 func main() {
@@ -80,6 +81,7 @@ func main() {
 	applyConflicts := flag.Bool("apply-reviewed-conflicts", false, "remove only identical duplicate sources listed in a reviewed conflict report")
 	conflictReport := flag.String("conflict-report", "", "saved exact conflict comparison report for reviewed duplicate cleanup")
 	excludeSourcePath := flag.String("exclude-source-path", "", "exact source archive to preserve for separate review while building a transfer plan")
+	canonicalTitleID := flag.String("canonical-title-id", "", "include only archive rows assigned to this exact canonical title ID")
 	limit := flag.Int("limit", 0, "maximum ready plan items to apply in this run; zero applies all resumable items")
 	flag.Parse()
 
@@ -146,7 +148,7 @@ func main() {
 		}
 		return
 	}
-	result, err := buildTransferPlan(context.Background(), *database, *auditManifest, *targetRoot, *plan, *excludeSourcePath)
+	result, err := buildTransferPlanFiltered(context.Background(), *database, *auditManifest, *targetRoot, *plan, *excludeSourcePath, *canonicalTitleID)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -159,6 +161,10 @@ func main() {
 }
 
 func buildTransferPlan(ctx context.Context, databasePath, auditPath, targetRoot, planPath, excludeSourcePath string) (planSummary, error) {
+	return buildTransferPlanFiltered(ctx, databasePath, auditPath, targetRoot, planPath, excludeSourcePath, "")
+}
+
+func buildTransferPlanFiltered(ctx context.Context, databasePath, auditPath, targetRoot, planPath, excludeSourcePath, canonicalTitleID string) (planSummary, error) {
 	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(auditPath) == "" || strings.TrimSpace(targetRoot) == "" || strings.TrimSpace(planPath) == "" {
 		return planSummary{}, errors.New("database, audit-manifest, target-root, and plan are required")
 	}
@@ -224,6 +230,19 @@ func buildTransferPlan(ctx context.Context, databasePath, auditPath, targetRoot,
 	if err != nil {
 		return planSummary{}, err
 	}
+	canonicalTitleID = strings.TrimSpace(canonicalTitleID)
+	if canonicalTitleID != "" {
+		filtered := make([]archiveRecord, 0)
+		for _, archive := range archives {
+			if archive.titleID == canonicalTitleID {
+				filtered = append(filtered, archive)
+			}
+		}
+		if len(filtered) == 0 {
+			return planSummary{}, fmt.Errorf("canonical title ID %q is not present in the reviewed archive audit manifest", canonicalTitleID)
+		}
+		archives = filtered
+	}
 	excludedPath := ""
 	if strings.TrimSpace(excludeSourcePath) != "" {
 		excludedPath, err = filepath.Abs(excludeSourcePath)
@@ -262,7 +281,7 @@ func buildTransferPlan(ctx context.Context, databasePath, auditPath, targetRoot,
 		return planSummary{}, fmt.Errorf("finish read-only library snapshot: %w", err)
 	}
 
-	result := planSummary{Database: databasePath, AuditManifest: auditPath, SourceRoot: sourceRoot, TargetRoot: targetRoot, Plan: planPath, Archives: len(archives), StatusCounts: make(map[string]int)}
+	result := planSummary{Database: databasePath, AuditManifest: auditPath, SourceRoot: sourceRoot, TargetRoot: targetRoot, Plan: planPath, CanonicalTitleID: canonicalTitleID, Archives: len(archives), StatusCounts: make(map[string]int)}
 	items := make([]transferItem, 0, len(archives))
 	for _, archive := range archives {
 		item := transferItem{connector: archive.connector, mangaID: archive.mangaID, title: archive.title, status: "not-matched"}
