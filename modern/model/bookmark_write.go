@@ -101,6 +101,45 @@ func (s *Store) UpdateBookmarkMetadata(ctx context.Context, connector, mangaID, 
 	return s.syncCanonicalTitleSource(ctx, connector, mangaID)
 }
 
+// UpdateBookmarkTitleIfExpected corrects one source bookmark title only when
+// its current title still matches the caller's reviewed value. It updates the
+// canonical title index in the same transaction and leaves tags, chapter
+// downloads, queue state, and reading history untouched.
+func (s *Store) UpdateBookmarkTitleIfExpected(ctx context.Context, connector, mangaID, expectedTitle, title string) error {
+	connector = strings.ToLower(strings.TrimSpace(connector))
+	mangaID = strings.TrimSpace(mangaID)
+	expectedTitle = strings.TrimSpace(expectedTitle)
+	title = strings.TrimSpace(title)
+	if connector == "" || mangaID == "" || expectedTitle == "" || title == "" {
+		return errors.New("connector, manga ID, expected title, and new title are required")
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE bookmarks SET title=? WHERE connector=? AND manga_id=? AND title=?`, title, connector, mangaID, expectedTitle)
+	if err != nil {
+		return err
+	}
+	updated, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated == 0 {
+		var currentTitle string
+		if err := tx.QueryRowContext(ctx, `SELECT title FROM bookmarks WHERE connector=? AND manga_id=?`, connector, mangaID).Scan(&currentTitle); err != nil {
+			return err
+		}
+		return fmt.Errorf("bookmark title changed: expected %q, found %q", expectedTitle, currentTitle)
+	}
+	if _, _, err := syncCanonicalTitleSourceTx(ctx, tx, connector, mangaID); err != nil {
+		return fmt.Errorf("update canonical title index: %w", err)
+	}
+	return tx.Commit()
+}
+
 // UpdateBookmarkTags replaces only the source tags and leaves bookmark title,
 // reading progress, queue state, and deletion history untouched.
 func (s *Store) UpdateBookmarkTags(ctx context.Context, connector, mangaID string, tags []string) error {

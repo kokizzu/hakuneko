@@ -1,4 +1,4 @@
-.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-comizy test-cover test-manga-chapter-cache test-existing-download-importer test-sqlite-write-lock test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-catalog test-source-url-canonicalization test-legacy-archive-audit test-legacy-archive-chapter-report test-legacy-archive-transfer test-normalize-archive-extensions verify-http verify-built-http verify-sources
+.PHONY: test test-reader test-ocecomic test-asurascans test-comicextra test-ysk-comics test-xoxocomic test-comizy test-cover test-manga-chapter-cache test-existing-download-importer test-sqlite-write-lock test-faulty-connectors test-bookmark-rollup test-bookmark-sorting test-bookmark-title-update test-catalog test-source-url-canonicalization test-legacy-archive-audit test-legacy-archive-chapter-report test-legacy-archive-transfer test-normalize-archive-extensions verify-http verify-built-http verify-sources
 test:
 	sh ./scripts/test.sh
 
@@ -79,6 +79,10 @@ test-bookmark-rollup:
 
 test-bookmark-sorting:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./presentation -run '^TestSortBookmarksDownloadedRatioThenPageCount$$'
+
+test-bookmark-title-update:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./model -run '^TestUpdateBookmarkTitleIfExpectedPreservesDownloadAndReadState$$'
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/update-bookmark-title
 
 test-source-url-canonicalization:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestBookmarkFromSupportedMangaURLs|TestBookmarkFromMangaDexURLsUseStableUUIDIdentity)$$' -count=1
@@ -291,6 +295,20 @@ bookmark-tags-verify:
 	test -s "$(BOOKMARK_TAG_PLAN)"
 	test -s "$(BOOKMARK_TAG_REPORT)"
 	go run ./cmd/refresh-bookmark-tags --mode verify --connector "$(BOOKMARK_TAG_CONNECTOR)" --database "$(BOOKMARK_TAG_DATABASE)" --plan "$(BOOKMARK_TAG_PLAN)" --report "$(BOOKMARK_TAG_REPORT)"
+
+.PHONY: bookmark-title-correction-plan bookmark-title-correction-apply
+BOOKMARK_TITLE_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
+BOOKMARK_TITLE_CONNECTOR ?=
+BOOKMARK_TITLE_MANGA_ID ?=
+BOOKMARK_TITLE_EXPECTED ?=
+BOOKMARK_TITLE_NEW ?=
+bookmark-title-correction-plan:
+	test -n "$(BOOKMARK_TITLE_CONNECTOR)" -a -n "$(BOOKMARK_TITLE_MANGA_ID)" -a -n "$(BOOKMARK_TITLE_EXPECTED)" -a -n "$(BOOKMARK_TITLE_NEW)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/update-bookmark-title --database "$(BOOKMARK_TITLE_DATABASE)" --connector "$(BOOKMARK_TITLE_CONNECTOR)" --manga-id "$(BOOKMARK_TITLE_MANGA_ID)" --expected-title "$(BOOKMARK_TITLE_EXPECTED)" --title "$(BOOKMARK_TITLE_NEW)"
+
+bookmark-title-correction-apply:
+	test -n "$(BOOKMARK_TITLE_CONNECTOR)" -a -n "$(BOOKMARK_TITLE_MANGA_ID)" -a -n "$(BOOKMARK_TITLE_EXPECTED)" -a -n "$(BOOKMARK_TITLE_NEW)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/update-bookmark-title --database "$(BOOKMARK_TITLE_DATABASE)" --connector "$(BOOKMARK_TITLE_CONNECTOR)" --manga-id "$(BOOKMARK_TITLE_MANGA_ID)" --expected-title "$(BOOKMARK_TITLE_EXPECTED)" --title "$(BOOKMARK_TITLE_NEW)" --apply
 
 .PHONY: mangakatana-tags-plan mangakatana-tags-apply mangakatana-tags-verify
 MANGAKATANA_TAG_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
