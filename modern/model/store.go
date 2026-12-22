@@ -232,6 +232,15 @@ func sqliteDataSourceName(path string) string {
 
 func (s *Store) Close() error { return s.db.Close() }
 
+// DataVersion returns SQLite's connection-local version counter. It advances
+// when another database connection commits, which lets long-lived readers
+// detect changes made by one-shot maintenance tools.
+func (s *Store) DataVersion(ctx context.Context) (int64, error) {
+	var version int64
+	err := s.db.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&version)
+	return version, err
+}
+
 func (s *Store) DatabaseUsage(ctx context.Context) (DatabaseUsage, error) {
 	usage := DatabaseUsage{Tables: make([]DatabaseTableUsage, 0)}
 	if err := s.db.QueryRowContext(ctx, "PRAGMA page_count").Scan(&usage.PageCount); err != nil {

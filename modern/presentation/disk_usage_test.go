@@ -323,6 +323,63 @@ func TestDownloadUsageReturnsCachedSnapshotWhileRefreshIsInFlight(t *testing.T) 
 	}
 }
 
+func TestDownloadUsageRefreshesAfterExternalArchiveImport(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	externalStore, err := model.OpenExisting(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = externalStore.Close() })
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "external-import", Title: "External Import"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	writeArchive := func(name string) string {
+		t.Helper()
+		path := filepath.Join(root, name+".cbz")
+		if err := os.WriteFile(path, []byte(name+" archive"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: "chapter 1 lang en", Title: "Chapter 1", Path: writeArchive("chapter-1"), PageCount: 4,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := &Server{store: store, downloadDir: root}
+	server.refreshDownloadUsage()
+	key := downloadUsageKey(bookmark.Connector, bookmark.MangaID)
+	if got := server.diskUsage.byTitle[key].Chapters; got != 1 {
+		t.Fatalf("initial cached chapter count = %d; want 1", got)
+	}
+	if err := externalStore.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: "chapter 2 lang en", Title: "Chapter 2", Path: writeArchive("chapter-2"), PageCount: 5,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_, usage, err := server.downloadUsage(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if usage[key].Chapters == 2 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("external archive import did not refresh cached usage; got %+v", server.diskUsage.byTitle[key])
+}
+
 func TestSummarizeDownloadedUsageByConnector(t *testing.T) {
 	usage := summarizeConnectorStorage(map[string]model.DownloadedUsage{
 		downloadUsageKey("alpha", "manga-1"): {Bytes: 9, Chapters: 2},

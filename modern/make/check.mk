@@ -241,6 +241,10 @@ test-title-storage-migration:
 test-canonical-title-storage:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestSameCanonicalChapterTitleRequiresCompatibleVariants|TestNormalizeLibraryTitleUsesUnicodeCaseFoldAndWhitespace|TestCanonicalTitleIndexGroupsExactNormalizedTitlesWithoutMergingSourceState|TestCanonicalTitlePrimaryUsesLatestKnownChapterAndKeepsAlternates|TestCanonicalTitlePrimaryOrdersCrossLabelEpisodeNumber|TestCompareChapterTitlesOrdersEpisodeAndChapterNumbers|TestCanonicalTitlePromotesRemainingSourceWhenPrimaryIsRemoved|TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable|TestCanonicalBookmarkSourcesExposePerSourceDownloadUsage|TestBookmarkRollupMergesCrossConnectorChapterVariants|TestBookmarkChapterSetKeepsLanguagesAndAmbiguousVolumesSeparate)$$'
 
+.PHONY: test-download-usage-cache
+test-download-usage-cache:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./presentation -run '^TestDownloadUsageRefreshesAfterExternalArchiveImport$$' -count=1
+
 .PHONY: test-link-canonical-source
 test-link-canonical-source:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./model ./presentation -run '^(TestLinkCanonicalTitleSourcePreservesBookmarkAndTargetStorage|TestLinkCanonicalTitleSourcePreservesDownloadedAndReadData|TestLinkCanonicalTitleSourceRefusesInProgressDownload|TestLinkCanonicalTitleSourceRoute)$$'

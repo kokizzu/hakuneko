@@ -17,17 +17,19 @@ import (
 )
 
 type diskUsageCache struct {
-	mu           sync.Mutex
-	loadedAt     time.Time
-	retryAt      time.Time
-	revision     uint64
-	report       diskUsageReport
-	byTitle      map[string]model.DownloadedUsage
-	byChapter    map[string]map[string]struct{}
-	chapterFiles map[downloadedChapterKey]model.DownloadedChapterFile
-	pendingFiles map[downloadedChapterKey]model.DownloadedChapterFile
-	loaded       bool
-	refreshing   bool
+	mu             sync.Mutex
+	loadedAt       time.Time
+	retryAt        time.Time
+	revision       uint64
+	dataVersion    int64
+	hasDataVersion bool
+	report         diskUsageReport
+	byTitle        map[string]model.DownloadedUsage
+	byChapter      map[string]map[string]struct{}
+	chapterFiles   map[downloadedChapterKey]model.DownloadedChapterFile
+	pendingFiles   map[downloadedChapterKey]model.DownloadedChapterFile
+	loaded         bool
+	refreshing     bool
 }
 
 type downloadedChapterKey struct {
@@ -64,10 +66,19 @@ func downloadUsageKey(connector, mangaID string) string {
 }
 
 func (s *Server) downloadUsage(ctx context.Context) (diskUsageReport, map[string]model.DownloadedUsage, error) {
+	var dataVersion int64
+	if s.store != nil {
+		var err error
+		dataVersion, err = s.store.DataVersion(ctx)
+		if err != nil {
+			return diskUsageReport{}, nil, fmt.Errorf("read downloaded-data version: %w", err)
+		}
+	}
 	s.diskUsage.mu.Lock()
 	now := time.Now()
 	initial := !s.diskUsage.loaded
-	stale := initial || now.Sub(s.diskUsage.loadedAt) >= 24*time.Hour
+	externallyChanged := s.store != nil && s.diskUsage.loaded && s.diskUsage.hasDataVersion && dataVersion != s.diskUsage.dataVersion
+	stale := initial || externallyChanged || now.Sub(s.diskUsage.loadedAt) >= 24*time.Hour
 	startRefresh := stale && !s.diskUsage.refreshing && !now.Before(s.diskUsage.retryAt)
 	if startRefresh {
 		s.diskUsage.refreshing = true
@@ -89,6 +100,11 @@ func (s *Server) downloadUsage(ctx context.Context) (diskUsageReport, map[string
 				s.failDownloadUsageRefresh(err)
 			} else if !loaded {
 				go s.refreshDownloadUsage()
+			} else if s.store != nil {
+				s.diskUsage.mu.Lock()
+				s.diskUsage.dataVersion = dataVersion
+				s.diskUsage.hasDataVersion = true
+				s.diskUsage.mu.Unlock()
 			}
 		} else {
 			go s.refreshDownloadUsage()
@@ -161,6 +177,15 @@ func (s *Server) loadCachedDownloadUsage(ctx context.Context) (bool, error) {
 func (s *Server) refreshDownloadUsage() {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	var dataVersion int64
+	if s.store != nil {
+		var err error
+		dataVersion, err = s.store.DataVersion(ctx)
+		if err != nil {
+			s.failDownloadUsageRefresh(err)
+			return
+		}
+	}
 	s.diskUsage.mu.Lock()
 	revision := s.diskUsage.revision
 	s.diskUsage.mu.Unlock()
@@ -289,6 +314,10 @@ func (s *Server) refreshDownloadUsage() {
 	s.diskUsage.loaded = true
 	s.diskUsage.refreshing = false
 	s.diskUsage.retryAt = time.Time{}
+	if s.store != nil {
+		s.diskUsage.dataVersion = dataVersion
+		s.diskUsage.hasDataVersion = true
+	}
 	s.diskUsage.mu.Unlock()
 }
 

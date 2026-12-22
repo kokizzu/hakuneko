@@ -23,6 +23,7 @@ help:
 	@printf '%s\n' '  make test-faulty-connectors run faulty-source alternate matching regression tests'
 	@printf '%s\n' '  make sync-manga-ad-catalog MANGA_AD_SOURCE_DIRECTORY=... MANGA_AD_DIRECTORY=... copy verified ad signatures to another Manga root'
 	@printf '%s\n' '  make test-bookmark-rollup run canonical bookmark chapter-count regressions'
+	@printf '%s\n' '  make test-download-usage-cache verify bookmark usage refreshes after external archive imports'
 	@printf '%s\n' '  make test-bookmark-sorting verify downloaded-ratio and page-count bookmark ordering'
 	@printf '%s\n' '  make test-bookmark-title-update verify guarded bookmark title correction preserves reading and download state'
 	@printf '%s\n' '  make test-comicextra run the ComicExtra JavaScript-interstitial regression'
