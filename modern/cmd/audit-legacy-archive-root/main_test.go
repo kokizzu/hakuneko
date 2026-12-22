@@ -104,6 +104,21 @@ func TestResolveMangaDexAkame15FolderToExactMangaKatanaBookmark(t *testing.T) {
 	}
 }
 
+func TestResolveMangaDexArcticColdWarFolderToExistingComicKBookmark(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "comick", connectorName: "ComicK", mangaID: "PJ8eH6C_", title: "Arctic Cold War", canonicalTitle: "Komik Frozen Frontiers", titleID: "title-frozen-frontiers", directoryName: "Arctic Cold War"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("MangaDex", "Arctic Cold War", index)
+	if status != "matched" || connector != "comick" || mangaID != "PJ8eH6C_" || titleID != "title-frozen-frontiers" || title != "Arctic Cold War" || directory != "Arctic Cold War" {
+		t.Fatalf("MangaDex Arctic Cold War = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact existing ComicK Frozen Frontiers source", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "Frozen Frontiers Side Story", index); status != "unknown-title" {
+		t.Fatalf("MangaDex unrelated Frozen Frontiers side story status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "fixture", connectorName: "Manga Here", mangaID: "a", title: "Cafe\u0301: First", canonicalTitle: "Café: First", titleID: "title-a", directoryName: "cafe-first"},
