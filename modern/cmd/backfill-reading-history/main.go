@@ -17,6 +17,7 @@ import (
 
 	"github.com/kokizzu/hakuneko-modern/conf"
 	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/internal/backuppath"
 	"github.com/kokizzu/hakuneko-modern/model"
 )
 
@@ -518,6 +519,9 @@ func sameProgress(left, right model.ReadingProgress) bool {
 }
 
 func verifyBackup(path, databasePath string, planCreated time.Time) error {
+	if err := backuppath.CheckUserHome(path); err != nil {
+		return err
+	}
 	backupPath, err := filepath.Abs(path)
 	if err != nil {
 		return err

@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
 	"github.com/kokizzu/hakuneko-modern/model"
@@ -129,5 +131,16 @@ func TestScalarStringAcceptsJSONStringAndNumber(t *testing.T) {
 	}
 	if _, err := scalarString([]byte(`{"id":1}`)); err == nil {
 		t.Fatal("scalarString accepted an object")
+	}
+}
+
+func TestVerifyBackupRejectsHomePathBeforeReadingBackup(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(home, ".local", "state", "codex", "hakuneko-reading-backup-regression.sqlite")
+	if err := verifyBackup(backup, filepath.Join(t.TempDir(), "library.sqlite"), time.Time{}); err == nil || !strings.Contains(err.Error(), "outside the home directory") {
+		t.Fatalf("verifyBackup() error = %v; want home-directory refusal", err)
 	}
 }

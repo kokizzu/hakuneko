@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kokizzu/hakuneko-modern/internal/backuppath"
 	"github.com/kokizzu/hakuneko-modern/model"
 )
 
@@ -21,7 +22,7 @@ type backupReport struct {
 }
 
 type importReport struct {
-	Backup  string                      `json:"verifiedBackup"`
+	Backup  string                         `json:"verifiedBackup"`
 	Summary model.MangaRatingImportSummary `json:"summary"`
 }
 
@@ -30,7 +31,20 @@ func main() {
 	backupPath := flag.String("backup", "", "durable rollback snapshot path")
 	csvPath := flag.String("csv", "", "partial ratings CSV to import")
 	backupOnly := flag.Bool("backup-only", false, "create and verify a snapshot without importing")
+	checkBackupPath := flag.Bool("check-backup-path", false, "validate that the backup path is outside the home directory without writing a file")
 	flag.Parse()
+	if *checkBackupPath {
+		if strings.TrimSpace(*backupPath) == "" {
+			fmt.Fprintln(os.Stderr, "--check-backup-path requires --backup")
+			os.Exit(1)
+		}
+		if err := backuppath.CheckUserHome(*backupPath); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stdout, "backup destination is outside the home directory")
+		return
+	}
 
 	if err := run(*databasePath, *backupPath, *csvPath, *backupOnly); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -41,6 +55,9 @@ func main() {
 func run(databasePath, backupPath, csvPath string, backupOnly bool) error {
 	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(backupPath) == "" {
 		return errors.New("both --database and --backup are required")
+	}
+	if err := backuppath.CheckUserHome(backupPath); err != nil {
+		return err
 	}
 	if backupOnly {
 		if csvPath != "" {
@@ -82,6 +99,9 @@ func run(databasePath, backupPath, csvPath string, backupOnly bool) error {
 func nowUTC() time.Time { return time.Now().UTC() }
 
 func createVerifiedBackup(databasePath, backupPath string) (int64, error) {
+	if err := backuppath.CheckUserHome(backupPath); err != nil {
+		return 0, err
+	}
 	source, err := filepath.Abs(databasePath)
 	if err != nil {
 		return 0, fmt.Errorf("resolve database path: %w", err)

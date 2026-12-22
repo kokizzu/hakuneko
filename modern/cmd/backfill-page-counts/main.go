@@ -12,6 +12,7 @@ import (
 
 	"github.com/kokizzu/hakuneko-modern/conf"
 	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/internal/backuppath"
 	"github.com/kokizzu/hakuneko-modern/model"
 )
 
@@ -174,6 +175,9 @@ func applyPageCountBackfill(ctx context.Context, store *model.Store, files []mod
 }
 
 func backupDatabase(ctx context.Context, source string) (string, error) {
+	if err := backuppath.CheckUserHome(filepath.Join(os.TempDir(), "hakuneko-page-counts", "library.sqlite")); err != nil {
+		return "", err
+	}
 	directory, err := os.MkdirTemp("", "hakuneko-page-counts-")
 	if err != nil {
 		return "", err

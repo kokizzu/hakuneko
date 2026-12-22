@@ -8,6 +8,7 @@ manifest=${4:-}
 backup=${5:-}
 app_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$app_dir"
+export GOCACHE="${GOCACHE:-/tmp/hakuneko-modern-go-cache}"
 
 unit=hakuneko-go.service
 address=127.0.0.1:4077
@@ -105,6 +106,7 @@ if [ -e "$backup" ]; then
 	printf 'Refusing to overwrite existing database backup: %s\n' "$backup" >&2
 	exit 1
 fi
+go run ./cmd/manga-ratings --backup "$backup" --check-backup-path
 
 service_stopped=1
 systemctl --user stop "$unit"

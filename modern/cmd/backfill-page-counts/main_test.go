@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
@@ -42,6 +43,25 @@ func TestApplyPageCountBackfillStoresImagePageCount(t *testing.T) {
 	}
 	if chapter.PageCount != 2 {
 		t.Fatalf("stored page count = %d; want 2", chapter.PageCount)
+	}
+}
+
+func TestBackupDatabaseRefusesHomeTMPDIR(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "library.sqlite")
+	store, err := model.Open(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", home)
+	if _, err := backupDatabase(context.Background(), source); err == nil || !strings.Contains(err.Error(), "outside the home directory") {
+		t.Fatalf("backupDatabase() error = %v; want home-directory TMPDIR refusal", err)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/kokizzu/hakuneko-modern/conf"
 	"github.com/kokizzu/hakuneko-modern/domain"
+	"github.com/kokizzu/hakuneko-modern/internal/backuppath"
 	"github.com/kokizzu/hakuneko-modern/model"
 	_ "modernc.org/sqlite"
 )
@@ -208,6 +209,9 @@ func isPlaceholderTitle(title string) bool {
 }
 
 func backupDatabase(ctx context.Context, source string) (string, error) {
+	if err := backuppath.CheckUserHome(filepath.Join(os.TempDir(), "hakuneko-nhentai-refresh", "library.sqlite")); err != nil {
+		return "", err
+	}
 	directory, err := os.MkdirTemp("", "hakuneko-nhentai-refresh-")
 	if err != nil {
 		return "", err

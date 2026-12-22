@@ -53,6 +53,27 @@ func TestRunImportsVerifiedRatingsOnlyWithDeployedSchemaAndValidBackup(t *testin
 	}
 }
 
+func TestRunRejectsHomeBackupBeforeDatabaseAccessOrFileCreation(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupPath := filepath.Join(home, ".local", "state", "codex", "hakuneko-backup-path-regression.sqlite")
+	if _, err := os.Lstat(backupPath); err == nil {
+		t.Fatalf("regression path already exists: %s", backupPath)
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+
+	err = run(filepath.Join(t.TempDir(), "missing-library.sqlite"), backupPath, "", true)
+	if err == nil || !strings.Contains(err.Error(), "outside the home directory") {
+		t.Fatalf("run() error = %v; want home-directory backup refusal", err)
+	}
+	if _, err := os.Lstat(backupPath); !os.IsNotExist(err) {
+		t.Fatalf("home backup path was created or cannot be inspected: %v", err)
+	}
+}
+
 func TestVerifyMangaRatingSchemaRejectsPreMigrationDatabase(t *testing.T) {
 	databasePath := filepath.Join(t.TempDir(), "old.sqlite")
 	store, err := model.Open(databasePath)

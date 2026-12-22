@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
@@ -97,5 +98,24 @@ func TestBackupDatabaseIncludesCurrentBookmarkData(t *testing.T) {
 	}
 	if bookmark.Title != "Proper title" {
 		t.Fatalf("backup title = %q, want %q", bookmark.Title, "Proper title")
+	}
+}
+
+func TestBackupDatabaseRefusesHomeTMPDIR(t *testing.T) {
+	source := filepath.Join(t.TempDir(), "source.sqlite")
+	store, err := model.Open(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", home)
+	if _, err := backupDatabase(context.Background(), source); err == nil || !strings.Contains(err.Error(), "outside the home directory") {
+		t.Fatalf("backupDatabase() error = %v; want home-directory TMPDIR refusal", err)
 	}
 }
