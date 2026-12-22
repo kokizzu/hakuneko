@@ -37,6 +37,21 @@ func TestResolveKomikuGodGameFolderToExactBookmarkSource(t *testing.T) {
 	}
 }
 
+func TestResolveKomikuGakuenFolderToExactBookmarkSource(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "komiku", connectorName: "Komiku", mangaID: "/manga/gakuen-1-no-bishoujo-wa-x-x-eshi-no-ore-ni-horeteiru/", title: "Komik Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!?", canonicalTitle: "Komik Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!?", titleID: "title-gakuen-1", directoryName: "Komik Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!-"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("Komiku", "Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!?", index)
+	if status != "matched" || connector != "komiku" || mangaID != "/manga/gakuen-1-no-bishoujo-wa-x-x-eshi-no-ore-ni-horeteiru/" || titleID != "title-gakuen-1" || title != "Komik Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!?" || directory != "Komik Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!-" {
+		t.Fatalf("Komiku Gakuen folder = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact existing bookmark", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Komiku", "Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!? Side Story", index); status != "unknown-title" {
+		t.Fatalf("Komiku Gakuen side-story folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveManhuaUsFolderToExactMangaReadBookmark(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "mangaread", connectorName: "Mangaread", mangaID: "https://www.mangaread.org/manga/the-max-level-players-100th-regression/", title: "The Max-Level Player’s 100th Regression", canonicalTitle: "The Max-Level Player’s 100th Regression", titleID: "title-max-level-player", directoryName: "the-max-level-players-100th-regression"},

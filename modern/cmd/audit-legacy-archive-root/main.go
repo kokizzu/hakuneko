@@ -58,8 +58,8 @@ var legacyConnectorFolderAliases = map[string][]string{
 }
 
 var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias{
-	"comick":      {{folder: "MangaDex", title: "Arctic Cold War"}},
-	"mangak":      {{folder: "ReadWebtoons", title: "Miss Mystic"}},
+	"comick": {{folder: "MangaDex", title: "Arctic Cold War"}},
+	"mangak": {{folder: "ReadWebtoons", title: "Miss Mystic"}},
 	"mangakatana": {
 		{folder: "MangaHasu", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend"},
 		{folder: "MangaDex", title: "Akame ga Kiru! 1.5"},
@@ -101,7 +101,10 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 		{mangaID: "/series/109915/tada-de-wa-dakaremasen", folder: "Tada de wa Dakaremasen"},
 		{mangaID: "/series/26511/the-ruler-of-the-land", folder: "The Ruler of the Land"},
 	},
-	"komiku":    {{mangaID: "/manga/god-game/", folder: "God Game"}},
+	"komiku": {
+		{mangaID: "/manga/god-game/", folder: "God Game"},
+		{mangaID: "/manga/gakuen-1-no-bishoujo-wa-x-x-eshi-no-ore-ni-horeteiru/", folder: "Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!?"},
+	},
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},
 	"mangadex": {
