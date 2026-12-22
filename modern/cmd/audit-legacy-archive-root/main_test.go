@@ -68,6 +68,23 @@ func TestResolveMangaKakalotFunHonkaiFolderToExactMangaHereBookmark(t *testing.T
 	}
 }
 
+func TestResolveMangaDexAkame15FolderToExactMangaKatanaBookmark(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "mangakatana", connectorName: "Mangakatana", mangaID: "https://mangakatana.com/manga/akame-ga-kiru-1-5.24681", title: "Akame ga Kiru! 1.5", canonicalTitle: "Akame ga Kiru! 1.5", titleID: "title-akame-15", directoryName: "akame-ga-kiru-1-5"},
+		{connector: "mangatown", connectorName: "MangaTown", mangaID: "/manga/akame_ga_kiru/", title: "Akame ga Kiru!", canonicalTitle: "Akame ga Kiru!", titleID: "title-akame-main", directoryName: "akame-ga-kiru"},
+		{connector: "mangatown", connectorName: "MangaTown", mangaID: "/manga/akame_ga_kiru_zero/", title: "Akame ga Kiru! Zero", canonicalTitle: "Akame ga Kiru! Zero", titleID: "title-akame-zero", directoryName: "akame-ga-kiru-zero"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("MangaDex", "Akame ga Kiru! 1.5", index)
+	if status != "matched" || connector != "mangakatana" || mangaID != "https://mangakatana.com/manga/akame-ga-kiru-1-5.24681" || titleID != "title-akame-15" || title != "Akame ga Kiru! 1.5" || directory != "akame-ga-kiru-1-5" {
+		t.Fatalf("MangaDex Akame ga Kiru! 1.5 = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact MangaKatana title", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "Akame ga Kiru! Zero", index); status != "unknown-title" {
+		t.Fatalf("MangaDex Akame ga Kiru! Zero folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "fixture", connectorName: "Manga Here", mangaID: "a", title: "Cafe\u0301: First", canonicalTitle: "Café: First", titleID: "title-a", directoryName: "cafe-first"},
