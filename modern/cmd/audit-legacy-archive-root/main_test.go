@@ -37,6 +37,21 @@ func TestResolveKomikuGodGameFolderToExactBookmarkSource(t *testing.T) {
 	}
 }
 
+func TestResolveManhuaUsFolderToExactMangaReadBookmark(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "mangaread", connectorName: "Mangaread", mangaID: "https://www.mangaread.org/manga/the-max-level-players-100th-regression/", title: "The Max-Level Player’s 100th Regression", canonicalTitle: "The Max-Level Player’s 100th Regression", titleID: "title-max-level-player", directoryName: "the-max-level-players-100th-regression"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("Manhua Us", "The Max-Level Player’s 100th Regression", index)
+	if status != "matched" || connector != "mangaread" || mangaID != "https://www.mangaread.org/manga/the-max-level-players-100th-regression/" || titleID != "title-max-level-player" || title != "The Max-Level Player’s 100th Regression" || directory != "the-max-level-players-100th-regression" {
+		t.Fatalf("Manhua Us exact title = status %q connector %q mangaID %q titleID %q title %q directory %q; want the exact existing MangaRead bookmark", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Manhua Us", "The Max-Level Player’s 100th Regression Side Story", index); status != "unknown-title" {
+		t.Fatalf("Manhua Us side-story folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "fixture", connectorName: "Manga Here", mangaID: "a", title: "Cafe\u0301: First", canonicalTitle: "Café: First", titleID: "title-a", directoryName: "cafe-first"},

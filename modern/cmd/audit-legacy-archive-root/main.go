@@ -62,6 +62,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	"mangakatana": {{folder: "MangaHasu", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend"}},
 	"mangaread": {
 		{folder: "MangaHasu", title: "A Warrior Exiled by the Hero and His Lover"},
+		{folder: "Manhua Us", title: "The Max-Level Player’s 100th Regression"},
 		{folder: "MangaHere", title: "Chronicles of Heavenly Demon"},
 		{folder: "MangaKakalotFun", title: "Chronicles of Heavenly Demon"},
 	},
