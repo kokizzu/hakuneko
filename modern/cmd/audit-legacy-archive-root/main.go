@@ -53,7 +53,8 @@ var legacyConnectorFolderAliases = map[string][]string{
 }
 
 var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias{
-	"mangak": {{folder: "ReadWebtoons", title: "Miss Mystic"}},
+	"mangak":    {{folder: "ReadWebtoons", title: "Miss Mystic"}},
+	"mangaread": {{folder: "MangaHasu", title: "A Warrior Exiled by the Hero and His Lover"}},
 }
 
 type sample struct {

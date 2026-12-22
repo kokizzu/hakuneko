@@ -29,6 +29,8 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "kisscomic", connectorName: "Kisscomic", mangaID: "comic-title", title: "The Exact Comic Title", titleID: "title-comic", directoryName: "the-exact-comic-title"},
 		{connector: "mangak", connectorName: "MangaK", mangaID: "miss-mystic", title: "Miss Mystic", canonicalTitle: "Miss Mystic", titleID: "title-miss-mystic", directoryName: "miss-mystic"},
 		{connector: "mangak", connectorName: "MangaK", mangaID: "other-manga", title: "Other Manga", canonicalTitle: "Other Manga", titleID: "title-other-manga", directoryName: "other-manga"},
+		{connector: "mangaread", connectorName: "MangaRead", mangaID: "warrior-exiled", title: "A Warrior Exiled by the Hero and His Lover", canonicalTitle: "A Warrior Exiled by the Hero and His Lover", titleID: "title-warrior-exiled", directoryName: "a-warrior-exiled-by-the-hero-and-his-lover"},
+		{connector: "mangaread", connectorName: "MangaRead", mangaID: "other-manga-read", title: "Other MangaRead Title", canonicalTitle: "Other MangaRead Title", titleID: "title-other-manga-read", directoryName: "other-mangaread-title"},
 	})
 
 	status, _, connector, mangaID, titleID, _, directory := resolveArchiveIdentity("Manga-HERE", "Cafe\u0301 First", index)
@@ -55,6 +57,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "IsekaiScan.to", titleFolder: "The Exact Isekai Title", wantConnector: "isekaiscan"},
 		{connectorFolder: "ReadComicOnline.li (KissComic)", titleFolder: "The Exact Comic Title", wantConnector: "kisscomic"},
 		{connectorFolder: "ReadWebtoons", titleFolder: "Miss Mystic", wantConnector: "mangak"},
+		{connectorFolder: "MangaHasu", titleFolder: "A Warrior Exiled by the Hero and His Lover", wantConnector: "mangaread"},
 	} {
 		status, _, connector, _, _, _, _ := resolveArchiveIdentity(test.connectorFolder, test.titleFolder, index)
 		if status != "matched" || connector != test.wantConnector {
@@ -63,6 +66,9 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("ReadWebtoons", "Other Manga", index); status != "unknown-title" {
 		t.Fatalf("title-scoped ReadWebtoons alias status = %q for unrelated title; want unknown-title", status)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaHasu", "Other MangaRead Title", index); status != "unknown-title" {
+		t.Fatalf("title-scoped MangaHasu alias status = %q for unrelated title; want unknown-title", status)
 	}
 }
 
