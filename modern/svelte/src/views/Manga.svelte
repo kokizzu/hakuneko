@@ -447,10 +447,11 @@
       {#if coverView === 'table'}
       <div class="tableWrap">
         <table class="mangaChapterTable">
-          <thead><tr><th>Chapter</th><th>Connector</th><th>Language</th><th>Action</th></tr></thead>
+          <thead><tr><th>Connector</th><th>Chapter</th><th>Language</th><th>Action</th></tr></thead>
           <tbody>
             {#each displayChapters as chapter}
               <tr>
+                <td><span class="sourcePill" title={`${chapter.connector || 'unknown'} · ${chapter.mangaId || ''}`}>{chapter.connectorName || chapter.connector || 'unknown'}</span></td>
                 <td class="titleCell">
                   <div class="mangaChapterTitle">
                     <CoverThumbnail connector={connector} mangaId={mangaId} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} href={chapterCoverURL(chapter)} />
@@ -468,7 +469,6 @@
                     {#if chapter.queueError}<small class="queueInlineError" title={chapter.queueError}>{chapter.queueError}</small>{/if}
                   </div>
                 </td>
-                <td><span class="sourcePill" title={`${chapter.connector || 'unknown'} · ${chapter.mangaId || ''}`}>{chapter.connectorName || chapter.connector || 'unknown'}</span></td>
                 <td><span class="languagePill">{chapter.language || 'unknown'}</span></td>
                 <td class="chapterActionCell">
                   {#if chapter.downloaded}
