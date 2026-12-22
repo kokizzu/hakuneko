@@ -33,6 +33,11 @@ type sourceIndex struct {
 	byConnector map[string]map[string]map[sourceKey]sourceRecord
 }
 
+type legacyConnectorFolderAlias struct {
+	folder string
+	title  string
+}
+
 type archiveRecord struct {
 	path, topLevel, titleFolder, extension string
 	status, reason                         string
@@ -45,6 +50,10 @@ type archiveRecord struct {
 var legacyConnectorFolderAliases = map[string][]string{
 	"isekaiscan": {"IsekaiScan.to"},
 	"kisscomic":  {"ReadComicOnline.li (KissComic)"},
+}
+
+var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias{
+	"mangak": {{folder: "ReadWebtoons", title: "Miss Mystic"}},
 }
 
 type sample struct {
@@ -410,6 +419,12 @@ func buildSourceIndex(sources []sourceRecord) sourceIndex {
 	for _, source := range sources {
 		key := sourceKey{connector: source.connector, mangaID: source.mangaID}
 		aliases := append([]string{source.connector, source.connectorName}, legacyConnectorFolderAliases[strings.ToLower(source.connector)]...)
+		for _, alias := range legacyScopedConnectorFolderAliases[strings.ToLower(source.connector)] {
+			aliasTitleKey := folderKey(alias.title)
+			if aliasTitleKey != "" && (aliasTitleKey == folderKey(source.title) || aliasTitleKey == folderKey(source.canonicalTitle)) {
+				aliases = append(aliases, alias.folder)
+			}
+		}
 		for _, alias := range aliases {
 			connectorKey := folderKey(alias)
 			if connectorKey == "" {

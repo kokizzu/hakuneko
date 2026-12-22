@@ -424,6 +424,9 @@ func TestBuildTransferPlanSelectsOnlyVerifiedUntrackedCBZ(t *testing.T) {
 	if err := store.SaveChapter(ctx, "fixture", "series-1", "chapter-2", "Chapter 2", "en", "available", "", ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "series-1", []model.CachedChapter{{ID: "chapter-3", Title: "Chapter 3", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.RecordReadingProgressAtPage(ctx, "fixture", "series-1", "chapter-2", domain.ChapterTitleKey("Chapter 2", "en"), "Chapter 2", 7); err != nil {
 		t.Fatal(err)
 	}
@@ -433,6 +436,8 @@ func TestBuildTransferPlanSelectsOnlyVerifiedUntrackedCBZ(t *testing.T) {
 
 	chapterOne := filepath.Join(sourceRoot, "Fixture", "Series", "Chapter 1.cbz")
 	writeTestCBZ(t, chapterOne)
+	chapterThree := filepath.Join(sourceRoot, "Fixture", "Series", "Chapter 3.cbz")
+	writeTestCBZ(t, chapterThree)
 	chapterTwo := filepath.Join(sourceRoot, "Fixture", "Series", "Chapter 2.rar")
 	if err := os.WriteFile(chapterTwo, []byte("not inspected as a RAR"), 0o600); err != nil {
 		t.Fatal(err)
@@ -450,7 +455,7 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	if _, err := manifest.Exec(`INSERT INTO audit_meta(id,database_path,source_root,state) VALUES(1,?,?,?)`, databasePath, sourceRoot, "complete"); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{chapterOne, chapterTwo} {
+	for _, path := range []string{chapterOne, chapterTwo, chapterThree} {
 		info, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
@@ -476,8 +481,8 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Ready != 1 || result.StatusCounts["blocked-reader-format"] != 1 || result.AlreadyTracked != 0 {
-		t.Fatalf("transfer plan summary = %+v; want one ready CBZ, one unsupported RAR, and no tracked rows", result)
+	if result.Ready != 2 || result.StatusCounts["blocked-reader-format"] != 1 || result.AlreadyTracked != 0 {
+		t.Fatalf("transfer plan summary = %+v; want two ready CBZs including the cached-only chapter, one unsupported RAR, and no tracked rows", result)
 	}
 	plan, err := openReadOnly(planPath)
 	if err != nil {
@@ -539,8 +544,8 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	if err != nil {
 		t.Fatal(err)
 	}
-	if apply.Applied != 1 || apply.Pending != 0 || apply.Blocked != 0 {
-		t.Fatalf("archive apply summary = %+v; want one applied item and no pending or blocked items", apply)
+	if apply.Applied != 2 || apply.Pending != 0 || apply.Blocked != 0 {
+		t.Fatalf("archive apply summary = %+v; want both the state-row and cached-only chapter applied with no pending or blocked items", apply)
 	}
 	if _, err := os.Stat(chapterOne); !os.IsNotExist(err) {
 		t.Fatalf("verified source archive was not moved: stat error %v", err)
@@ -562,6 +567,10 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	}
 	if downloaded.Path != target || downloaded.PageCount != 1 {
 		t.Fatalf("imported chapter = %+v; want canonical path %q and one page", downloaded, target)
+	}
+	chapterThreeTarget := filepath.Join(domain.CanonicalTitleSourceDirectory(targetRoot, "Series", "fixture", "series-1", "en"), "Chapter 3.cbz")
+	if downloaded, err := store.GetDownloadedChapter(ctx, "fixture", "series-1", domain.ChapterTitleKey("Chapter 3", "en")); err != nil || downloaded.Path != chapterThreeTarget {
+		t.Fatalf("cached-only chapter import = %+v, err=%v; want chapter 3 at %q", downloaded, err, chapterThreeTarget)
 	}
 	state, path, found, err := store.ChapterState(ctx, "fixture", "series-1", "chapter-1", "en")
 	if err != nil || !found || state != "downloaded" || path != target {

@@ -23,6 +23,9 @@ func TestReportMatchesLegacyFilesWithoutChangingLibrary(t *testing.T) {
 	if _, err := store.AddBookmarks(ctx, []model.Bookmark{{Connector: "fixture", ConnectorName: "Fixture", MangaID: "series-1", Title: "Series"}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.ReplaceChapterCache(ctx, "fixture", "series-1", []model.CachedChapter{{ID: "chapter-3", Title: "Chapter 3", Language: "en"}}); err != nil {
+		t.Fatal(err)
+	}
 	for _, chapter := range []struct {
 		id, title, language string
 	}{{"chapter-1", "Chapter 1", "en"}, {"chapter-2", "Chapter 2", "en"}, {"chapter-4a", "Chapter 4", "en"}, {"chapter-4b", "Chapter 4", "en"}, {"chapter-5-en", "Chapter 5", "en"}, {"chapter-5-id", "Chapter 5", "id"}, {"chapter-6", "Chapter 6", ""}} {
@@ -73,6 +76,7 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	if _, err := manifest.Exec(`INSERT INTO archives(source_path,connector,manga_id,title,directory_name,status) VALUES
 ('Fixture/Series/Chapter 1.cbz','fixture','series-1','Series','series','matched'),
 ('Fixture/Series/Chapter 2.cbz','fixture','series-1','Series','series','matched'),
+('Fixture/Series/Chapter 3.cbz','fixture','series-1','Series','series','matched'),
 ('Fixture/Series/Chapter 4.cbz','fixture','series-1','Series','series','matched'),
 ('Fixture/Series/Chapter 5 (en).cbz','fixture','series-1','Series','series','matched'),
 ('Fixture/Series/Chapter 6.cbz','fixture','series-1','Series','series','matched'),
@@ -88,11 +92,11 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Archives != 7 || result.ExactTitle != 4 || result.Ambiguous != 1 || result.Unmatched != 1 || result.AlreadyTracked != 2 || result.KnownChapterNoDownloadRow != 2 || result.ByStatus["title-unknown-connector"] != 1 {
-		t.Fatalf("chapter report = %+v; want four exact matches, two tracked, two known chapters without download rows, one ambiguous, one unmatched, and one unknown connector", result)
+	if result.Archives != 8 || result.ExactTitle != 5 || result.Ambiguous != 1 || result.Unmatched != 1 || result.AlreadyTracked != 2 || result.KnownChapterNoDownloadRow != 3 || result.ByStatus["title-unknown-connector"] != 1 {
+		t.Fatalf("chapter report = %+v; want five exact matches including the cached-only chapter, two tracked, three known chapters without download rows, one ambiguous, one unmatched, and one unknown connector", result)
 	}
 	if len(result.Samples) != 7 {
-		t.Fatalf("samples = %+v; want one visible sample per archive", result.Samples)
+		t.Fatalf("samples = %+v; want the existing two-per-status sample cap", result.Samples)
 	}
 	after, err := os.Stat(databasePath)
 	if err != nil {

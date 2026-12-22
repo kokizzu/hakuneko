@@ -1564,7 +1564,10 @@ func loadArchives(ctx context.Context, manifest *sql.DB) ([]archiveRecord, error
 func loadChapterIndex(ctx context.Context, db queryer) (map[sourceIdentity]map[string][]chapterRecord, map[sourceIdentity]map[string][]chapterRecord, error) {
 	byTitle := make(map[sourceIdentity]map[string][]chapterRecord)
 	byNumber := make(map[sourceIdentity]map[string][]chapterRecord)
-	rows, err := db.QueryContext(ctx, `SELECT connector,manga_id,chapter_id,title,language FROM chapters ORDER BY connector,manga_id,chapter_id,language`)
+	rows, err := db.QueryContext(ctx, `SELECT connector,manga_id,chapter_id,title,language FROM chapters
+UNION
+SELECT connector,manga_id,chapter_id,title,language FROM chapter_cache
+ORDER BY connector,manga_id,chapter_id,language`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read cached chapter records: %w", err)
 	}
