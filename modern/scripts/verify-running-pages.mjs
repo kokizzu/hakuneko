@@ -202,6 +202,9 @@ try {
     activePageLabel = page.label;
     completedPaths.clear();
     const navigationStartedAt = Date.now();
+    if (page.label === 'reader' && readerURL) {
+      await command('Network.setCacheDisabled', { cacheDisabled: true });
+    }
     if (page.label === 'bookmarks') {
       await command('Emulation.setDeviceMetricsOverride', { width: 1600, height: 900, deviceScaleFactor: 1, mobile: false });
     }
@@ -480,30 +483,135 @@ try {
       let nextState;
       let nextPosition = currentPosition;
       let nextIndices = currentIndices;
-      if (currentState.layout === 'scroll' && readerData.expectedStart === (readerData.pages.at(-1)?.pageIndex ?? readerData.pages.at(-1)?.index)) {
-        assert.equal(currentState.nextDisabled, true, 'the final long page has no next page to wrap to');
-        const before = await evaluate('({ window: window.scrollY, stack: document.querySelector(".readerStack")?.scrollTop || 0 })');
-        await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
-        await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
-        nextState = await waitUntil(
-          () => evaluate(`(() => {
-            const image = document.querySelector('.readerStack .readerImage[data-page-index="${readerData.expectedStart}"]');
-            const bounds = image?.getBoundingClientRect();
-            return { position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', index: Number(image?.dataset.pageIndex), loaded: Boolean(image?.complete && image.naturalWidth > 0), inViewport: Boolean(bounds && bounds.top < innerHeight && bounds.bottom > 0), window: window.scrollY, stack: document.querySelector('.readerStack')?.scrollTop || 0 };
-          })()`),
-          (state) => state.loaded && state.inViewport && Math.max(state.window, state.stack) > Math.max(before.window, before.stack),
-          'PageDown within the resumed final long page',
-        );
-        assert.equal(nextState.position, currentPosition, `PageDown stays on the resumed final page instead of jumping to an early page: ${JSON.stringify(nextState)}`);
-        assert.equal(nextState.index, readerData.expectedStart, `the visible page remains the requested final page: ${JSON.stringify(nextState)}`);
-        nextIndices = [nextState.index];
+      if (currentState.layout === 'scroll' && !currentState.nextDisabled) {
+        const beforeScroll = await evaluate(`(() => {
+          const stage = document.querySelector('.readerStage');
+          const stack = document.querySelector('.readerStack');
+          return {
+            position: document.querySelector('.readerPagePosition')?.textContent.trim() || '',
+            window: window.scrollY,
+            windowMax: Math.max(0, document.documentElement.scrollHeight - innerHeight),
+            stage: stage?.scrollTop || 0,
+            stageMax: stage ? Math.max(0, stage.scrollHeight - stage.clientHeight) : 0,
+            stack: stack?.scrollTop || 0,
+            stackMax: stack ? Math.max(0, stack.scrollHeight - stack.clientHeight) : 0,
+          };
+        })()`);
+        const canScroll = beforeScroll.windowMax > beforeScroll.window + 1 || beforeScroll.stageMax > beforeScroll.stage + 1 || beforeScroll.stackMax > beforeScroll.stack + 1;
+        if (canScroll) {
+          await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+          await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+          const afterScroll = await waitUntil(
+            () => evaluate(`(() => {
+              const stage = document.querySelector('.readerStage');
+              const stack = document.querySelector('.readerStack');
+              return {
+                position: document.querySelector('.readerPagePosition')?.textContent.trim() || '',
+                window: window.scrollY,
+                stage: stage?.scrollTop || 0,
+                stack: stack?.scrollTop || 0,
+                imageIndices: [...document.querySelectorAll('.readerStack .readerImage')].filter((image) => {
+                  const bounds = image.getBoundingClientRect();
+                  return bounds.top < innerHeight && bounds.bottom > 0;
+                }).map((image) => Number(image.dataset.pageIndex)),
+              };
+            })()`),
+            (state) => state.window > beforeScroll.window || state.stage > beforeScroll.stage || state.stack > beforeScroll.stack,
+            'PageDown scrolls the current long page before advancing',
+          );
+          assert.equal(afterScroll.position, currentPosition, `PageDown scrolls the current long page without advancing the page marker: ${JSON.stringify({ beforeScroll, afterScroll })}`);
+          process.stdout.write(`reader PageDown: scrolled within ${currentPosition}; page marker did not advance\n`);
+        }
+      }
+      if (currentState.nextDisabled) {
+        assert.equal(Number.isInteger(expectedNextStart), false, `disabled Next page has no following archive entry (${JSON.stringify({ currentPosition, expectedNextStart })})`);
+        if (currentState.layout === 'scroll') {
+          const before = await evaluate('({ window: window.scrollY, stack: document.querySelector(".readerStack")?.scrollTop || 0 })');
+          await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+          await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+          nextState = await waitUntil(
+            () => evaluate(`(() => {
+              const image = document.querySelector('.readerStack .readerImage[data-page-index="${readerData.expectedStart}"]');
+              const bounds = image?.getBoundingClientRect();
+              return { position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', index: Number(image?.dataset.pageIndex), loaded: Boolean(image?.complete && image.naturalWidth > 0), inViewport: Boolean(bounds && bounds.top < innerHeight && bounds.bottom > 0), window: window.scrollY, stack: document.querySelector('.readerStack')?.scrollTop || 0 };
+            })()`),
+            (state) => state.loaded && state.inViewport && Math.max(state.window, state.stack) > Math.max(before.window, before.stack),
+            'PageDown within the resumed final long page',
+          );
+          assert.equal(nextState.position, currentPosition, `PageDown stays on the resumed final page instead of jumping to an early page: ${JSON.stringify(nextState)}`);
+          assert.equal(nextState.index, readerData.expectedStart, `the visible page remains the requested final page: ${JSON.stringify(nextState)}`);
+          nextIndices = [nextState.index];
+        } else {
+          await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+          await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown', windowsVirtualKeyCode: 34, nativeVirtualKeyCode: 34 });
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          nextState = await evaluate(`(() => ({
+            position: document.querySelector('.readerPagePosition')?.textContent.trim() || '',
+            nextDisabled: Boolean([...document.querySelectorAll('.readerPageControls button')].find((button) => button.textContent.trim() === 'Next page')?.disabled),
+            visible: [...document.querySelectorAll('.readerStage > .readerImage')].map((image) => Number(image.dataset.pageIndex)),
+          }))()`);
+          assert.equal(nextState.position, currentPosition, `PageDown on a non-scrollable final page does not wrap to an early page: ${JSON.stringify(nextState)}`);
+          assert.equal(nextState.nextDisabled, true, `the final page has no next archive entry: ${JSON.stringify(nextState)}`);
+          assert.deepEqual(nextState.visible.sort((left, right) => left - right), currentIndices, `the same final page remains visible: ${JSON.stringify(nextState)}`);
+          nextIndices = currentIndices;
+        }
       } else {
         assert.ok(Number.isInteger(expectedNextStart), `there is no archive entry after ${currentPosition}`);
+        await evaluate(`(() => {
+          const NativeImage = window.Image;
+          const source = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+          window.__nativeReaderImage = NativeImage;
+          window.__delayNextReaderImage = true;
+          window.Image = function () {
+            const image = new NativeImage();
+            Object.defineProperty(image, 'src', {
+              configurable: true,
+              get() { return source.get.call(this); },
+              set(value) {
+                if (window.__delayNextReaderImage) {
+                  window.__delayNextReaderImage = false;
+                  window.__releaseReaderImage = () => source.set.call(this, value);
+                  return;
+                }
+                source.set.call(this, value);
+              },
+            });
+            return image;
+          };
+        })()`);
         await evaluate(`(() => {
           const button = [...document.querySelectorAll('.readerPageControls button')].find((item) => item.textContent.trim() === 'Next page');
           if (!button || button.disabled) throw new Error('Next page is unavailable from ' + ${JSON.stringify(currentPosition)});
           button.click();
         })()`);
+        const heldImageState = await waitUntil(
+          () => evaluate(`(() => {
+            const stageImages = [...document.querySelectorAll('.readerStage > .readerImage')];
+            return {
+              position: document.querySelector('.readerPagePosition')?.textContent.trim() || '',
+              loading: Boolean(document.querySelector('.readerPageLoading')),
+              releaseReady: typeof window.__releaseReaderImage === 'function',
+              transitionVisible: Boolean(document.querySelector('.readerSwipeViewport')),
+              visible: stageImages.map((image) => {
+                const bounds = image.getBoundingClientRect();
+                return {
+                  index: Number(image.dataset.pageIndex),
+                  loaded: image.complete && image.naturalWidth > 0,
+                  visible: Number(getComputedStyle(image).opacity) > 0 && bounds.width > 0 && bounds.height > 0,
+                };
+              }),
+            };
+          })()`),
+          (state) => state.releaseReady && state.loading && state.visible.length > 0,
+          'cold next-page image held before paint',
+          15000,
+        );
+        assert.equal(heldImageState.position, currentPosition, `reader position stays on the old spread while the cold next image is held: ${JSON.stringify(heldImageState)}`);
+        assert.deepEqual(heldImageState.visible.map((image) => image.index).sort((left, right) => left - right), currentIndices, `the old spread remains in the stage while the cold next image is held: ${JSON.stringify(heldImageState)}`);
+        assert.ok(heldImageState.visible.every((image) => image.loaded && image.visible), `the old spread remains painted while the cold next image is held: ${JSON.stringify(heldImageState)}`);
+        assert.equal(heldImageState.transitionVisible, false, `the swipe overlay is not shown before its incoming image is ready: ${JSON.stringify(heldImageState)}`);
+        process.stdout.write(`reader cold first-forward: retained loaded spread ${currentIndices.join(',')} while next image was held; released before paint\n`);
+        await evaluate('window.__releaseReaderImage(); window.Image = window.__nativeReaderImage');
         if (process.env.HAKUNEKO_READER_DEBUG === '1') {
           const immediate = await evaluate(`(() => ({ position: document.querySelector('.readerPagePosition')?.textContent.trim() || '', loading: Boolean(document.querySelector('.readerPageLoading')), stage: [...document.querySelectorAll('.readerStage > .readerImage')].map((image) => Number(image.dataset.pageIndex)), stack: [...document.querySelectorAll('.readerStack > .readerImage')].length, window: window.scrollY }))()`);
           process.stdout.write(`reader immediately after next: ${JSON.stringify(immediate)}\n`);
