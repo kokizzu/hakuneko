@@ -94,6 +94,7 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 		{mangaID: "/series/109915/tada-de-wa-dakaremasen", folder: "Tada de wa Dakaremasen"},
 		{mangaID: "/series/26511/the-ruler-of-the-land", folder: "The Ruler of the Land"},
 	},
+	"komiku":    {{mangaID: "/manga/god-game/", folder: "God Game"}},
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},
 	"mangadex": {

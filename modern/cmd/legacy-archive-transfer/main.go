@@ -625,6 +625,7 @@ type transferConflictPageItem struct {
 	SourceHashMatchesPlan    bool   `json:"sourceHashMatchesPlan"`
 	SourceHashWasRecorded    bool   `json:"sourceHashWasRecorded"`
 	TargetDownloadPath       string `json:"targetDownloadPath,omitempty"`
+	TargetRecordedTitleKey   string `json:"targetRecordedTitleKey,omitempty"`
 	TargetRecordedPageCount  int    `json:"targetRecordedPageCount"`
 	SamePageSequence         bool   `json:"samePageSequence"`
 	SafeDuplicateCopy        bool   `json:"safeDuplicateCopy"`
@@ -878,7 +879,10 @@ func compareBlockedPageConflicts(ctx context.Context, planPath string) (transfer
 		}
 		item.SamePageSequence = sourceErr == nil && targetErr == nil && item.SourcePageCount > 0 && item.SourcePageCount == item.TargetPageCount && item.SourcePageCount == plannedPages && item.SourcePageSequenceSHA256 == item.TargetPageSequenceSHA256
 		var recordedPath string
-		dbErr := library.QueryRowContext(ctx, `SELECT download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, item.TitleKey).Scan(&recordedPath, &item.TargetRecordedPageCount)
+		dbErr := library.QueryRowContext(ctx, `SELECT title_key,download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, item.TitleKey).Scan(&item.TargetRecordedTitleKey, &recordedPath, &item.TargetRecordedPageCount)
+		if errors.Is(dbErr, sql.ErrNoRows) {
+			dbErr = library.QueryRowContext(ctx, `SELECT title_key,download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND download_path=? ORDER BY title_key LIMIT 1`, item.Connector, item.MangaID, item.TargetPath).Scan(&item.TargetRecordedTitleKey, &recordedPath, &item.TargetRecordedPageCount)
+		}
 		if dbErr == nil {
 			item.TargetDownloadPath = recordedPath
 		}
@@ -1555,9 +1559,13 @@ func validateReviewedConflictTarget(ctx context.Context, library *sql.DB, target
 	if pageCount != item.TargetPageCount || digest != item.TargetPageSequenceSHA256 {
 		return errors.New("canonical target page sequence changed since comparison")
 	}
+	recordedTitleKey := item.TargetRecordedTitleKey
+	if recordedTitleKey == "" {
+		recordedTitleKey = item.TitleKey
+	}
 	var recordedPath string
 	var recordedPageCount int
-	if err := library.QueryRowContext(ctx, `SELECT download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, item.TitleKey).Scan(&recordedPath, &recordedPageCount); err != nil {
+	if err := library.QueryRowContext(ctx, `SELECT download_path,page_count FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, item.Connector, item.MangaID, recordedTitleKey).Scan(&recordedPath, &recordedPageCount); err != nil {
 		return fmt.Errorf("read exact canonical download row: %w", err)
 	}
 	if filepath.Clean(recordedPath) != filepath.Clean(item.TargetPath) || recordedPageCount != item.TargetPageCount {

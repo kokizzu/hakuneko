@@ -20,6 +20,23 @@ func TestFolderKeyNormalizesUnicodeAndDropsPunctuation(t *testing.T) {
 	}
 }
 
+func TestResolveKomikuGodGameFolderToExactBookmarkSource(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "komiku", connectorName: "Komiku", mangaID: "/manga/god-game/", title: "Komik God Game", canonicalTitle: "Komik God Game", titleID: "title-god-game", directoryName: "komik-god-game"},
+		{connector: "komiku", connectorName: "Komiku", mangaID: "/manga/god-game-side-story/", title: "God Game Side Story", canonicalTitle: "God Game Side Story", titleID: "title-god-game-side-story", directoryName: "god-game-side-story"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("Komiku", "God Game", index)
+	if status != "matched" || connector != "komiku" || mangaID != "/manga/god-game/" || titleID != "title-god-game" || title != "Komik God Game" || directory != "komik-god-game" {
+		t.Fatalf("Komiku God Game folder = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact God Game bookmark", status, connector, mangaID, titleID, title, directory)
+	}
+
+	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("Komiku", "God Game Side Story", index)
+	if status != "matched" || connector != "komiku" || mangaID != "/manga/god-game-side-story/" || titleID != "title-god-game-side-story" {
+		t.Fatalf("Komiku God Game side-story folder = status %q connector %q mangaID %q titleID %q; want the separate exact side-story bookmark", status, connector, mangaID, titleID)
+	}
+}
+
 func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "fixture", connectorName: "Manga Here", mangaID: "a", title: "Cafe\u0301: First", canonicalTitle: "Café: First", titleID: "title-a", directoryName: "cafe-first"},

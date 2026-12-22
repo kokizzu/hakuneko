@@ -80,6 +80,35 @@ func TestComparePlanTimeTargetExistsConflictRequiresExactDatabaseTarget(t *testi
 	}
 }
 
+func TestComparePlanTimeTargetConflictFindsDatabaseRowByExactPathWhenTitleKeyDiffers(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	setPlanTimeTargetExistsConflict(t, fixture)
+	planDB, err := sql.Open("sqlite", fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planDB.Exec(`UPDATE transfer_items SET title_key=? WHERE source_path=?`, domain.ChapterTitleKey("Chapter 1", "id"), fixture.sourcePath); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	if err := planDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Compared != 1 || report.SamePageSequence != 1 || report.SafeDuplicateCopy != 1 || !report.Items[0].SafeDuplicateCopy || report.Items[0].TargetRecordedTitleKey != fixture.titleKey {
+		t.Fatalf("different-title-key exact-path report = %+v; want one verified exact duplicate recorded at the exact target path", report)
+	}
+	reportPath := writeConflictComparisonReport(t, fixture.base, report)
+	result, err := applyReviewedConflictDuplicates(context.Background(), fixture.planPath, reportPath)
+	if err != nil || result.Removed != 1 || result.Failed != 0 {
+		t.Fatalf("different-title-key exact-path cleanup = %+v, err=%v; want one source copy removed after target-path recheck", result, err)
+	}
+}
+
 func TestApplyReviewedPlanTimeTargetExistsDuplicatePreservesReadingProgress(t *testing.T) {
 	fixture := newBlockedConflictFixture(t)
 	setPlanTimeTargetExistsConflict(t, fixture)
