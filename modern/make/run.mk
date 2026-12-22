@@ -42,7 +42,7 @@ user-service-verify:
 user-service-status:
 	sh ./scripts/user-service.sh status
 
-.PHONY: title-storage-plan title-storage-report title-storage-apply title-storage-verify title-storage-rollback title-storage-verify-rollback
+.PHONY: title-storage-plan title-storage-report title-storage-list title-storage-apply title-storage-verify title-storage-rollback title-storage-verify-rollback
 title-storage-plan:
 	test -n "$(TITLE_STORAGE_DOWNLOAD_ROOT)"
 	go run ./cmd/migrate-title-storage --mode plan --database "$(TITLE_STORAGE_DATABASE)" --download-root "$(TITLE_STORAGE_DOWNLOAD_ROOT)" --manifest "$(TITLE_STORAGE_MANIFEST)"
@@ -50,6 +50,10 @@ title-storage-plan:
 title-storage-report:
 	test -n "$(TITLE_STORAGE_DOWNLOAD_ROOT)"
 	go run ./cmd/migrate-title-storage --mode report --database "$(TITLE_STORAGE_DATABASE)" --download-root "$(TITLE_STORAGE_DOWNLOAD_ROOT)" --manifest "$(TITLE_STORAGE_MANIFEST)"
+
+title-storage-list:
+	test -n "$(TITLE_STORAGE_DOWNLOAD_ROOT)"
+	go run ./cmd/migrate-title-storage --mode list --database "$(TITLE_STORAGE_DATABASE)" --download-root "$(TITLE_STORAGE_DOWNLOAD_ROOT)" --manifest "$(TITLE_STORAGE_MANIFEST)"
 
 title-storage-apply:
 	test -n "$(TITLE_STORAGE_DOWNLOAD_ROOT)"

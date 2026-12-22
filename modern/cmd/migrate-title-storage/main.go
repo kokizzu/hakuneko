@@ -28,17 +28,29 @@ type options struct {
 }
 
 type migrationSummary struct {
-	Mode          string               `json:"mode"`
-	Manifest      string               `json:"manifest"`
-	Planned       int                  `json:"planned"`
-	Moved         int                  `json:"moved"`
-	Verified      int                  `json:"verified"`
-	InodeRemapped int                  `json:"inodeRemapped,omitempty"`
-	Already       int                  `json:"alreadyAtTarget"`
-	Blocked       int                  `json:"blocked"`
-	RolledBack    int                  `json:"rolledBack"`
-	ElapsedMS     int64                `json:"elapsedMs"`
-	Plan          *migrationPlanReport `json:"plan,omitempty"`
+	Mode          string                 `json:"mode"`
+	Manifest      string                 `json:"manifest"`
+	Planned       int                    `json:"planned"`
+	Items         []migrationFilePreview `json:"items,omitempty"`
+	Moved         int                    `json:"moved"`
+	Verified      int                    `json:"verified"`
+	InodeRemapped int                    `json:"inodeRemapped,omitempty"`
+	Already       int                    `json:"alreadyAtTarget"`
+	Blocked       int                    `json:"blocked"`
+	RolledBack    int                    `json:"rolledBack"`
+	ElapsedMS     int64                  `json:"elapsedMs"`
+	Plan          *migrationPlanReport   `json:"plan,omitempty"`
+}
+
+type migrationFilePreview struct {
+	Connector string `json:"connector"`
+	MangaID   string `json:"mangaId"`
+	TitleKey  string `json:"titleKey"`
+	Title     string `json:"title"`
+	Language  string `json:"language"`
+	Source    string `json:"source"`
+	Target    string `json:"target"`
+	Bytes     int64  `json:"bytes"`
 }
 
 type migrationPlanReport struct {
@@ -136,7 +148,7 @@ type sqliteQueryer interface {
 }
 
 func main() {
-	mode := flag.String("mode", "", "plan, report, apply, verify, verify-rollback, or rollback")
+	mode := flag.String("mode", "", "plan, report, list, apply, verify, verify-rollback, or rollback")
 	database := flag.String("database", "", "HakuNeko library SQLite path")
 	root := flag.String("download-root", "", "configured downloads root")
 	manifest := flag.String("manifest", "", "durable SQLite migration manifest")
@@ -156,6 +168,8 @@ func main() {
 		summary, err = verifyPlan(ctx, config)
 	case "report":
 		summary, err = reportPlan(ctx, config)
+	case "list":
+		summary, err = listPlan(ctx, config)
 	case "verify-rollback":
 		summary, err = verifyRollbackPlan(ctx, config)
 	case "rollback":
@@ -471,6 +485,52 @@ func reportPlan(ctx context.Context, raw options) (migrationSummary, error) {
 	}
 	sort.Slice(report.BlockedByReason, func(i, j int) bool { return report.BlockedByReason[i].Category < report.BlockedByReason[j].Category })
 	return migrationSummary{Mode: "report", Manifest: config.manifest, Plan: report, ElapsedMS: time.Since(started).Milliseconds()}, nil
+}
+
+func listPlan(ctx context.Context, raw options) (migrationSummary, error) {
+	started := time.Now()
+	config, manifest, live, err := openMigration(ctx, raw, false)
+	if err != nil {
+		return migrationSummary{}, err
+	}
+	defer manifest.Close()
+	defer live.Close()
+	state, err := migrationState(ctx, manifest)
+	if err != nil {
+		return migrationSummary{}, err
+	}
+	if state != "planned" {
+		return migrationSummary{}, fmt.Errorf("cannot list pending title-storage moves from manifest state %q; expected planned", state)
+	}
+	moves, err := listPlannedMoves(ctx, manifest)
+	if err != nil {
+		return migrationSummary{}, err
+	}
+	return migrationSummary{Mode: "list", Manifest: config.manifest, Planned: len(moves), Items: moves, ElapsedMS: time.Since(started).Milliseconds()}, nil
+}
+
+func listPlannedMoves(ctx context.Context, manifest *sql.DB) ([]migrationFilePreview, error) {
+	moves, err := listMoves(ctx, manifest)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]migrationFilePreview, 0)
+	for _, move := range moves {
+		if move.State != "planned" {
+			continue
+		}
+		result = append(result, migrationFilePreview{
+			Connector: move.Connector,
+			MangaID:   move.MangaID,
+			TitleKey:  move.TitleKey,
+			Title:     move.Title,
+			Language:  move.Language,
+			Source:    move.SourcePath,
+			Target:    move.TargetPath,
+			Bytes:     move.Size,
+		})
+	}
+	return result, nil
 }
 
 func canonicalTitleIDs(ctx context.Context, db *sql.DB) (map[string]string, error) {

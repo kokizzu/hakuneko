@@ -297,6 +297,13 @@ func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) 
 	if err != nil || report.Plan == nil || report.Plan.Total != 1 || len(report.Plan.SampleMoves) != 1 {
 		t.Fatalf("migration report = %+v err=%v; want one reviewed source/target path", report, err)
 	}
+	listed, err := listPlan(ctx, config)
+	if err != nil || listed.Planned != 1 || len(listed.Items) != 1 {
+		t.Fatalf("planned move listing = %+v err=%v; want one exact move", listed, err)
+	}
+	if listed.Items[0].Source != oldPath || listed.Items[0].Target != filepath.Join(domain.CanonicalTitleSourceDirectory(downloadRoot, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, "en"), "Chapter 2.cbz") || listed.Items[0].Bytes != int64(len("chapter archive fixture")) {
+		t.Fatalf("planned move listing = %+v; want exact source, canonical target, and file size", listed.Items[0])
+	}
 	if _, err := applyPlan(ctx, config); err != nil {
 		t.Fatal(err)
 	}
