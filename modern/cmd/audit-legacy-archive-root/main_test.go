@@ -31,6 +31,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "mangak", connectorName: "MangaK", mangaID: "other-manga", title: "Other Manga", canonicalTitle: "Other Manga", titleID: "title-other-manga", directoryName: "other-manga"},
 		{connector: "mangaread", connectorName: "MangaRead", mangaID: "warrior-exiled", title: "A Warrior Exiled by the Hero and His Lover", canonicalTitle: "A Warrior Exiled by the Hero and His Lover", titleID: "title-warrior-exiled", directoryName: "a-warrior-exiled-by-the-hero-and-his-lover"},
 		{connector: "mangaread", connectorName: "MangaRead", mangaID: "other-manga-read", title: "Other MangaRead Title", canonicalTitle: "Other MangaRead Title", titleID: "title-other-manga-read", directoryName: "other-mangaread-title"},
+		{connector: "mangaread", connectorName: "MangaRead", mangaID: "https://www.mangaread.org/manga/chronicles-of-heavenly-demon-manhwa/", title: "CHRONICLES OF HEAVENLY DEMON", canonicalTitle: "CHRONICLES OF HEAVENLY DEMON", titleID: "title-chronicles-heavenly-demon", directoryName: "chronicles-of-heavenly-demon"},
 		{connector: "mangatown", connectorName: "MangaTown", mangaID: "https://www.mangatown.com/manga/koko_wa_makasete_sakini_ike_wo_shitai_shinitagari_no_nozomanu_uchuu_gekokujou/", title: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou", canonicalTitle: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou", titleID: "title-koko", directoryName: "koko-wa-makasete"},
 		{connector: "mangatown", connectorName: "MangaTown", mangaID: "other-mangatown-title", title: "Other MangaTown Title", canonicalTitle: "Other MangaTown Title", titleID: "title-other-mangatown", directoryName: "other-mangatown-title"},
 		{connector: "mangatown", connectorName: "MangaTown", mangaID: "https://mangatown.com/manga/ansatsu_skill_de_isekai_saikyou/", title: "Ansatsu Skill de Isekai Saikyou", canonicalTitle: "Ansatsu Skill de Isekai Saikyou", titleID: "title-ansatsu-skill", directoryName: "ansatsu-skill-de-isekai-saikyou"},
@@ -79,6 +80,8 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "ReadComicOnline.li (KissComic)", titleFolder: "The Exact Comic Title", wantConnector: "kisscomic"},
 		{connectorFolder: "ReadWebtoons", titleFolder: "Miss Mystic", wantConnector: "mangak"},
 		{connectorFolder: "MangaHasu", titleFolder: "A Warrior Exiled by the Hero and His Lover", wantConnector: "mangaread"},
+		{connectorFolder: "MangaHere", titleFolder: "Chronicles of Heavenly Demon", wantConnector: "mangaread"},
+		{connectorFolder: "MangaKakalotFun", titleFolder: "Chronicles of Heavenly Demon", wantConnector: "mangaread"},
 		{connectorFolder: "MangaHasu", titleFolder: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", wantConnector: "mangakatana"},
 		{connectorFolder: "MangaDex", titleFolder: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou", wantConnector: "mangatown"},
 		{connectorFolder: "MangaDex", titleFolder: "A Day With Rinko-chan", wantConnector: "xcomic"},
@@ -106,6 +109,13 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaNelo", "Medical Return Side Story", index); status != "unknown-title" {
 		t.Fatalf("MangaNelo Medical Return side-story folder status = %q; want unknown-title", status)
+	}
+	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("MangaHere", "Chronicles of Heavenly Demon", index)
+	if status != "matched" || connector != "mangaread" || mangaID != "https://www.mangaread.org/manga/chronicles-of-heavenly-demon-manhwa/" || titleID != "title-chronicles-heavenly-demon" {
+		t.Fatalf("exact MangaHere Chronicles of Heavenly Demon folder = status %q connector %q mangaID %q titleID %q; want exact MangaRead source", status, connector, mangaID, titleID)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaKakalotFun", "Chronicles of Heavenly Demon Side Story", index); status != "unknown-title" {
+		t.Fatalf("MangaKakalotFun Chronicles of Heavenly Demon side-story folder status = %q; want unknown-title", status)
 	}
 	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("MangaNT", "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)", index)
 	if status != "matched" || connector != "mangahere" || mangaID != "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/" || titleID != "title-shinmai-paati" {

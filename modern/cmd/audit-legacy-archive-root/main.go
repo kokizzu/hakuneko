@@ -60,7 +60,11 @@ var legacyConnectorFolderAliases = map[string][]string{
 var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias{
 	"mangak":      {{folder: "ReadWebtoons", title: "Miss Mystic"}},
 	"mangakatana": {{folder: "MangaHasu", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend"}},
-	"mangaread":   {{folder: "MangaHasu", title: "A Warrior Exiled by the Hero and His Lover"}},
+	"mangaread": {
+		{folder: "MangaHasu", title: "A Warrior Exiled by the Hero and His Lover"},
+		{folder: "MangaHere", title: "Chronicles of Heavenly Demon"},
+		{folder: "MangaKakalotFun", title: "Chronicles of Heavenly Demon"},
+	},
 	"mangatown": {
 		{folder: "MangaDex", title: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou"},
 		{folder: "MangaHere", title: "Ansatsu Skill de Isekai Saikyou"},
