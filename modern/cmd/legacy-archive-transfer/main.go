@@ -61,6 +61,7 @@ type planSummary struct {
 	Ready          int            `json:"readyForReview"`
 	ReadyBytes     int64          `json:"readyBytes"`
 	AlreadyTracked int            `json:"alreadyTracked"`
+	Excluded       int            `json:"excludedForReview"`
 	NoChapter      int            `json:"noCachedChapter"`
 	Ambiguous      int            `json:"ambiguousChapter"`
 	StatusCounts   map[string]int `json:"statusCounts"`
@@ -78,6 +79,7 @@ func main() {
 	compareConflicts := flag.Bool("compare-conflicts", false, "read-only compare image page sequences for existing-target conflicts")
 	applyConflicts := flag.Bool("apply-reviewed-conflicts", false, "remove only identical duplicate sources listed in a reviewed conflict report")
 	conflictReport := flag.String("conflict-report", "", "saved exact conflict comparison report for reviewed duplicate cleanup")
+	excludeSourcePath := flag.String("exclude-source-path", "", "exact source archive to preserve for separate review while building a transfer plan")
 	limit := flag.Int("limit", 0, "maximum ready plan items to apply in this run; zero applies all resumable items")
 	flag.Parse()
 
@@ -144,7 +146,7 @@ func main() {
 		}
 		return
 	}
-	result, err := buildTransferPlan(context.Background(), *database, *auditManifest, *targetRoot, *plan)
+	result, err := buildTransferPlan(context.Background(), *database, *auditManifest, *targetRoot, *plan, *excludeSourcePath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -156,7 +158,7 @@ func main() {
 	}
 }
 
-func buildTransferPlan(ctx context.Context, databasePath, auditPath, targetRoot, planPath string) (planSummary, error) {
+func buildTransferPlan(ctx context.Context, databasePath, auditPath, targetRoot, planPath, excludeSourcePath string) (planSummary, error) {
 	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(auditPath) == "" || strings.TrimSpace(targetRoot) == "" || strings.TrimSpace(planPath) == "" {
 		return planSummary{}, errors.New("database, audit-manifest, target-root, and plan are required")
 	}
@@ -222,6 +224,27 @@ func buildTransferPlan(ctx context.Context, databasePath, auditPath, targetRoot,
 	if err != nil {
 		return planSummary{}, err
 	}
+	excludedPath := ""
+	if strings.TrimSpace(excludeSourcePath) != "" {
+		excludedPath, err = filepath.Abs(excludeSourcePath)
+		if err != nil {
+			return planSummary{}, fmt.Errorf("resolve excluded source archive path: %w", err)
+		}
+		if !pathWithinRoot(excludedPath, sourceRoot) {
+			return planSummary{}, errors.New("excluded source archive must be inside the audited archive root")
+		}
+		found := false
+		for _, archive := range archives {
+			sourcePath, ok := safeArchivePath(sourceRoot, archive.path)
+			if ok && filepath.Clean(sourcePath) == filepath.Clean(excludedPath) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return planSummary{}, errors.New("excluded source archive is not present in the reviewed audit manifest")
+		}
+	}
 	snapshot, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return planSummary{}, fmt.Errorf("begin read-only library snapshot: %w", err)
@@ -247,6 +270,13 @@ func buildTransferPlan(ctx context.Context, databasePath, auditPath, targetRoot,
 			item.sourcePath = sourcePath
 		} else {
 			item.sourcePath = archive.path
+		}
+		if excludedPath != "" && filepath.Clean(item.sourcePath) == filepath.Clean(excludedPath) {
+			item.status = "excluded-for-review"
+			item.reason = "exact source archive was excluded from this reviewed transfer plan"
+			result.Excluded++
+			items = append(items, item)
+			continue
 		}
 		if archive.status != "matched" || archive.connector == "" || archive.mangaID == "" || archive.directoryName == "" {
 			item.status = "blocked-title-identity"

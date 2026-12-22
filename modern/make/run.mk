@@ -87,9 +87,10 @@ legacy-archive-chapter-report:
 LEGACY_ARCHIVE_TRANSFER_TARGET_ROOT ?=
 LEGACY_ARCHIVE_TRANSFER_PLAN ?= $(HOME)/.local/state/codex/hakuneko-title-storage/legacy-archive-transfer-plan-20261222-v2.sqlite
 LEGACY_ARCHIVE_TRANSFER_LIMIT ?= 0
+LEGACY_ARCHIVE_TRANSFER_EXCLUDE_SOURCE ?=
 legacy-archive-transfer-plan:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_TARGET_ROOT)"
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --database "$(LEGACY_ARCHIVE_DATABASE)" --audit-manifest "$(LEGACY_ARCHIVE_CHAPTER_MANIFEST)" --target-root "$(LEGACY_ARCHIVE_TRANSFER_TARGET_ROOT)" --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --database "$(LEGACY_ARCHIVE_DATABASE)" --audit-manifest "$(LEGACY_ARCHIVE_CHAPTER_MANIFEST)" --target-root "$(LEGACY_ARCHIVE_TRANSFER_TARGET_ROOT)" --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --exclude-source-path "$(LEGACY_ARCHIVE_TRANSFER_EXCLUDE_SOURCE)"
 
 legacy-archive-transfer-report:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"

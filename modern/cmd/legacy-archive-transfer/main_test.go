@@ -520,7 +520,7 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 		t.Fatal(err)
 	}
 	planPath := filepath.Join(base, "transfer-plan.sqlite")
-	result, err := buildTransferPlan(ctx, databasePath, auditPath, targetRoot, planPath)
+	result, err := buildTransferPlan(ctx, databasePath, auditPath, targetRoot, planPath, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,6 +549,42 @@ CREATE TABLE archives(source_path TEXT PRIMARY KEY,connector TEXT NOT NULL,manga
 	}
 	if result.ReadyBytes <= 0 {
 		t.Fatalf("planned ready archive bytes = %d; want a positive size", result.ReadyBytes)
+	}
+	excludedPlanPath := filepath.Join(base, "transfer-plan-with-reviewed-exclusion.sqlite")
+	excludedResult, err := buildTransferPlan(ctx, databasePath, auditPath, targetRoot, excludedPlanPath, chapterThree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if excludedResult.Ready != 1 || excludedResult.Excluded != 1 || excludedResult.StatusCounts["blocked-reader-format"] != 1 {
+		t.Fatalf("plan with one exact reviewed exclusion = %+v; want one ready, one excluded, and one unsupported archive", excludedResult)
+	}
+	excludedPlan, err := openReadOnly(excludedPlanPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var excludedStatus, excludedReason string
+	if err := excludedPlan.QueryRow(`SELECT status,reason FROM transfer_items WHERE source_path=?`, chapterThree).Scan(&excludedStatus, &excludedReason); err != nil {
+		_ = excludedPlan.Close()
+		t.Fatal(err)
+	}
+	if excludedStatus != "excluded-for-review" || excludedReason == "" {
+		_ = excludedPlan.Close()
+		t.Fatalf("excluded chapter status/reason = %q / %q; want a durable reviewed-exclusion marker", excludedStatus, excludedReason)
+	}
+	var readyAfterExclusion int
+	if err := excludedPlan.QueryRow(`SELECT count(*) FROM transfer_items WHERE status='ready'`).Scan(&readyAfterExclusion); err != nil {
+		_ = excludedPlan.Close()
+		t.Fatal(err)
+	}
+	if err := excludedPlan.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if readyAfterExclusion != 1 {
+		t.Fatalf("ready rows after exact exclusion = %d; want 1", readyAfterExclusion)
+	}
+	_, err = buildTransferPlan(ctx, databasePath, auditPath, targetRoot, filepath.Join(base, "transfer-plan-invalid-exclusion.sqlite"), filepath.Join(sourceRoot, "not-in-audit.cbz"))
+	if err == nil {
+		t.Fatal("transfer plan accepted an exclusion path absent from the reviewed audit manifest")
 	}
 	after, err := os.Stat(databasePath)
 	if err != nil {
