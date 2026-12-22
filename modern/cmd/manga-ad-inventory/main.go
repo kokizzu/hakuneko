@@ -38,6 +38,7 @@ type inventoryOptions struct {
 	Root          string
 	PlanPath      string
 	ExcludeTitle  string
+	IncludePath   string
 	Limit         int
 	ProgressEvery int
 	Workers       int
@@ -63,6 +64,7 @@ type inventoryPlanSummary struct {
 type inventoryPlan struct {
 	Version                  int                      `json:"version"`
 	Root                     string                   `json:"root"`
+	IncludedPath             string                   `json:"includedPath,omitempty"`
 	GeneratedAt              time.Time                `json:"generatedAt"`
 	Complete                 bool                     `json:"complete"`
 	ConfirmedAdCatalogSHA256 string                   `json:"confirmedAdCatalogSha256"`
@@ -147,6 +149,7 @@ func main() {
 	database := flag.String("database", "", "HakuNeko SQLite database (read-only source for confirmed ad signatures)")
 	inventory := flag.String("inventory", "", "persistent resumable inventory SQLite database")
 	root := flag.String("root", "", "Manga download root")
+	includePath := flag.String("include-path", "", "scan only this root-relative directory or archive path")
 	plan := flag.String("plan", "", "JSON review plan output")
 	excludeTitle := flag.String("exclude-title", "", "comma-separated title directory names to exclude, without opening their archives")
 	limit := flag.Int("limit", 0, "maximum archives to visit (0 means no limit)")
@@ -156,7 +159,7 @@ func main() {
 
 	opts := inventoryOptions{
 		DatabasePath: *database, InventoryPath: *inventory, Root: *root,
-		PlanPath: *plan, ExcludeTitle: *excludeTitle,
+		PlanPath: *plan, ExcludeTitle: *excludeTitle, IncludePath: *includePath,
 		Limit: *limit, ProgressEvery: *progressEvery, Workers: *workers,
 	}
 	var err error
@@ -202,6 +205,20 @@ func runInventory(ctx context.Context, opts inventoryOptions) (inventorySummary,
 		}
 		return inventorySummary{}, fmt.Errorf("inspect manga root: %w", err)
 	}
+	includePath, err := normalizeInventoryIncludePath(opts.IncludePath)
+	if err != nil {
+		return inventorySummary{}, err
+	}
+	if includePath != "" {
+		scopePath := filepath.Join(root, filepath.FromSlash(includePath))
+		info, err := os.Lstat(scopePath)
+		if err != nil {
+			return inventorySummary{}, fmt.Errorf("inspect included archive path: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || (!info.IsDir() && !info.Mode().IsRegular()) {
+			return inventorySummary{}, errors.New("included path must be a regular file or directory, not a symlink or special file")
+		}
+	}
 
 	knownAds, err := loadConfirmedAds(ctx, opts.DatabasePath, root)
 	if err != nil {
@@ -225,10 +242,10 @@ func runInventory(ctx context.Context, opts inventoryOptions) (inventorySummary,
 	defer store.db.Close()
 	excluded := parseExcludedTitles(opts.ExcludeTitle)
 	adFingerprint := confirmedAdFingerprint(knownAds)
-	if err := store.startRun(ctx, root, excluded, adFingerprint); err != nil {
+	if err := store.startRun(ctx, root, excluded, includePath, adFingerprint); err != nil {
 		return inventorySummary{}, err
 	}
-	pendingPlan, err := buildInventoryPlan(ctx, store.db, root, excluded, knownAds)
+	pendingPlan, err := buildInventoryPlan(ctx, store.db, root, excluded, includePath, knownAds)
 	if err != nil {
 		return inventorySummary{}, err
 	}
@@ -285,13 +302,21 @@ func runInventory(ctx context.Context, opts inventoryOptions) (inventorySummary,
 		if walkErr != nil {
 			return fmt.Errorf("walk manga root at %q: %w", path, walkErr)
 		}
+		relative, err := filepath.Rel(root, path)
+		if err != nil {
+			return fmt.Errorf("make relative archive path: %w", err)
+		}
+		relative = filepath.ToSlash(relative)
 		if entry.IsDir() {
 			if path != root && strings.EqualFold(entry.Name(), "_ads") {
 				return filepath.SkipDir
 			}
+			if !directoryInInventoryScope(relative, includePath) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
-		if entry.Type()&os.ModeSymlink != 0 || !isImageArchivePath(path) {
+		if !pathInInventoryScope(relative, includePath) || entry.Type()&os.ModeSymlink != 0 || !isImageArchivePath(path) {
 			return nil
 		}
 		if opts.Limit > 0 && visited >= opts.Limit {
@@ -299,11 +324,6 @@ func runInventory(ctx context.Context, opts inventoryOptions) (inventorySummary,
 			return filepath.SkipAll
 		}
 		visited++
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return fmt.Errorf("make relative archive path: %w", err)
-		}
-		relative = filepath.ToSlash(relative)
 		if err := store.notePresent(ctx, relative); err != nil {
 			return err
 		}
@@ -368,7 +388,7 @@ func runInventory(ctx context.Context, opts inventoryOptions) (inventorySummary,
 	if err := store.finishRun(ctx, !archiveLimitReached); err != nil {
 		return summary, err
 	}
-	plan, err := buildInventoryPlan(ctx, store.db, root, excluded, knownAds)
+	plan, err := buildInventoryPlan(ctx, store.db, root, excluded, includePath, knownAds)
 	if err != nil {
 		return summary, err
 	}
@@ -393,7 +413,41 @@ func validateInventoryOptions(opts inventoryOptions, requireDatabase bool) error
 	if opts.Limit < 0 || opts.ProgressEvery < 0 || opts.Workers < 1 || opts.Workers > 16 {
 		return errors.New("--limit and --progress-every cannot be negative; --workers must be 1-16")
 	}
+	if _, err := normalizeInventoryIncludePath(opts.IncludePath); err != nil {
+		return err
+	}
 	return nil
+}
+
+func normalizeInventoryIncludePath(includePath string) (string, error) {
+	includePath = strings.TrimSpace(includePath)
+	if includePath == "" {
+		return "", nil
+	}
+	if filepath.IsAbs(includePath) {
+		return "", errors.New("--include-path must be relative to --root")
+	}
+	for _, component := range strings.Split(filepath.ToSlash(includePath), "/") {
+		if component == ".." {
+			return "", errors.New("--include-path must stay inside --root")
+		}
+	}
+	cleaned := filepath.Clean(includePath)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return "", errors.New("--include-path must stay inside --root")
+	}
+	return filepath.ToSlash(cleaned), nil
+}
+
+func directoryInInventoryScope(relative, includedPath string) bool {
+	if includedPath == "" || relative == "." || relative == includedPath {
+		return true
+	}
+	return strings.HasPrefix(relative, includedPath+"/") || strings.HasPrefix(includedPath, relative+"/")
+}
+
+func pathInInventoryScope(relative, includedPath string) bool {
+	return includedPath == "" || relative == includedPath || strings.HasPrefix(relative, includedPath+"/")
 }
 
 func loadConfirmedAds(ctx context.Context, databasePath, mangaRoot string) ([]model.AdImageSignature, error) {
@@ -500,9 +554,13 @@ CREATE TABLE IF NOT EXISTS present_archives (
 	return &inventoryDB{db: db}, nil
 }
 
-func (s *inventoryDB) startRun(ctx context.Context, root string, excluded []string, adFingerprint string) error {
+func (s *inventoryDB) startRun(ctx context.Context, root string, excluded []string, includedPath, adFingerprint string) error {
 	previousRoot := ""
 	if err := s.db.QueryRowContext(ctx, `SELECT value FROM inventory_meta WHERE key='root'`).Scan(&previousRoot); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	previousIncludedPath := ""
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM inventory_meta WHERE key='included_path'`).Scan(&previousIncludedPath); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	previousAdFingerprint := ""
@@ -517,7 +575,7 @@ func (s *inventoryDB) startRun(ctx context.Context, root string, excluded []stri
 	if _, err := tx.ExecContext(ctx, `DELETE FROM present_archives`); err != nil {
 		return err
 	}
-	if previousRoot != "" && previousRoot != root {
+	if previousRoot != "" && (previousRoot != root || previousIncludedPath != includedPath) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM archives`); err != nil {
 			return err
 		}
@@ -529,6 +587,7 @@ func (s *inventoryDB) startRun(ctx context.Context, root string, excluded []stri
 	values := map[string]string{
 		"schema_version":  strconv.Itoa(inventorySchemaVersion),
 		"root":            root,
+		"included_path":   includedPath,
 		"complete":        "0",
 		"excluded_titles": strings.Join(excluded, "\n"),
 		"ad_fingerprint":  adFingerprint,
@@ -698,9 +757,9 @@ func readArchiveEntry(entry *zip.File) ([]byte, error) {
 	return data, nil
 }
 
-func buildInventoryPlan(ctx context.Context, db *sql.DB, root string, excluded []string, ads []model.AdImageSignature) (inventoryPlan, error) {
+func buildInventoryPlan(ctx context.Context, db *sql.DB, root string, excluded []string, includedPath string, ads []model.AdImageSignature) (inventoryPlan, error) {
 	plan := inventoryPlan{
-		Version: inventorySchemaVersion, Root: root, GeneratedAt: time.Now().UTC(),
+		Version: inventorySchemaVersion, Root: root, IncludedPath: includedPath, GeneratedAt: time.Now().UTC(),
 		ExcludedTitles: excluded, ExactConfirmedMatches: []inventoryOccurrence{},
 		NearConfirmedCandidates: []inventoryOccurrence{}, RepeatedFirstPages: []repeatedFirstPageGroup{},
 		ArchiveErrors: []inventoryArchiveError{},
@@ -715,8 +774,12 @@ func buildInventoryPlan(ctx context.Context, db *sql.DB, root string, excluded [
 	if err := db.QueryRowContext(ctx, `SELECT value FROM inventory_meta WHERE key='excluded_titles'`).Scan(&savedExcluded); err != nil {
 		return plan, fmt.Errorf("inventory exclusion metadata is unavailable: %w", err)
 	}
-	if savedRoot != root || savedExcluded != strings.Join(excluded, "\n") {
-		return plan, errors.New("inventory root or excluded titles changed; rerun the inventory scan before generating a report")
+	savedIncludedPath := ""
+	if err := db.QueryRowContext(ctx, `SELECT value FROM inventory_meta WHERE key='included_path'`).Scan(&savedIncludedPath); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return plan, fmt.Errorf("inventory include-path metadata is unavailable: %w", err)
+	}
+	if savedRoot != root || savedExcluded != strings.Join(excluded, "\n") || savedIncludedPath != includedPath {
+		return plan, errors.New("inventory root, included path, or excluded titles changed; rerun the inventory scan before generating a report")
 	}
 	var savedAdFingerprint string
 	if err := db.QueryRowContext(ctx, `SELECT value FROM inventory_meta WHERE key='ad_fingerprint'`).Scan(&savedAdFingerprint); err != nil {
@@ -751,7 +814,7 @@ FROM image_occurrences i JOIN archives a ON a.archive_path=i.archive_path WHERE 
 			&occurrence.SHA256, &occurrence.PerceptualHash, &occurrence.Width, &occurrence.Height, &occurrence.Format, &adSHA, &firstPage); err != nil {
 			return plan, err
 		}
-		if titleExcluded(occurrence.ArchivePath, excluded) {
+		if titleExcluded(occurrence.ArchivePath, excluded) || !pathInInventoryScope(occurrence.ArchivePath, includedPath) {
 			continue
 		}
 		if adSHA != "" {
@@ -921,7 +984,11 @@ func writeInventoryPlan(ctx context.Context, opts inventoryOptions) (inventoryPl
 		return inventoryPlan{}, err
 	}
 	defer store.db.Close()
-	plan, err := buildInventoryPlan(ctx, store.db, root, parseExcludedTitles(opts.ExcludeTitle), ads)
+	includePath, err := normalizeInventoryIncludePath(opts.IncludePath)
+	if err != nil {
+		return inventoryPlan{}, err
+	}
+	plan, err := buildInventoryPlan(ctx, store.db, root, parseExcludedTitles(opts.ExcludeTitle), includePath, ads)
 	if err != nil {
 		return plan, err
 	}

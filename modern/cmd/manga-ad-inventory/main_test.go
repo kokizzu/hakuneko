@@ -175,6 +175,63 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	if changedCatalogRun.ArchivesProcessed != 4 || changedCatalogRun.ArchivesSkipped != 0 || changedCatalogRun.ExactConfirmedMatches != 6 {
 		t.Fatalf("catalog-change rescan = %+v; want all four archives rescanned and all six exact entries discovered", changedCatalogRun)
 	}
+
+	scoped := opts
+	scoped.IncludePath = "Title C"
+	scoped.PlanPath = filepath.Join(root, "state", "scoped-plan.json")
+	scopedRun, err := runInventory(ctx, scoped)
+	if err != nil {
+		t.Fatalf("scoped inventory run: %v", err)
+	}
+	if scopedRun.ArchivesProcessed != 1 || scopedRun.ArchivesSkipped != 0 || scopedRun.ExactConfirmedMatches != 2 {
+		t.Fatalf("scoped run summary = %+v; want only Title C and its two confirmed ads", scopedRun)
+	}
+	scopedPlanBytes, err := os.ReadFile(scoped.PlanPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scopedPlan inventoryPlan
+	if err := json.Unmarshal(scopedPlanBytes, &scopedPlan); err != nil {
+		t.Fatal(err)
+	}
+	if scopedPlan.IncludedPath != "Title C" || scopedPlan.Summary.ArchivesIndexed != 1 || len(scopedPlan.ExactConfirmedMatches) != 2 {
+		t.Fatalf("scoped plan = %+v; want Title C only with its two confirmed ads", scopedPlan)
+	}
+	if _, err := writeInventoryPlan(ctx, scoped); err != nil {
+		t.Fatalf("regenerate scoped report: %v", err)
+	}
+}
+
+func TestNormalizeInventoryIncludePath(t *testing.T) {
+	tests := []struct {
+		name  string
+		input string
+		want  string
+		bad   bool
+	}{
+		{name: "whole root", want: ""},
+		{name: "relative directory", input: "MangaHasu/Title Name", want: "MangaHasu/Title Name"},
+		{name: "reject absolute path", input: "/MangaHasu/Title Name", bad: true},
+		{name: "reject parent traversal", input: "MangaHasu/../Other", bad: true},
+		{name: "reject dot", input: ".", bad: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := normalizeInventoryIncludePath(test.input)
+			if test.bad {
+				if err == nil {
+					t.Fatalf("normalizeInventoryIncludePath(%q) = %q, want error", test.input, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != test.want {
+				t.Fatalf("normalizeInventoryIncludePath(%q) = %q, want %q", test.input, got, test.want)
+			}
+		})
+	}
 }
 
 func inventoryTestPNG(t *testing.T, width, height int, fill color.RGBA) []byte {

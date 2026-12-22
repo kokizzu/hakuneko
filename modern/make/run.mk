@@ -209,14 +209,15 @@ MANGA_AD_ROOT ?= /media/kyz/sshhlashtor/Manga
 MANGA_AD_INVENTORY ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/inventory.sqlite
 MANGA_AD_INVENTORY_PLAN ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/inventory-plan.json
 MANGA_AD_EXCLUDE_TITLE ?=
+MANGA_AD_INCLUDE_PATH ?=
 MANGA_AD_LIMIT ?= 0
 MANGA_AD_PROGRESS_EVERY ?= 250
 MANGA_AD_SCAN_WORKERS ?= 4
 manga-ad-inventory-scan:
-	go run ./cmd/manga-ad-inventory --mode scan --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)" --limit "$(MANGA_AD_LIMIT)" --progress-every "$(MANGA_AD_PROGRESS_EVERY)" --workers "$(MANGA_AD_SCAN_WORKERS)"
+	go run ./cmd/manga-ad-inventory --mode scan --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)" --include-path "$(MANGA_AD_INCLUDE_PATH)" --limit "$(MANGA_AD_LIMIT)" --progress-every "$(MANGA_AD_PROGRESS_EVERY)" --workers "$(MANGA_AD_SCAN_WORKERS)"
 
 manga-ad-inventory-report:
-	go run ./cmd/manga-ad-inventory --mode report --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)"
+	go run ./cmd/manga-ad-inventory --mode report --database "$(MANGA_AD_DATABASE)" --inventory "$(MANGA_AD_INVENTORY)" --root "$(MANGA_AD_ROOT)" --plan "$(MANGA_AD_INVENTORY_PLAN)" --exclude-title "$(MANGA_AD_EXCLUDE_TITLE)" --include-path "$(MANGA_AD_INCLUDE_PATH)"
 
 MANGA_AD_CLEANUP_PLAN ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/removal-plan.json
 .PHONY: manga-ad-cleanup-plan manga-ad-cleanup-review manga-ad-cleanup-apply manga-ad-cleanup-stop manga-ad-cleanup-verify manga-ad-cleanup-restore-one manga-ad-cleanup-restore-all
