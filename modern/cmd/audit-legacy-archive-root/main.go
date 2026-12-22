@@ -70,6 +70,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 		{folder: "MangaHere", title: "Ansatsu Skill de Isekai Saikyou"},
 	},
 	"mangahere": {
+		{folder: "MangaDex", title: "Houkago Bitch Craft"},
 		{folder: "MangaFreak", title: "KissxSis"},
 		{folder: "MangaNelo", title: "Medical Return"},
 		{folder: "MangaTown", title: "Mushoku Tensei Isekai Ittara Honki Dasu"},
@@ -93,7 +94,10 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 		{mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", folder: "Deathbound Duke's Daughter And Seven Noblemen"},
 		{mangaID: "https://mangadex.org/title/078309e3-40cc-4584-822e-ad4577336d58", folder: "The Strongest Wizard Becomes A Countryside Guardsman After Taking An Arrow To The Knee"},
 	},
-	"mangahere": {{mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", folder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)"}},
+	"mangahere": {
+		{mangaID: "/manga/houkago_bitch_craft/", folder: "After School Bitchcraft"},
+		{mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", folder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)"},
+	},
 	"mangakakalotfun": {{mangaID: "astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", folder: "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem!"}},
 	"mangatown": {{mangaID: "https://mangatown.com/manga/ansatsu_skill_de_isekai_saikyou/", folder: "Ansatsu Skill de Isekai Saikyou - Renkinjutsu to Ansatsujutsu o Kiwameta Ore wa, Sekai o Kage kara Shihai Suru"}},
 }

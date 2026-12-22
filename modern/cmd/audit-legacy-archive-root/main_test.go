@@ -38,6 +38,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "xcomic", connectorName: "XComic", mangaID: "https://xcomic.net/source/2vawxm", title: "A Day With Rinko-chan", canonicalTitle: "A Day With Rinko-chan", titleID: "title-rinko", directoryName: "a-day-with-rinko-chan"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "https://www.mangahere.cc/manga/kissxsis/", title: "KissxSis", canonicalTitle: "KissxSis", titleID: "title-kissxsis", directoryName: "kissxsis"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "other-mangahere-title", title: "Other MangaHere Title", canonicalTitle: "Other MangaHere Title", titleID: "title-other-mangahere", directoryName: "other-mangahere-title"},
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/houkago_bitch_craft/", title: "Houkago Bitch Craft", canonicalTitle: "Houkago Bitch Craft", titleID: "title-houkago-bitch-craft", directoryName: "houkago-bitch-craft"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/medical_return/", title: "Medical Return", canonicalTitle: "Medical Return", titleID: "title-medical-return", directoryName: "medical-return"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", title: "Shinmai Ossan Bouken sha Saikyou paati ni shinu hodo kitae rarete Muteki ni naru", canonicalTitle: "Shinmai Ossan Bouken sha Saikyou paati ni shinu hodo kitae rarete Muteki ni naru", titleID: "title-shinmai-paati", directoryName: "shinmai-ossan-paati"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/shinmai_ossan_boukensha_saikyou_party_ni_shinu_hodo_kitaerarete_muteki_ni_naru/", title: "Shinmai Ossan Boukensha Saikyou Party ni Shinu Hodo Kitaerarete Muteki ni Naru", canonicalTitle: "Shinmai Ossan Boukensha Saikyou Party ni Shinu Hodo Kitaerarete Muteki ni Naru", titleID: "title-shinmai-party", directoryName: "shinmai-ossan-party"},
@@ -91,6 +92,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "MangaNT", titleFolder: "Boy's Abyss", wantConnector: "mangant"},
 		{connectorFolder: "Batoto (by AnyACG)", titleFolder: "Tada de wa Dakaremasen", wantConnector: "batoto"},
 		{connectorFolder: "MangaDex", titleFolder: "A Saintess That Can't Be Exiled", wantConnector: "mangadot"},
+		{connectorFolder: "MangaDex", titleFolder: "After School Bitchcraft", wantConnector: "mangahere"},
 		{connectorFolder: "MangaHere", titleFolder: "A Returner's Magic Should Be Special", wantConnector: "kissmangain"},
 		{connectorFolder: "MangaNelo", titleFolder: "Deathbound Duke's Daughter And Seven Noblemen", wantConnector: "mangadex"},
 		{connectorFolder: "MangaNelo", titleFolder: "Medical Return", wantConnector: "mangahere"},
@@ -181,6 +183,13 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "A Saintess That Can't Be Exiled Side Story", index); status != "unknown-title" {
 		t.Fatalf("title-scoped MangaDex alias status = %q for unrelated title; want unknown-title", status)
+	}
+	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("MangaDex", "After School Bitchcraft", index)
+	if status != "matched" || connector != "mangahere" || mangaID != "/manga/houkago_bitch_craft/" || titleID != "title-houkago-bitch-craft" {
+		t.Fatalf("exact MangaDex After School Bitchcraft folder = status %q connector %q mangaID %q titleID %q; want existing MangaHere source", status, connector, mangaID, titleID)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "After School Bitchcraft Side Story", index); status != "unknown-title" {
+		t.Fatalf("MangaDex After School Bitchcraft side-story folder status = %q; want unknown-title", status)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaHere", "A Returner's Magic Should Be Special Side Story", index); status != "unknown-title" {
 		t.Fatalf("title-scoped MangaHere alias status = %q for unrelated title; want unknown-title", status)
