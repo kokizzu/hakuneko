@@ -67,6 +67,104 @@ func TestCompareBlockedPageConflictsRequiresExactDatabaseTarget(t *testing.T) {
 	}
 }
 
+func TestComparePlanTimeTargetExistsConflictRequiresExactDatabaseTarget(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	setPlanTimeTargetExistsConflict(t, fixture)
+
+	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Compared != 1 || report.SamePageSequence != 1 || report.SafeDuplicateCopy != 1 || len(report.Items) != 1 || !report.Items[0].SourceHashMatchesPlan || !report.Items[0].SafeDuplicateCopy {
+		t.Fatalf("plan-time target conflict report = %+v; want one exact page duplicate whose database row points to the canonical target", report)
+	}
+}
+
+func TestApplyReviewedPlanTimeTargetExistsDuplicatePreservesReadingProgress(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	setPlanTimeTargetExistsConflict(t, fixture)
+	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.SafeDuplicateCopy != 1 {
+		t.Fatalf("plan-time target conflict report = %+v; want one verified duplicate", report)
+	}
+	reportPath := writeConflictComparisonReport(t, fixture.base, report)
+
+	result, err := applyReviewedConflictDuplicates(context.Background(), fixture.planPath, reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Selected != 1 || result.Removed != 1 || result.Failed != 0 {
+		t.Fatalf("plan-time duplicate cleanup = %+v; want one exact source removed and no failures", result)
+	}
+	if _, err := os.Lstat(fixture.sourcePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verified duplicate source still exists or has an unexpected stat error: %v", err)
+	}
+
+	store, err := model.Open(fixture.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloaded, err := store.GetDownloadedChapter(context.Background(), "fixture", "series-1", fixture.titleKey)
+	if err != nil || downloaded.Path != fixture.targetPath || downloaded.PageCount != 2 {
+		t.Fatalf("canonical download after plan-time duplicate cleanup = %+v, err=%v", downloaded, err)
+	}
+	progress, found, err := store.GetReadingProgress(context.Background(), "fixture", "series-1")
+	if err != nil || !found || progress.ChapterID != "chapter-1" || progress.Page != 1 {
+		t.Fatalf("reading progress after plan-time duplicate cleanup = %+v found=%v err=%v; want unchanged chapter 1 page 1", progress, found, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err = applyReviewedConflictDuplicates(context.Background(), fixture.planPath, reportPath)
+	if err != nil || result.AlreadyApplied != 1 || result.Removed != 0 || result.Failed != 0 {
+		t.Fatalf("repeated plan-time duplicate cleanup = %+v, err=%v; want an idempotent already-applied result", result, err)
+	}
+}
+
+func TestApplyReviewedPlanTimeTargetExistsConflictPreservesChangedSource(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	setPlanTimeTargetExistsConflict(t, fixture)
+	writeTestPageArchive(t, fixture.sourcePath, []testArchivePage{{name: "changed.jpg", data: []byte("changed since plan")}})
+	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Compared != 1 || report.SafeDuplicateCopy != 0 || report.Items[0].Reason == "" {
+		t.Fatalf("changed-source comparison = %+v; want one preserved conflict and no safe duplicate", report)
+	}
+	reportPath := writeConflictComparisonReport(t, fixture.base, report)
+
+	result, err := applyReviewedConflictDuplicates(context.Background(), fixture.planPath, reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Selected != 0 || result.Removed != 0 || result.Preserved != 1 || result.Failed != 0 {
+		t.Fatalf("changed-source cleanup = %+v; want one preserved source and no removal", result)
+	}
+	if _, err := os.Stat(fixture.sourcePath); err != nil {
+		t.Fatalf("changed legacy source was removed: %v", err)
+	}
+}
+
+func setPlanTimeTargetExistsConflict(t *testing.T, fixture blockedConflictFixture) {
+	t.Helper()
+	planDB, err := sql.Open("sqlite", fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planDB.Exec(`UPDATE transfer_items SET status='blocked-target-exists',reason='canonical target already exists and needs hash comparison',apply_status='pending',apply_error='',content_hash='' WHERE source_path=?`, fixture.sourcePath); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	if err := planDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestApplyReviewedConflictRemovesExactSourceAndPreservesReadingProgress(t *testing.T) {
 	fixture := newBlockedConflictFixture(t)
 	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)
