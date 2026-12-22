@@ -62,6 +62,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	"mangakatana": {{folder: "MangaHasu", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend"}},
 	"mangaread":   {{folder: "MangaHasu", title: "A Warrior Exiled by the Hero and His Lover"}},
 	"mangatown":   {{folder: "MangaDex", title: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou"}},
+	"mangahere":   {{folder: "MangaFreak", title: "KissxSis"}},
 	"xcomic":      {{folder: "MangaDex", title: "A Day With Rinko-chan"}},
 }
 

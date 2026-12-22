@@ -34,6 +34,8 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "mangatown", connectorName: "MangaTown", mangaID: "https://www.mangatown.com/manga/koko_wa_makasete_sakini_ike_wo_shitai_shinitagari_no_nozomanu_uchuu_gekokujou/", title: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou", canonicalTitle: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou", titleID: "title-koko", directoryName: "koko-wa-makasete"},
 		{connector: "mangatown", connectorName: "MangaTown", mangaID: "other-mangatown-title", title: "Other MangaTown Title", canonicalTitle: "Other MangaTown Title", titleID: "title-other-mangatown", directoryName: "other-mangatown-title"},
 		{connector: "xcomic", connectorName: "XComic", mangaID: "https://xcomic.net/source/2vawxm", title: "A Day With Rinko-chan", canonicalTitle: "A Day With Rinko-chan", titleID: "title-rinko", directoryName: "a-day-with-rinko-chan"},
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "https://www.mangahere.cc/manga/kissxsis/", title: "KissxSis", canonicalTitle: "KissxSis", titleID: "title-kissxsis", directoryName: "kissxsis"},
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "other-mangahere-title", title: "Other MangaHere Title", canonicalTitle: "Other MangaHere Title", titleID: "title-other-mangahere", directoryName: "other-mangahere-title"},
 		{connector: "mangakatana", connectorName: "Mangakatana", mangaID: "evil-dragon", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", canonicalTitle: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", titleID: "title-evil-dragon", directoryName: "an-evil-dragon-that-was-sealed-away-for-300-years-became-my-friend"},
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta/", title: "Komik Gachiakuta Chapter 1", canonicalTitle: "Komik Gachiakuta Chapter 1", titleID: "title-komikindo-gachiakuta", directoryName: "komik-gachiakuta-chapter-1"},
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta-part-2/", title: "Gachiakuta Part 2", canonicalTitle: "Gachiakuta Part 2", titleID: "title-komikindo-gachiakuta-part-2", directoryName: "gachiakuta-part-2"},
@@ -67,6 +69,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "MangaHasu", titleFolder: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend", wantConnector: "mangakatana"},
 		{connectorFolder: "MangaDex", titleFolder: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou", wantConnector: "mangatown"},
 		{connectorFolder: "MangaDex", titleFolder: "A Day With Rinko-chan", wantConnector: "xcomic"},
+		{connectorFolder: "MangaFreak", titleFolder: "KissxSis", wantConnector: "mangahere"},
 	} {
 		status, _, connector, _, _, _, _ := resolveArchiveIdentity(test.connectorFolder, test.titleFolder, index)
 		if status != "matched" || connector != test.wantConnector {
@@ -84,6 +87,9 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "Other MangaTown Title", index); status != "unknown-title" {
 		t.Fatalf("title-scoped MangaDex alias status = %q for unrelated title; want unknown-title", status)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaFreak", "Other MangaHere Title", index); status != "unknown-title" {
+		t.Fatalf("title-scoped MangaFreak alias status = %q for unrelated title; want unknown-title", status)
 	}
 	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("KomikIndo", "Gachiakuta", index)
 	if status != "matched" || connector != "komikindo" || mangaID != "/manga/gachiakuta/" || titleID != "title-komikindo-gachiakuta" {
