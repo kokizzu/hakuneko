@@ -447,7 +447,7 @@
       {#if coverView === 'table'}
       <div class="tableWrap">
         <table class="mangaChapterTable">
-          <thead><tr><th>Chapter</th><th>Language</th><th>Action</th></tr></thead>
+          <thead><tr><th>Chapter</th><th>Connector</th><th>Language</th><th>Action</th></tr></thead>
           <tbody>
             {#each displayChapters as chapter}
               <tr>
@@ -468,6 +468,7 @@
                     {#if chapter.queueError}<small class="queueInlineError" title={chapter.queueError}>{chapter.queueError}</small>{/if}
                   </div>
                 </td>
+                <td><span class="sourcePill" title={`${chapter.connector || 'unknown'} · ${chapter.mangaId || ''}`}>{chapter.connectorName || chapter.connector || 'unknown'}</span></td>
                 <td><span class="languagePill">{chapter.language || 'unknown'}</span></td>
                 <td class="chapterActionCell">
                   {#if chapter.downloaded}
@@ -509,6 +510,7 @@
                   <span class="chapterAvailability {chapter.downloaded ? 'downloaded' : chapter.queueState || (chapter.downloadable ? 'available' : 'cached')}" title={chapter.queueError || ''}>
                     {chapter.downloaded ? 'Downloaded' : chapter.queueState === 'queued' ? 'Queued' : chapter.queueState === 'downloading' ? 'Downloading' : chapter.queueState === 'error' ? 'Failed' : chapter.queueState === 'skipped' ? 'Skipped' : chapter.downloadable ? 'Available' : 'Cached'}
                   </span>
+                  <span class="sourcePill" title={`${chapter.connector || 'unknown'} · ${chapter.mangaId || ''}`}>{chapter.connectorName || chapter.connector || 'unknown'}</span>
                   <span class="languagePill">{chapter.language || 'unknown'}</span>
                   {#if chapter.read}<span class="chapterAvailability chapterRead">Finished</span>{/if}
                   {#if chapter.downloaded && chapter.pageCount}<span class="chapterAvailability pageCount">{chapter.pageCount.toLocaleString()} pages</span>{/if}

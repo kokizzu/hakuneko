@@ -75,11 +75,14 @@ func TestMangaChapterRouteFallsBackToSQLiteSourceCache(t *testing.T) {
 		DownloadedPages int    `json:"downloadedPageCount"`
 		PageCountsReady bool   `json:"pageCountsReady"`
 		Chapters        []struct {
-			ID           string `json:"id"`
-			Title        string `json:"title"`
-			Downloaded   bool   `json:"downloaded"`
-			Downloadable bool   `json:"downloadable"`
-			PageCount    int    `json:"pageCount"`
+			Connector     string `json:"connector"`
+			ConnectorName string `json:"connectorName"`
+			MangaID       string `json:"mangaId"`
+			ID            string `json:"id"`
+			Title         string `json:"title"`
+			Downloaded    bool   `json:"downloaded"`
+			Downloadable  bool   `json:"downloadable"`
+			PageCount     int    `json:"pageCount"`
 		} `json:"chapters"`
 	}
 	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
@@ -93,6 +96,9 @@ func TestMangaChapterRouteFallsBackToSQLiteSourceCache(t *testing.T) {
 	}
 	if result.Chapters[0].ID != "chapter-1" || !result.Chapters[0].Downloaded {
 		t.Fatalf("cached downloaded chapter = %+v", result.Chapters[0])
+	}
+	if result.Chapters[0].Connector != "fixture" || result.Chapters[0].ConnectorName != "Fixture" || result.Chapters[0].MangaID != "alpha" || result.Chapters[1].Connector != "fixture" || result.Chapters[1].ConnectorName != "Fixture" || result.Chapters[1].MangaID != "alpha" {
+		t.Fatalf("chapter connector attribution = %+v, %+v; want the exact source on every row", result.Chapters[0], result.Chapters[1])
 	}
 	if !result.PageCountsReady || result.DownloadedPages != 3 || result.Chapters[0].PageCount != 3 {
 		t.Fatalf("downloaded page totals = ready %v, total %d, chapter %+v; want 3 pages", result.PageCountsReady, result.DownloadedPages, result.Chapters[0])

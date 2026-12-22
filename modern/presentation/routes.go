@@ -595,16 +595,19 @@ func compareInt64(left, right int64) int {
 }
 
 type mangaChapterResponse struct {
-	ID           string `json:"id"`
-	Title        string `json:"title"`
-	Language     string `json:"language"`
-	TitleKey     string `json:"titleKey"`
-	Downloaded   bool   `json:"downloaded"`
-	Read         bool   `json:"read"`
-	PageCount    int    `json:"pageCount,omitempty"`
-	Downloadable bool   `json:"downloadable"`
-	QueueState   string `json:"queueState,omitempty"`
-	QueueError   string `json:"queueError,omitempty"`
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	Connector     string `json:"connector"`
+	ConnectorName string `json:"connectorName"`
+	MangaID       string `json:"mangaId"`
+	Language      string `json:"language"`
+	TitleKey      string `json:"titleKey"`
+	Downloaded    bool   `json:"downloaded"`
+	Read          bool   `json:"read"`
+	PageCount     int    `json:"pageCount,omitempty"`
+	Downloadable  bool   `json:"downloadable"`
+	QueueState    string `json:"queueState,omitempty"`
+	QueueError    string `json:"queueError,omitempty"`
 }
 
 func dedupeMangaChapterResponses(chapters []mangaChapterResponse) []mangaChapterResponse {
@@ -641,6 +644,15 @@ func dedupeMangaChapterResponses(chapters []mangaChapterResponse) []mangaChapter
 		}
 		if preferred.Title == "" {
 			preferred.Title = other.Title
+		}
+		if preferred.Connector == "" {
+			preferred.Connector = other.Connector
+		}
+		if preferred.ConnectorName == "" {
+			preferred.ConnectorName = other.ConnectorName
+		}
+		if preferred.MangaID == "" {
+			preferred.MangaID = other.MangaID
 		}
 		if preferred.Language == "" {
 			preferred.Language = other.Language
@@ -772,7 +784,7 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 				seen[titleKey] = true
 			}
 			chapters = append(chapters, mangaChapterResponse{
-				ID: chapter.ID, Title: title, Language: chapter.Language, TitleKey: titleKey,
+				ID: chapter.ID, Title: title, Connector: connector, ConnectorName: bookmark.ConnectorName, MangaID: mangaID, Language: chapter.Language, TitleKey: titleKey,
 				Downloaded: isDownloaded, Read: readChapterKeys[titleKey], PageCount: downloadedChapter.PageCount, Downloadable: false,
 				QueueState: queueStates[chapter.ID].State, QueueError: queueStates[chapter.ID].Error,
 			})
@@ -796,7 +808,7 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 				seen[titleKey] = true
 			}
 			chapters = append(chapters, mangaChapterResponse{
-				ID: chapter.ID, Title: title, Language: language, TitleKey: titleKey,
+				ID: chapter.ID, Title: title, Connector: connector, ConnectorName: bookmark.ConnectorName, MangaID: mangaID, Language: language, TitleKey: titleKey,
 				Downloaded:   isDownloaded,
 				Read:         readChapterKeys[titleKey],
 				PageCount:    downloadedChapter.PageCount,
@@ -811,7 +823,7 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			chapter.TitleKey = canonicalTitleKey
 		}
 		if !seen[chapter.TitleKey] {
-			chapters = append(chapters, mangaChapterResponse{Title: chapter.Title, TitleKey: chapter.TitleKey, Downloaded: true, Read: readChapterKeys[chapter.TitleKey], PageCount: chapter.PageCount})
+			chapters = append(chapters, mangaChapterResponse{Title: chapter.Title, Connector: connector, ConnectorName: bookmark.ConnectorName, MangaID: mangaID, TitleKey: chapter.TitleKey, Downloaded: true, Read: readChapterKeys[chapter.TitleKey], PageCount: chapter.PageCount})
 		}
 	}
 	chapters = dedupeMangaChapterResponses(chapters)
