@@ -52,6 +52,22 @@ func TestResolveManhuaUsFolderToExactMangaReadBookmark(t *testing.T) {
 	}
 }
 
+func TestResolveMangaKakalotFunHonkaiFolderToExactMangaHereBookmark(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/honkai_impact_3rd_anti_entropy_invasion/", title: "Honkai Impact 3rd Anti Entropy Invasion", canonicalTitle: "Honkai Impact 3rd Anti Entropy Invasion", titleID: "title-honkai-anti-entropy", directoryName: "honkai-impact-3rd-anti-entropy-invasion"},
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/honkai_impact_3_valkyries_dining_escapades/", title: "Honkai Impact 3 Valkyries Dining Escapades", canonicalTitle: "Honkai Impact 3 Valkyries Dining Escapades", titleID: "title-honkai-valkyries", directoryName: "honkai-impact-3-valkyries-dining-escapades"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("MangaKakalotFun", "Honkai Impact 3 - Anti-Entropy Invasion", index)
+	if status != "matched" || connector != "mangahere" || mangaID != "/manga/honkai_impact_3rd_anti_entropy_invasion/" || titleID != "title-honkai-anti-entropy" || title != "Honkai Impact 3rd Anti Entropy Invasion" || directory != "honkai-impact-3rd-anti-entropy-invasion" {
+		t.Fatalf("MangaKakalotFun Honkai Impact 3 - Anti-Entropy Invasion = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact MangaHere anti-entropy bookmark", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaKakalotFun", "Honkai Impact 3 - Valkyries Dining Escapades", index); status != "unknown-title" {
+		t.Fatalf("MangaKakalotFun Valkyries Dining Escapades folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "fixture", connectorName: "Manga Here", mangaID: "a", title: "Cafe\u0301: First", canonicalTitle: "Café: First", titleID: "title-a", directoryName: "cafe-first"},
