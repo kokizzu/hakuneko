@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -109,6 +109,23 @@ legacy-archive-transfer-apply:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_TARGET_ROOT)"
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --database "$(LEGACY_ARCHIVE_DATABASE)" --target-root "$(LEGACY_ARCHIVE_TRANSFER_TARGET_ROOT)" --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --apply-plan --limit "$(LEGACY_ARCHIVE_TRANSFER_LIMIT)"
+
+ARCHIVE_EXTENSION_ROOT ?= /media/kyz/sshflashtor/Manga
+ARCHIVE_EXTENSION_PLAN ?= $(HOME)/.local/state/codex/hakuneko-title-storage/archive-extension-normalization-20261222.json
+normalize-archive-extensions-plan:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/normalize-archive-extensions --mode plan --root "$(ARCHIVE_EXTENSION_ROOT)" --plan "$(ARCHIVE_EXTENSION_PLAN)"
+
+normalize-archive-extensions-verify:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/normalize-archive-extensions --mode verify --root "$(ARCHIVE_EXTENSION_ROOT)" --plan "$(ARCHIVE_EXTENSION_PLAN)"
+
+normalize-archive-extensions-report:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/normalize-archive-extensions --mode report --root "$(ARCHIVE_EXTENSION_ROOT)" --plan "$(ARCHIVE_EXTENSION_PLAN)"
+
+normalize-archive-extensions-apply:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/normalize-archive-extensions --mode apply --root "$(ARCHIVE_EXTENSION_ROOT)" --plan "$(ARCHIVE_EXTENSION_PLAN)"
+
+normalize-archive-extensions-rollback:
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/normalize-archive-extensions --mode rollback --root "$(ARCHIVE_EXTENSION_ROOT)" --plan "$(ARCHIVE_EXTENSION_PLAN)"
 
 inspect-library:
 	sh ./scripts/inspect-library.sh
