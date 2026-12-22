@@ -71,6 +71,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 
 var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
+	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},
 }
 
 type sample struct {
