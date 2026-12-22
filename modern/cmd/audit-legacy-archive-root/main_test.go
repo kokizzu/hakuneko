@@ -48,6 +48,8 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta/", title: "Komik Gachiakuta Chapter 1", canonicalTitle: "Komik Gachiakuta Chapter 1", titleID: "title-komikindo-gachiakuta", directoryName: "komik-gachiakuta-chapter-1"},
 		{connector: "komikindo", connectorName: "KomikIndo", mangaID: "/manga/gachiakuta-part-2/", title: "Gachiakuta Part 2", canonicalTitle: "Gachiakuta Part 2", titleID: "title-komikindo-gachiakuta-part-2", directoryName: "gachiakuta-part-2"},
 		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", title: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi", canonicalTitle: "Shini Yasui Koushaku Reijou to Shichi-nin no Kikoushi", titleID: "title-deathbound", directoryName: "shini-yasui-koushaku-reijou-to-shichi-nin-no-kikoushi"},
+		{connector: "mangakakalotfun", connectorName: "MangaKakalotFun", mangaID: "astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", title: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", canonicalTitle: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", titleID: "title-astro-mangakakalot", directoryName: "astro-king"},
+		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/e5b86815-b2f6-4f3e-a5ac-374a9423235f/astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", title: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", canonicalTitle: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", titleID: "title-astro-mangadex", directoryName: "astro-king"},
 	})
 
 	status, _, connector, mangaID, titleID, _, directory := resolveArchiveIdentity("Manga-HERE", "Cafe\u0301 First", index)
@@ -87,6 +89,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "MangaNelo", titleFolder: "Deathbound Duke's Daughter And Seven Noblemen", wantConnector: "mangadex"},
 		{connectorFolder: "Manganato", titleFolder: "Deathbound Duke's Daughter And Seven Noblemen", wantConnector: "mangadex"},
 		{connectorFolder: "MangaNT", titleFolder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)", wantConnector: "mangahere"},
+		{connectorFolder: "MangaKakalotFun", titleFolder: "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem!", wantConnector: "mangakakalotfun"},
 	} {
 		status, _, connector, _, _, _, _ := resolveArchiveIdentity(test.connectorFolder, test.titleFolder, index)
 		if status != "matched" || connector != test.wantConnector {
@@ -99,6 +102,13 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaNT", "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga) Side Story", index); status != "unknown-title" {
 		t.Fatalf("MangaNT Shinmai side-story folder status = %q; want unknown-title", status)
+	}
+	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("MangaKakalotFun", "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem!", index)
+	if status != "matched" || connector != "mangakakalotfun" || mangaID != "astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem" || titleID != "title-astro-mangakakalot" {
+		t.Fatalf("exact Astro King archive folder = status %q connector %q mangaID %q titleID %q; want exact MangaKakalotFun source", status, connector, mangaID, titleID)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaKakalotFun", "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem! Side Story", index); status != "unknown-title" {
+		t.Fatalf("Astro King side-story folder status = %q; want unknown-title", status)
 	}
 	for _, connectorFolder := range []string{"MangaNelo", "Manganato"} {
 		status, _, connector, mangaID, titleID, _, _ := resolveArchiveIdentity(connectorFolder, "Deathbound Duke's Daughter And Seven Noblemen", index)
