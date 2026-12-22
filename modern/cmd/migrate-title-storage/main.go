@@ -43,14 +43,15 @@ type migrationSummary struct {
 }
 
 type migrationFilePreview struct {
-	Connector string `json:"connector"`
-	MangaID   string `json:"mangaId"`
-	TitleKey  string `json:"titleKey"`
-	Title     string `json:"title"`
-	Language  string `json:"language"`
-	Source    string `json:"source"`
-	Target    string `json:"target"`
-	Bytes     int64  `json:"bytes"`
+	Connector      string `json:"connector"`
+	MangaID        string `json:"mangaId"`
+	TitleKey       string `json:"titleKey"`
+	Title          string `json:"title"`
+	Language       string `json:"language"`
+	Source         string `json:"source"`
+	Target         string `json:"target"`
+	Bytes          int64  `json:"bytes"`
+	SourceMismatch string `json:"sourceMismatch,omitempty"`
 }
 
 type migrationPlanReport struct {
@@ -519,7 +520,7 @@ func listPlannedMoves(ctx context.Context, manifest *sql.DB) ([]migrationFilePre
 		if move.State != "planned" {
 			continue
 		}
-		result = append(result, migrationFilePreview{
+		preview := migrationFilePreview{
 			Connector: move.Connector,
 			MangaID:   move.MangaID,
 			TitleKey:  move.TitleKey,
@@ -528,7 +529,14 @@ func listPlannedMoves(ctx context.Context, manifest *sql.DB) ([]migrationFilePre
 			Source:    move.SourcePath,
 			Target:    move.TargetPath,
 			Bytes:     move.Size,
-		})
+		}
+		info, err := os.Lstat(move.SourcePath)
+		if err != nil {
+			preview.SourceMismatch = fmt.Sprintf("inspect current source: %v", err)
+		} else {
+			preview.SourceMismatch = recordedFileMismatch(info, move)
+		}
+		result = append(result, preview)
 	}
 	return result, nil
 }
@@ -962,8 +970,15 @@ func applyPlan(ctx context.Context, raw options) (migrationSummary, error) {
 			summary.Already++
 			continue
 		case "moved":
-			if err := ensureMoveApplied(ctx, live, manifest, config, checker, move); err != nil {
+			remapped, err := ensureMoveApplied(ctx, live, manifest, config, checker, move)
+			if err != nil {
+				if remapped {
+					summary.InodeRemapped++
+				}
 				return summary, err
+			}
+			if remapped {
+				summary.InodeRemapped++
 			}
 			summary.Moved++
 			continue
@@ -971,8 +986,15 @@ func applyPlan(ctx context.Context, raw options) (migrationSummary, error) {
 		default:
 			continue
 		}
-		if err := ensureMoveApplied(ctx, live, manifest, config, checker, move); err != nil {
+		remapped, err := ensureMoveApplied(ctx, live, manifest, config, checker, move)
+		if err != nil {
+			if remapped {
+				summary.InodeRemapped++
+			}
 			return summary, err
+		}
+		if remapped {
+			summary.InodeRemapped++
 		}
 		summary.Moved++
 		if (index+1)%1000 == 0 {
@@ -986,69 +1008,112 @@ func applyPlan(ctx context.Context, raw options) (migrationSummary, error) {
 	return summary, nil
 }
 
-func ensureMoveApplied(ctx context.Context, live, manifest *sql.DB, config options, checker *rootPathChecker, move fileMove) error {
+func ensureMoveApplied(ctx context.Context, live, manifest *sql.DB, config options, checker *rootPathChecker, move fileMove) (bool, error) {
 	if move.TargetPath == "" || move.SourcePath == "" {
-		return fmt.Errorf("migration row %d has an incomplete path and is marked %s", move.ID, move.State)
+		return false, fmt.Errorf("migration row %d has an incomplete path and is marked %s", move.ID, move.State)
 	}
 	if !checker.contains(move.SourcePath) || !checker.contains(move.TargetPath) {
-		return fmt.Errorf("migration row %d escapes the configured root", move.ID)
+		return false, fmt.Errorf("migration row %d escapes the configured root", move.ID)
 	}
 	sourceInfo, sourceErr := os.Lstat(move.SourcePath)
 	targetInfo, targetErr := os.Lstat(move.TargetPath)
+	inodeRemapped := false
 	if sourceErr == nil {
-		if !sameRecordedFile(sourceInfo, move) {
-			return fmt.Errorf("source file changed since planning: %q", move.SourcePath)
+		updated, remapped, err := remapMoveAfterSSHFSRemount(ctx, manifest, move, sourceInfo, move.SourcePath)
+		if err != nil {
+			return false, err
 		}
+		move, inodeRemapped = updated, inodeRemapped || remapped
 		if targetErr == nil {
-			return fmt.Errorf("destination exists while source still exists: %q", move.TargetPath)
+			return inodeRemapped, fmt.Errorf("destination exists while source still exists: %q", move.TargetPath)
 		}
 		if !errors.Is(targetErr, os.ErrNotExist) {
-			return fmt.Errorf("inspect destination %q: %w", move.TargetPath, targetErr)
+			return inodeRemapped, fmt.Errorf("inspect destination %q: %w", move.TargetPath, targetErr)
 		}
 		if err := os.MkdirAll(filepath.Dir(move.TargetPath), 0o700); err != nil {
-			return fmt.Errorf("create destination directory %q: %w", filepath.Dir(move.TargetPath), err)
+			return inodeRemapped, fmt.Errorf("create destination directory %q: %w", filepath.Dir(move.TargetPath), err)
 		}
 		parentInfo, err := os.Stat(filepath.Dir(move.TargetPath))
 		if err != nil {
-			return err
+			return inodeRemapped, err
 		}
 		parentStat, parentOK := parentInfo.Sys().(*syscall.Stat_t)
 		sourceStat, sourceOK := sourceInfo.Sys().(*syscall.Stat_t)
 		if !parentOK || !sourceOK || parentStat.Dev != sourceStat.Dev {
-			return fmt.Errorf("source and destination are not on the same filesystem: %q", move.SourcePath)
+			return inodeRemapped, fmt.Errorf("source and destination are not on the same filesystem: %q", move.SourcePath)
 		}
 		if err := os.Rename(move.SourcePath, move.TargetPath); err != nil {
-			return fmt.Errorf("move %q to %q: %w", move.SourcePath, move.TargetPath, err)
+			return inodeRemapped, fmt.Errorf("move %q to %q: %w", move.SourcePath, move.TargetPath, err)
 		}
 		targetInfo, targetErr = os.Lstat(move.TargetPath)
-		if targetErr != nil || !sameRecordedFile(targetInfo, move) {
-			return fmt.Errorf("moved file did not retain its planned identity at %q", move.TargetPath)
+		if targetErr != nil {
+			return inodeRemapped, fmt.Errorf("inspect moved file at %q: %w", move.TargetPath, targetErr)
 		}
+		updated, remapped, err = remapMoveAfterSSHFSRemount(ctx, manifest, move, targetInfo, move.TargetPath)
+		if err != nil {
+			return inodeRemapped, fmt.Errorf("moved file did not retain its planned identity at %q: %w", move.TargetPath, err)
+		}
+		move, inodeRemapped = updated, inodeRemapped || remapped
 	} else if errors.Is(sourceErr, os.ErrNotExist) && targetErr == nil && sameRecordedFile(targetInfo, move) {
 		// Resume after a crash between rename and the database transaction.
+	} else if errors.Is(sourceErr, os.ErrNotExist) && targetErr == nil {
+		updated, remapped, err := remapMoveAfterSSHFSRemount(ctx, manifest, move, targetInfo, move.TargetPath)
+		if err != nil {
+			return false, fmt.Errorf("resume migration row %d: source=%v destination identity: %w", move.ID, sourceErr, err)
+		}
+		move, inodeRemapped = updated, inodeRemapped || remapped
 	} else {
-		return fmt.Errorf("resume migration row %d: source=%v destination=%v", move.ID, sourceErr, targetErr)
+		return false, fmt.Errorf("resume migration row %d: source=%v destination=%v", move.ID, sourceErr, targetErr)
 	}
 	refs, err := decodeDatabasePathRefs(move.DBRefsJSON)
 	if err != nil {
-		return err
+		return inodeRemapped, err
 	}
 	if err := updateDatabasePathRefs(ctx, live, refs, move.TargetPath); err != nil {
 		if verifyDatabasePathRefs(ctx, live, refs, move.TargetPath) != nil {
 			if originalErr := verifyOriginalDatabasePathRefs(ctx, live, refs); originalErr == nil {
 				if restoreErr := restoreRecordedFile(move, move.SourcePath, move.TargetPath); restoreErr != nil {
-					return fmt.Errorf("database path update failed (%v) and the archive could not be restored to its old path: %w", err, restoreErr)
+					return inodeRemapped, fmt.Errorf("database path update failed (%v) and the archive could not be restored to its old path: %w", err, restoreErr)
 				}
-				return fmt.Errorf("database path update failed; the archive and old database paths were restored: %w", err)
+				return inodeRemapped, fmt.Errorf("database path update failed; the archive and old database paths were restored: %w", err)
 			}
 		}
-		return fmt.Errorf("update database path for %q: %w", move.SourcePath, err)
+		return inodeRemapped, fmt.Errorf("update database path for %q: %w", move.SourcePath, err)
 	}
 	_, err = manifest.ExecContext(ctx, `UPDATE file_moves SET state='moved',error='' WHERE move_id=?`, move.ID)
 	if err != nil {
-		return err
+		return inodeRemapped, err
 	}
-	return nil
+	return inodeRemapped, nil
+}
+
+func remapMoveAfterSSHFSRemount(ctx context.Context, manifest *sql.DB, move fileMove, info os.FileInfo, path string) (fileMove, bool, error) {
+	if sameRecordedFile(info, move) {
+		return move, false, nil
+	}
+	// SSHFS can renumber inodes after a remount. Adopt the new inode only when
+	// the regular file's device, size, and modification time still match.
+	if !sameArchiveAfterRemount(info, move) {
+		return move, false, fmt.Errorf("file identity changed (%s): %q", recordedFileMismatch(info, move), path)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return move, false, fmt.Errorf("filesystem identity unavailable for %q", path)
+	}
+	result, err := manifest.ExecContext(ctx, `UPDATE file_moves SET device=?,inode=? WHERE move_id=? AND state=? AND device=? AND inode=? AND size_bytes=? AND modified_ns=?`, uint64(stat.Dev), stat.Ino, move.ID, move.State, move.Device, move.Inode, move.Size, move.ModifiedNS)
+	if err != nil {
+		return move, false, fmt.Errorf("record SSHFS inode remap for %q: %w", path, err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return move, false, err
+	}
+	if changed != 1 {
+		return move, false, fmt.Errorf("migration metadata changed before recording SSHFS inode remap for %q", path)
+	}
+	move.Device = uint64(stat.Dev)
+	move.Inode = stat.Ino
+	return move, true, nil
 }
 
 func decodeDatabasePathRefs(encoded string) ([]databasePathReference, error) {

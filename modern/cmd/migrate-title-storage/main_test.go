@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
 	"github.com/kokizzu/hakuneko-modern/model"
@@ -304,8 +305,47 @@ func TestTitleStorageMigrationPreservesLibraryStateAndCanRollback(t *testing.T) 
 	if listed.Items[0].Source != oldPath || listed.Items[0].Target != filepath.Join(domain.CanonicalTitleSourceDirectory(downloadRoot, canonical.DirectoryName, bookmark.Connector, bookmark.MangaID, "en"), "Chapter 2.cbz") || listed.Items[0].Bytes != int64(len("chapter archive fixture")) {
 		t.Fatalf("planned move listing = %+v; want exact source, canonical target, and file size", listed.Items[0])
 	}
-	if _, err := applyPlan(ctx, config); err != nil {
+	sourceInfo, err := os.Stat(oldPath)
+	if err != nil {
 		t.Fatal(err)
+	}
+	changedModTime := sourceInfo.ModTime().Add(time.Second)
+	if err := os.Chtimes(oldPath, changedModTime, changedModTime); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := listPlan(ctx, config)
+	if err != nil || len(stale.Items) != 1 || !strings.Contains(stale.Items[0].SourceMismatch, "mtime_ns expected=") {
+		t.Fatalf("stale planned move listing = %+v err=%v; want recorded/current source metadata mismatch", stale, err)
+	}
+	if _, err := applyPlan(ctx, config); err == nil || !strings.Contains(err.Error(), "mtime_ns expected=") {
+		t.Fatalf("apply with changed source metadata error = %v; want a guarded mtime mismatch", err)
+	}
+	if _, err := os.Stat(oldPath); err != nil {
+		t.Fatalf("source changed during guarded apply: %v", err)
+	}
+	if err := os.Chtimes(oldPath, sourceInfo.ModTime(), sourceInfo.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	replacementPath := oldPath + ".replacement"
+	if err := os.WriteFile(replacementPath, []byte("chapter archive fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(replacementPath, sourceInfo.ModTime(), sourceInfo.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacementPath, oldPath); err != nil {
+		t.Fatal(err)
+	}
+	remounted, err := listPlan(ctx, config)
+	if err != nil || len(remounted.Items) != 1 || !strings.Contains(remounted.Items[0].SourceMismatch, "inode expected=") {
+		t.Fatalf("remounted planned move listing = %+v err=%v; want inode-only source mismatch", remounted, err)
+	}
+	applied, err := applyPlan(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied.Moved != 1 || applied.InodeRemapped != 1 {
+		t.Fatalf("apply summary = %+v; want one moved archive with one SSHFS inode remap", applied)
 	}
 	verified, err := verifyPlan(ctx, config)
 	if err != nil {
