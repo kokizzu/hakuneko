@@ -67,6 +67,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	},
 	"mangahere": {
 		{folder: "MangaFreak", title: "KissxSis"},
+		{folder: "MangaNelo", title: "Medical Return"},
 		{folder: "MangaTown", title: "Mushoku Tensei Isekai Ittara Honki Dasu"},
 		{folder: "MangaNT", title: "Shinmai Ossan Bouken sha Saikyou paati ni shinu hodo kitae rarete Muteki ni naru"},
 	},
