@@ -363,6 +363,49 @@ func TestReportTransferPlanIncludesBlockedItemReason(t *testing.T) {
 	}
 }
 
+func TestListPendingReadyTransfersReturnsExactRowsInPathOrder(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	planPath := filepath.Join(base, "transfer-plan.sqlite")
+	sourceRoot := filepath.Join(base, "legacy")
+	targetRoot := filepath.Join(base, "canonical")
+	items := []transferItem{
+		{sourcePath: filepath.Join(sourceRoot, "z.cbz"), targetPath: filepath.Join(targetRoot, "z.cbz"), connector: "fixture", mangaID: "series-z", chapterID: "chapter-z", title: "Series Z", titleKey: "chapter 2 lang en", chapterTitle: "Chapter 2", language: "en", status: "ready", sizeBytes: 20, pageCount: 2},
+		{sourcePath: filepath.Join(sourceRoot, "a.cbz"), targetPath: filepath.Join(targetRoot, "a.cbz"), connector: "fixture", mangaID: "series-a", chapterID: "chapter-a", title: "Series A", titleKey: "chapter 1 lang en", chapterTitle: "Chapter 1", language: "en", status: "ready", sizeBytes: 10, pageCount: 1},
+		{sourcePath: filepath.Join(sourceRoot, "m.cbz"), targetPath: filepath.Join(targetRoot, "m.cbz"), connector: "fixture", mangaID: "series-m", chapterID: "chapter-m", title: "Series M", titleKey: "chapter 3 lang en", chapterTitle: "Chapter 3", language: "en", status: "ready", sizeBytes: 30, pageCount: 3},
+	}
+	summary := planSummary{Database: filepath.Join(base, "library.sqlite"), AuditManifest: filepath.Join(base, "audit.sqlite"), SourceRoot: sourceRoot, TargetRoot: targetRoot, Plan: planPath, Archives: len(items), Ready: len(items), ReadyBytes: 60, StatusCounts: map[string]int{"ready": len(items)}}
+	if err := writePlan(ctx, planPath, summary, items); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE transfer_items SET apply_status='applied' WHERE source_path=?`, items[0].sourcePath); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := listPendingReadyTransfers(ctx, planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Count != 2 || report.Bytes != items[1].sizeBytes+items[2].sizeBytes || len(report.Items) != 2 {
+		t.Fatalf("pending ready report = %+v; want two pending ready rows", report)
+	}
+	got := report.Items[0]
+	if got.SourcePath != items[1].sourcePath || got.TargetPath != items[1].targetPath || got.Connector != items[1].connector || got.MangaID != items[1].mangaID || got.ChapterID != items[1].chapterID || got.Title != items[1].title || got.TitleKey != items[1].titleKey || got.ChapterTitle != items[1].chapterTitle || got.Language != items[1].language || got.SizeBytes != items[1].sizeBytes || got.PageCount != items[1].pageCount || got.ApplyStatus != "pending" {
+		t.Fatalf("listed ready item = %+v; want exact pending plan row %+v", got, items[1])
+	}
+	if report.Items[1].SourcePath != items[2].sourcePath {
+		t.Fatalf("listed pending ready source order = %q, %q; want %q, %q", report.Items[0].SourcePath, report.Items[1].SourcePath, items[1].sourcePath, items[2].sourcePath)
+	}
+}
+
 func TestNormalizedArchiveExtension(t *testing.T) {
 	tests := []struct {
 		input string

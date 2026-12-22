@@ -74,6 +74,7 @@ func main() {
 	plan := flag.String("plan", "", "new durable SQLite transfer plan path")
 	applyPlan := flag.Bool("apply-plan", false, "apply the exact ready items recorded in an existing transfer plan")
 	reportPlan := flag.Bool("report-plan", false, "read-only report of a saved transfer plan and apply failures")
+	listPendingReady := flag.Bool("list-pending-ready", false, "read-only list of exact ready plan rows not yet applied")
 	compareConflicts := flag.Bool("compare-conflicts", false, "read-only compare image page sequences for existing-target conflicts")
 	applyConflicts := flag.Bool("apply-reviewed-conflicts", false, "remove only identical duplicate sources listed in a reviewed conflict report")
 	conflictReport := flag.String("conflict-report", "", "saved exact conflict comparison report for reviewed duplicate cleanup")
@@ -96,6 +97,18 @@ func main() {
 	}
 	if *reportPlan {
 		result, err := reportTransferPlan(context.Background(), *plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *listPendingReady {
+		result, err := listPendingReadyTransfers(context.Background(), *plan)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -426,6 +439,32 @@ type transferPlanReport struct {
 	FailureSamples    []transferApplyFailure `json:"failureSamples"`
 }
 
+type pendingReadyTransfer struct {
+	SourcePath   string `json:"sourcePath"`
+	TargetPath   string `json:"targetPath"`
+	Connector    string `json:"connector"`
+	MangaID      string `json:"mangaId"`
+	ChapterID    string `json:"chapterId"`
+	Title        string `json:"title"`
+	TitleKey     string `json:"titleKey"`
+	ChapterTitle string `json:"chapterTitle"`
+	Language     string `json:"language"`
+	SizeBytes    int64  `json:"sizeBytes"`
+	ModifiedNS   int64  `json:"modifiedNs"`
+	PageCount    int    `json:"pageCount"`
+	ApplyStatus  string `json:"applyStatus"`
+}
+
+type pendingReadyTransferReport struct {
+	Plan       string                 `json:"plan"`
+	Database   string                 `json:"database"`
+	SourceRoot string                 `json:"sourceRoot"`
+	TargetRoot string                 `json:"targetRoot"`
+	Count      int                    `json:"count"`
+	Bytes      int64                  `json:"bytes"`
+	Items      []pendingReadyTransfer `json:"items"`
+}
+
 type transferConflictPageReport struct {
 	Plan              string                     `json:"plan"`
 	Database          string                     `json:"database"`
@@ -582,6 +621,50 @@ func reportTransferPlan(ctx context.Context, planPath string) (transferPlanRepor
 	}
 	if err := failureRows.Close(); err != nil {
 		return transferPlanReport{}, err
+	}
+	return report, nil
+}
+
+func listPendingReadyTransfers(ctx context.Context, planPath string) (pendingReadyTransferReport, error) {
+	if strings.TrimSpace(planPath) == "" {
+		return pendingReadyTransferReport{}, errors.New("transfer plan path is required")
+	}
+	planPath, err := filepath.Abs(planPath)
+	if err != nil {
+		return pendingReadyTransferReport{}, fmt.Errorf("resolve transfer plan path: %w", err)
+	}
+	db, err := openReadOnly(planPath)
+	if err != nil {
+		return pendingReadyTransferReport{}, fmt.Errorf("open transfer plan read-only: %w", err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return pendingReadyTransferReport{}, fmt.Errorf("read transfer plan schema version: %w", err)
+	}
+	if version != 5 {
+		return pendingReadyTransferReport{}, fmt.Errorf("transfer plan schema version is %d; report requires version 5", version)
+	}
+	report := pendingReadyTransferReport{Plan: planPath}
+	if err := db.QueryRowContext(ctx, `SELECT database_path,source_root,target_root FROM plan_meta WHERE id=1`).Scan(&report.Database, &report.SourceRoot, &report.TargetRoot); err != nil {
+		return pendingReadyTransferReport{}, fmt.Errorf("read transfer plan metadata: %w", err)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT source_path,target_path,connector,manga_id,chapter_id,title,title_key,chapter_title,language,size_bytes,modified_ns,page_count,apply_status FROM transfer_items WHERE status='ready' AND apply_status='pending' ORDER BY source_path`)
+	if err != nil {
+		return pendingReadyTransferReport{}, fmt.Errorf("list pending ready transfer items: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item pendingReadyTransfer
+		if err := rows.Scan(&item.SourcePath, &item.TargetPath, &item.Connector, &item.MangaID, &item.ChapterID, &item.Title, &item.TitleKey, &item.ChapterTitle, &item.Language, &item.SizeBytes, &item.ModifiedNS, &item.PageCount, &item.ApplyStatus); err != nil {
+			return pendingReadyTransferReport{}, fmt.Errorf("scan pending ready transfer item: %w", err)
+		}
+		report.Count++
+		report.Bytes += item.SizeBytes
+		report.Items = append(report.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return pendingReadyTransferReport{}, fmt.Errorf("read pending ready transfer items: %w", err)
 	}
 	return report, nil
 }
