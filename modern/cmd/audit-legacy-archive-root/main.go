@@ -61,7 +61,10 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	"mangak":      {{folder: "ReadWebtoons", title: "Miss Mystic"}},
 	"mangakatana": {{folder: "MangaHasu", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend"}},
 	"mangaread":   {{folder: "MangaHasu", title: "A Warrior Exiled by the Hero and His Lover"}},
-	"mangatown":   {{folder: "MangaDex", title: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou"}},
+	"mangatown": {
+		{folder: "MangaDex", title: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou"},
+		{folder: "MangaHere", title: "Ansatsu Skill de Isekai Saikyou"},
+	},
 	"mangahere": {
 		{folder: "MangaFreak", title: "KissxSis"},
 		{folder: "MangaTown", title: "Mushoku Tensei Isekai Ittara Honki Dasu"},
@@ -83,6 +86,7 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 	"mangadex":  {{mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", folder: "Deathbound Duke's Daughter And Seven Noblemen"}},
 	"mangahere": {{mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", folder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)"}},
 	"mangakakalotfun": {{mangaID: "astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", folder: "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem!"}},
+	"mangatown": {{mangaID: "https://mangatown.com/manga/ansatsu_skill_de_isekai_saikyou/", folder: "Ansatsu Skill de Isekai Saikyou - Renkinjutsu to Ansatsujutsu o Kiwameta Ore wa, Sekai o Kage kara Shihai Suru"}},
 }
 
 type sample struct {

@@ -33,6 +33,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connector: "mangaread", connectorName: "MangaRead", mangaID: "other-manga-read", title: "Other MangaRead Title", canonicalTitle: "Other MangaRead Title", titleID: "title-other-manga-read", directoryName: "other-mangaread-title"},
 		{connector: "mangatown", connectorName: "MangaTown", mangaID: "https://www.mangatown.com/manga/koko_wa_makasete_sakini_ike_wo_shitai_shinitagari_no_nozomanu_uchuu_gekokujou/", title: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou", canonicalTitle: "\"Koko wa Makasete Sakini Ike!\" wo shitai Shinitagari no Nozomanu Uchuu Gekokujou", titleID: "title-koko", directoryName: "koko-wa-makasete"},
 		{connector: "mangatown", connectorName: "MangaTown", mangaID: "other-mangatown-title", title: "Other MangaTown Title", canonicalTitle: "Other MangaTown Title", titleID: "title-other-mangatown", directoryName: "other-mangatown-title"},
+		{connector: "mangatown", connectorName: "MangaTown", mangaID: "https://mangatown.com/manga/ansatsu_skill_de_isekai_saikyou/", title: "Ansatsu Skill de Isekai Saikyou", canonicalTitle: "Ansatsu Skill de Isekai Saikyou", titleID: "title-ansatsu-skill", directoryName: "ansatsu-skill-de-isekai-saikyou"},
 		{connector: "xcomic", connectorName: "XComic", mangaID: "https://xcomic.net/source/2vawxm", title: "A Day With Rinko-chan", canonicalTitle: "A Day With Rinko-chan", titleID: "title-rinko", directoryName: "a-day-with-rinko-chan"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "https://www.mangahere.cc/manga/kissxsis/", title: "KissxSis", canonicalTitle: "KissxSis", titleID: "title-kissxsis", directoryName: "kissxsis"},
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "other-mangahere-title", title: "Other MangaHere Title", canonicalTitle: "Other MangaHere Title", titleID: "title-other-mangahere", directoryName: "other-mangahere-title"},
@@ -90,6 +91,7 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 		{connectorFolder: "Manganato", titleFolder: "Deathbound Duke's Daughter And Seven Noblemen", wantConnector: "mangadex"},
 		{connectorFolder: "MangaNT", titleFolder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)", wantConnector: "mangahere"},
 		{connectorFolder: "MangaKakalotFun", titleFolder: "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem!", wantConnector: "mangakakalotfun"},
+		{connectorFolder: "MangaHere", titleFolder: "Ansatsu Skill de Isekai Saikyou - Renkinjutsu to Ansatsujutsu o Kiwameta Ore wa, Sekai o Kage kara Shihai Suru", wantConnector: "mangatown"},
 	} {
 		status, _, connector, _, _, _, _ := resolveArchiveIdentity(test.connectorFolder, test.titleFolder, index)
 		if status != "matched" || connector != test.wantConnector {
@@ -109,6 +111,13 @@ func TestResolveArchiveIdentityReportsAmbiguousAndUnmatchedFolders(t *testing.T)
 	}
 	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaKakalotFun", "Astro King - Summoned As A Hero, I Turned Out To Be Low Rank, So I Made A Maid Harem! Side Story", index); status != "unknown-title" {
 		t.Fatalf("Astro King side-story folder status = %q; want unknown-title", status)
+	}
+	status, _, connector, mangaID, titleID, _, _ = resolveArchiveIdentity("MangaHere", "Ansatsu Skill de Isekai Saikyou - Renkinjutsu to Ansatsujutsu o Kiwameta Ore wa, Sekai o Kage kara Shihai Suru", index)
+	if status != "matched" || connector != "mangatown" || mangaID != "https://mangatown.com/manga/ansatsu_skill_de_isekai_saikyou/" || titleID != "title-ansatsu-skill" {
+		t.Fatalf("exact MangaHere Ansatsu Skill folder = status %q connector %q mangaID %q titleID %q; want exact MangaTown source", status, connector, mangaID, titleID)
+	}
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaHere", "Ansatsu Skill de Isekai Saikyou - Renkinjutsu to Ansatsujutsu o Kiwameta Ore wa, Sekai o Kage kara Shihai Suru Side Story", index); status != "unknown-title" {
+		t.Fatalf("Ansatsu Skill side-story folder status = %q; want unknown-title", status)
 	}
 	for _, connectorFolder := range []string{"MangaNelo", "Manganato"} {
 		status, _, connector, mangaID, titleID, _, _ := resolveArchiveIdentity(connectorFolder, "Deathbound Duke's Daughter And Seven Noblemen", index)
