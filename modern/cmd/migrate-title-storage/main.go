@@ -964,7 +964,7 @@ func applyPlan(ctx context.Context, raw options) (migrationSummary, error) {
 			if err != nil {
 				return summary, err
 			}
-			if err := updateDatabasePathRefs(ctx, live, refs, move.TargetPath); err != nil {
+			if err := reconcileAlreadyPathRefs(ctx, live, refs, move.TargetPath); err != nil {
 				return summary, fmt.Errorf("reconcile already-migrated path %q: %w", move.SourcePath, err)
 			}
 			summary.Already++
@@ -1147,6 +1147,69 @@ func updateDatabasePathRefs(ctx context.Context, db *sql.DB, refs []databasePath
 
 func restoreDatabasePathRefs(ctx context.Context, db *sql.DB, refs []databasePathReference, currentPath string) error {
 	return rewriteDatabasePathRefs(ctx, db, refs, currentPath, true)
+}
+
+// reconcileAlreadyPathRefs updates any still-present database references for a
+// file whose archive was already at its canonical path when the plan was made.
+// Bookmark cleanup can remove a downloaded-chapter row after planning; that
+// should not block the archive migration. Existing rows at an unexpected path
+// remain a conflict and are never overwritten.
+func reconcileAlreadyPathRefs(ctx context.Context, db *sql.DB, refs []databasePathReference, targetPath string) error {
+	return rewriteExistingDatabasePathRefs(ctx, db, refs, targetPath, false)
+}
+
+func restoreAlreadyPathRefs(ctx context.Context, db *sql.DB, refs []databasePathReference, currentPath string) error {
+	return rewriteExistingDatabasePathRefs(ctx, db, refs, currentPath, true)
+}
+
+func rewriteExistingDatabasePathRefs(ctx context.Context, db *sql.DB, refs []databasePathReference, path string, restore bool) error {
+	if len(refs) == 0 {
+		return errors.New("no database path references were supplied")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, ref := range refs {
+		fromPath, toPath := ref.Path, path
+		if restore {
+			fromPath, toPath = path, ref.Path
+		}
+		current, err := databasePathForRef(ctx, tx, ref)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read %s path reference: %w", ref.Table, err)
+		}
+		if current == toPath {
+			continue
+		}
+		if current != fromPath {
+			return fmt.Errorf("database path reference changed unexpectedly in %s", ref.Table)
+		}
+		var result sql.Result
+		switch ref.Table {
+		case "downloaded_chapters":
+			result, err = tx.ExecContext(ctx, `UPDATE downloaded_chapters SET download_path=? WHERE connector=? AND manga_id=? AND title_key=? AND download_path=?`, toPath, ref.Connector, ref.MangaID, ref.TitleKey, fromPath)
+		case "chapters":
+			result, err = tx.ExecContext(ctx, `UPDATE chapters SET download_path=? WHERE connector=? AND manga_id=? AND chapter_id=? AND language=? AND download_path=?`, toPath, ref.Connector, ref.MangaID, ref.ChapterID, ref.Language, fromPath)
+		default:
+			return fmt.Errorf("unsupported database path table %q", ref.Table)
+		}
+		if err != nil {
+			return err
+		}
+		changed, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if changed != 1 {
+			return fmt.Errorf("expected to update one %s path reference, updated %d", ref.Table, changed)
+		}
+	}
+	return tx.Commit()
 }
 
 func rewriteDatabasePathRefs(ctx context.Context, db *sql.DB, refs []databasePathReference, path string, restore bool) error {
@@ -1359,7 +1422,11 @@ func verifyPlan(ctx context.Context, raw options) (migrationSummary, error) {
 			problems = append(problems, fmt.Sprintf("%s database references: %v", move.SourcePath, err))
 			continue
 		}
-		if err := verifyDatabasePathRefs(ctx, live, refs, move.TargetPath); err != nil {
+		verifyRefs := verifyDatabasePathRefs
+		if move.State == "already" {
+			verifyRefs = verifyExistingDatabasePathRefs
+		}
+		if err := verifyRefs(ctx, live, refs, move.TargetPath); err != nil {
 			problems = append(problems, fmt.Sprintf("%s database references: %v", move.SourcePath, err))
 			continue
 		}
@@ -1595,6 +1662,30 @@ func verifyCanonicalPath(root string, checker *rootPathChecker, connector, manga
 	return nil
 }
 
+func verifyExistingDatabasePathRefs(ctx context.Context, db *sql.DB, refs []databasePathReference, expectedPath string) error {
+	if len(refs) == 0 {
+		return errors.New("migration row has no database path references")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, ref := range refs {
+		path, err := databasePathForRef(ctx, tx, ref)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read %s path reference: %w", ref.Table, err)
+		}
+		if path != expectedPath {
+			return fmt.Errorf("database path reference in %s points to %q instead of %q", ref.Table, path, expectedPath)
+		}
+	}
+	return tx.Commit()
+}
+
 func canonicalPathLanguage(titleKey, language string) string {
 	language = strings.ToLower(strings.TrimSpace(language))
 	if language == "" {
@@ -1668,7 +1759,7 @@ func rollbackPlan(ctx context.Context, raw options) (migrationSummary, error) {
 			if !checker.contains(move.TargetPath) {
 				return summary, fmt.Errorf("rollback row %d escapes the configured root", move.ID)
 			}
-			if err := restoreDatabasePathRefs(ctx, live, refs, move.TargetPath); err != nil {
+			if err := restoreAlreadyPathRefs(ctx, live, refs, move.TargetPath); err != nil {
 				if verifyOriginalDatabasePathRefs(ctx, live, refs) != nil {
 					return summary, fmt.Errorf("restore database path for already-canonical file %q: %w", move.SourcePath, err)
 				}

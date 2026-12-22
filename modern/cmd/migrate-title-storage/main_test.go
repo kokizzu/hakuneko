@@ -116,6 +116,65 @@ func TestCanonicalPathReferenceErrorIdentifiesStoredDatabaseRow(t *testing.T) {
 	}
 }
 
+func TestReconcileAlreadyPathReferencesSkipsDeletedRows(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bookmark := model.Bookmark{Connector: "fixture", ConnectorName: "Fixture", MangaID: "series-1", Title: "Fixture Series"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join("legacy", "Chapter 2.cbz")
+	titleKey := domain.ChapterTitleKey("Chapter 2", "en")
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Title: "Chapter 2", Path: oldPath, PageCount: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	live, err := sql.Open("sqlite", databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.Close()
+	ref := databasePathReference{Table: "downloaded_chapters", Connector: bookmark.Connector, MangaID: bookmark.MangaID, TitleKey: titleKey, Path: oldPath}
+	target := filepath.Join(root, "Fixture Series", "fixture", "source", "en", "Chapter 2.cbz")
+	if err := reconcileAlreadyPathRefs(ctx, live, []databasePathReference{ref}, target); err != nil {
+		t.Fatalf("reconcile existing legacy path: %v", err)
+	}
+	if err := verifyDatabasePathRefs(ctx, live, []databasePathReference{ref}, target); err != nil {
+		t.Fatalf("verify reconciled path: %v", err)
+	}
+	if err := restoreAlreadyPathRefs(ctx, live, []databasePathReference{ref}, target); err != nil {
+		t.Fatalf("restore reconciled path: %v", err)
+	}
+	if err := verifyDatabasePathRefs(ctx, live, []databasePathReference{ref}, oldPath); err != nil {
+		t.Fatalf("verify restored path: %v", err)
+	}
+	if err := reconcileAlreadyPathRefs(ctx, live, []databasePathReference{ref}, target); err != nil {
+		t.Fatalf("reconcile path after restore: %v", err)
+	}
+	if _, err := live.ExecContext(ctx, `DELETE FROM downloaded_chapters WHERE connector=? AND manga_id=? AND title_key=?`, ref.Connector, ref.MangaID, ref.TitleKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcileAlreadyPathRefs(ctx, live, []databasePathReference{ref}, target); err != nil {
+		t.Fatalf("reconcile a deleted bookmark reference: %v; want missing rows ignored", err)
+	}
+	if err := verifyExistingDatabasePathRefs(ctx, live, []databasePathReference{ref}, target); err != nil {
+		t.Fatalf("verify after a bookmark reference was deleted: %v; want missing rows ignored", err)
+	}
+	if _, err := live.ExecContext(ctx, `INSERT INTO downloaded_chapters(connector,manga_id,title_key,title,download_path,page_count,discovered_at,downloaded_at) VALUES(?,?,?,?,?,?,?,?)`, ref.Connector, ref.MangaID, ref.TitleKey, "Chapter 2", "other/path.cbz", 3, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcileAlreadyPathRefs(ctx, live, []databasePathReference{ref}, target); err == nil || !strings.Contains(err.Error(), "changed unexpectedly") {
+		t.Fatalf("reconcile unexpected live path error = %v; want a guarded conflict", err)
+	}
+}
+
 func TestBlockedMoveReportShowsCanonicalBookmarkReferences(t *testing.T) {
 	move := fileMove{
 		Connector:  "mangadex",
