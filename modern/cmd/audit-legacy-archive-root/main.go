@@ -105,6 +105,7 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 		{mangaID: "/manga/god-game/", folder: "God Game"},
 		{mangaID: "/manga/gakuen-1-no-bishoujo-wa-x-x-eshi-no-ore-ni-horeteiru/", folder: "Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!?"},
 		{mangaID: "/manga/is-it-tough-being-a-friend/", folder: "Is it Tough Being a Friend?"},
+		{mangaID: "/manga/isekai-de-haishin-katsudou-wo-shitara-tairyou-no-yandere-shinja-wo-umidashite-shimatta-ken/", folder: "Isekai de Haishin Katsudou wo Shitara Tairyou no Yandere Shinja wo Umidashite Shimatta Ken"},
 	},
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},

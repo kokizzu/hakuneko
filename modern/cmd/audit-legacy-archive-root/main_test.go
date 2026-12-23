@@ -67,6 +67,21 @@ func TestResolveKomikuToughFriendFolderToExactBookmarkSource(t *testing.T) {
 	}
 }
 
+func TestResolveKomikuYandereShinjaFolderToExactBookmarkSource(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "komiku", connectorName: "Komiku", mangaID: "/manga/isekai-de-haishin-katsudou-wo-shitara-tairyou-no-yandere-shinja-wo-umidashite-shimatta-ken/", title: "Komik Isekai de Haishin Katsudou wo Shitara Tairyou no Yandere Shinja wo Umidashite Shimatta Ken", canonicalTitle: "Komik Isekai de Haishin Katsudou wo Shitara Tairyou no Yandere Shinja wo Umidashite Shimatta Ken", titleID: "title-yandere-shinja", directoryName: "Komik Isekai de Haishin Katsudou wo Shitara Tairyou no Yandere Shinja wo Umidashite Shimatta Ken"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("Komiku", "Isekai de Haishin Katsudou wo Shitara Tairyou no Yandere Shinja wo Umidashite Shimatta Ken", index)
+	if status != "matched" || connector != "komiku" || mangaID != "/manga/isekai-de-haishin-katsudou-wo-shitara-tairyou-no-yandere-shinja-wo-umidashite-shimatta-ken/" || titleID != "title-yandere-shinja" || title != "Komik Isekai de Haishin Katsudou wo Shitara Tairyou no Yandere Shinja wo Umidashite Shimatta Ken" || directory != "Komik Isekai de Haishin Katsudou wo Shitara Tairyou no Yandere Shinja wo Umidashite Shimatta Ken" {
+		t.Fatalf("Komiku Yandere Shinja folder = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact existing bookmark", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Komiku", "Isekai de Haishin Katsudou wo Shitara Tairyou no Yandere Shinja wo Umidashite Shimatta Ken Side Story", index); status != "unknown-title" {
+		t.Fatalf("Komiku Yandere Shinja side-story folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveManhuaUsFolderToExactMangaReadBookmark(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "mangaread", connectorName: "Mangaread", mangaID: "https://www.mangaread.org/manga/the-max-level-players-100th-regression/", title: "The Max-Level Player’s 100th Regression", canonicalTitle: "The Max-Level Player’s 100th Regression", titleID: "title-max-level-player", directoryName: "the-max-level-players-100th-regression"},
