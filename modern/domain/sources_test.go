@@ -137,6 +137,22 @@ func TestBookmarkFromMangaDexURLsUseStableUUIDIdentity(t *testing.T) {
 	}
 }
 
+func TestCanonicalMangaDexMangaIDNormalizesRawAndURLForms(t *testing.T) {
+	const want = "a8ded87c-349d-413a-b412-e6f379c7ed36"
+	for _, input := range []string{
+		want,
+		"A8DED87C-349D-413A-B412-E6F379C7ED36",
+		"https://mangadex.org/title/A8DED87C-349D-413A-B412-E6F379C7ED36/anything?tab=chapters#top",
+	} {
+		if got := CanonicalMangaDexMangaID(input); got != want {
+			t.Errorf("CanonicalMangaDexMangaID(%q) = %q; want %q", input, got, want)
+		}
+	}
+	if got := CanonicalMangaDexMangaID("legacy-22440"); got != "" {
+		t.Errorf("CanonicalMangaDexMangaID(legacy ID) = %q; want empty", got)
+	}
+}
+
 func TestBookmarkFromMangaHereURLsUseCanonicalPathID(t *testing.T) {
 	const wantID = "/manga/ikitemasu_ka_honda_kun/"
 	for _, input := range []string{

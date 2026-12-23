@@ -367,7 +367,7 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 		matchingSources = append(matchingSources, batch...)
 	}
 	for _, item := range matchingSources {
-		matchingSourceKeys[downloadUsageKey(item.Connector, item.MangaID)] = struct{}{}
+		matchingSourceKeys[canonicalBookmarkSourceKey(item.Connector, item.MangaID)] = struct{}{}
 	}
 	canonicalSources, err := s.store.ListCanonicalTitleSources(c.Context())
 	if err != nil {
@@ -422,7 +422,7 @@ func (s *Server) getBookmarks(c *fiber.Ctx) error {
 		item := &allItems[index]
 		matched := false
 		for _, source := range item.Sources {
-			if _, ok := matchingSourceKeys[downloadUsageKey(source.Connector, source.MangaID)]; ok {
+			if _, ok := matchingSourceKeys[canonicalBookmarkSourceKey(source.Connector, source.MangaID)]; ok {
 				matched = true
 				break
 			}

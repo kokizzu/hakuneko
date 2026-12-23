@@ -119,6 +119,115 @@ func TestCanonicalBookmarkSourcesExposePerSourceDownloadUsage(t *testing.T) {
 	}
 }
 
+func TestCanonicalBookmarkRollupDeduplicatesIdenticalMangaDexUUIDAliases(t *testing.T) {
+	const titleID = "gachiakuta"
+	const mangadexUUID = "192aa767-2479-42c1-9780-8d65a2efd36a"
+	const mangadexURL = "https://mangadex.org/title/192aa767-2479-42c1-9780-8d65a2efd36a/gachiakuta"
+	fullKey := downloadUsageKey("mangadex", mangadexURL)
+	rawKey := downloadUsageKey("mangadex", mangadexUUID)
+	komikKey := downloadUsageKey("komikindo", "/manga/gachiakuta/")
+	pillKey := downloadUsageKey("mangapill", "https://mangapill.com/manga/6037/gachiakuta")
+
+	sources := []model.CanonicalTitleSource{
+		{TitleID: titleID, Title: "Gachiakuta", Connector: "mangadex", MangaID: mangadexURL, SourceTitle: "Gachiakuta", IsPrimary: true},
+		{TitleID: titleID, Title: "Gachiakuta", Connector: "komikindo", MangaID: "/manga/gachiakuta/", SourceTitle: "Gachiakuta"},
+		{TitleID: titleID, Title: "Gachiakuta", Connector: "mangadex", MangaID: mangadexUUID, SourceTitle: "Gachiakuta"},
+		{TitleID: titleID, Title: "Gachiakuta", Connector: "mangapill", MangaID: "https://mangapill.com/manga/6037/gachiakuta", SourceTitle: "Gachiakuta"},
+	}
+	items := []model.Bookmark{
+		{Connector: "mangadex", MangaID: mangadexURL, Title: "Gachiakuta", DownloadedBytes: 129488598, DownloadedChapters: 6, DownloadedPages: 102},
+		{Connector: "komikindo", MangaID: "/manga/gachiakuta/", Title: "Gachiakuta", DownloadedBytes: 22846278, DownloadedChapters: 5, DownloadedPages: 86},
+		{Connector: "mangadex", MangaID: mangadexUUID, Title: "Gachiakuta", DownloadedBytes: 129488598, DownloadedChapters: 6, DownloadedPages: 102},
+		{Connector: "mangapill", MangaID: "https://mangapill.com/manga/6037/gachiakuta", Title: "Gachiakuta", DownloadedBytes: 112915445, DownloadedChapters: 4, DownloadedPages: 184},
+	}
+	chapterCache := []model.CachedChapter{
+		{ID: "chapter-1", Title: "Chapter 1", Language: "en"},
+		{ID: "chapter-2", Title: "Chapter 2", Language: "en"},
+	}
+	cachedByTitle := map[string][]model.CachedChapter{
+		fullKey:  append([]model.CachedChapter(nil), chapterCache...),
+		rawKey:   append([]model.CachedChapter(nil), chapterCache...),
+		komikKey: {{ID: "komik-3", Title: "Chapter 3", Language: "id"}},
+		pillKey:  {{ID: "pill-4", Title: "Chapter 4", Language: "en"}},
+	}
+	chapterOneKey := domain.ChapterTitleKey("Chapter 1", "en")
+	chapterTwoKey := domain.ChapterTitleKey("Chapter 2", "en")
+	downloadedByTitle := map[string]map[string]struct{}{
+		fullKey:  {chapterOneKey: {}, chapterTwoKey: {}},
+		rawKey:   {chapterOneKey: {}, chapterTwoKey: {}},
+		komikKey: {domain.ChapterTitleKey("Chapter 3", "id"): {}},
+		pillKey:  {domain.ChapterTitleKey("Chapter 4", "en"): {}},
+	}
+
+	grouped := groupCanonicalBookmarks(items, sources, cachedByTitle, downloadedByTitle, true)
+	if len(grouped) != 1 {
+		t.Fatalf("canonical titles = %d; want one", len(grouped))
+	}
+	got := grouped[0]
+	if got.SourceCount != 3 || len(got.Sources) != 3 {
+		t.Fatalf("source count = %d, sources=%+v; want one MangaDex source plus KomikIndo and MangaPill", got.SourceCount, got.Sources)
+	}
+	if got.DownloadedBytes != 265250321 || got.DownloadedPages != 372 {
+		t.Fatalf("download usage = %d bytes/%d pages; want duplicate MangaDex alias counted once (265250321 bytes/372 pages)", got.DownloadedBytes, got.DownloadedPages)
+	}
+	if got.KnownChapters != 4 || got.DownloadedChapters != 4 || !got.FullyDownloaded {
+		t.Fatalf("chapter rollup = %d/%d fully=%v; want four unique downloaded chapters", got.DownloadedChapters, got.KnownChapters, got.FullyDownloaded)
+	}
+
+	changedCache := append([]model.CachedChapter(nil), cachedByTitle[rawKey]...)
+	changedCache = append(changedCache, model.CachedChapter{ID: "chapter-3", Title: "Chapter 3", Language: "en"})
+	cachedByTitle[rawKey] = changedCache
+	grouped = groupCanonicalBookmarks(items, sources, cachedByTitle, downloadedByTitle, true)
+	if len(grouped) != 1 || grouped[0].SourceCount != 4 {
+		t.Fatalf("different MangaDex alias snapshots were collapsed: %+v; want both source rows preserved", grouped)
+	}
+}
+
+func TestBookmarkSearchMatchesDeduplicatedMangaDexUUIDAlias(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	const mangaUUID = "192aa767-2479-42c1-9780-8d65a2efd36a"
+	_, err = store.AddBookmarks(ctx, []model.Bookmark{
+		{Connector: "mangadex", ConnectorName: "MangaDex", MangaID: "https://mangadex.org/title/" + mangaUUID + "/gachiakuta", Title: "Gachiakuta"},
+		{Connector: "mangadex", ConnectorName: "MangaDex", MangaID: mangaUUID, Title: "Gachiakuta"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chapter := model.CachedChapter{ID: "chapter-1", Title: "Chapter 1", Language: "en"}
+	if err := store.ReplaceChapterCache(ctx, "mangadex", "https://mangadex.org/title/"+mangaUUID+"/gachiakuta", []model.CachedChapter{chapter}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceChapterCache(ctx, "mangadex", mangaUUID, []model.CachedChapter{chapter}); err != nil {
+		t.Fatal(err)
+	}
+	scanner := domain.NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	app := New(store, domain.NewLibrary(store, filepath.Join(root, "legacy.json")), scanner, root, filepath.Join(root, "library.sqlite"), filepath.Join(root, "downloads")).App()
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/bookmarks?q="+mangaUUID+"&limit=10&page=1", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("GET bookmark search status = %d", response.StatusCode)
+	}
+	var result struct {
+		Total int              `json:"total"`
+		Items []model.Bookmark `json:"items"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 1 || len(result.Items) != 1 || result.Items[0].SourceCount != 1 || len(result.Items[0].Sources) != 1 {
+		t.Fatalf("raw UUID search result = %+v; want one canonical title with one visible MangaDex identity", result)
+	}
+}
+
 func TestBookmarkRollupMergesCrossConnectorChapterVariants(t *testing.T) {
 	const titleID = "noisering"
 	const primaryID = "mangapill-noisering"

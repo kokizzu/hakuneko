@@ -1791,6 +1791,12 @@ type mangaDexSearchResponse struct {
 
 var mangaDexIDPattern = regexp.MustCompile(`[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}`)
 
+// CanonicalMangaDexMangaID returns the stable MangaDex UUID from a raw UUID
+// or a title URL. It returns an empty string when the input has no UUID.
+func CanonicalMangaDexMangaID(mangaID string) string {
+	return strings.ToLower(mangaDexIDPattern.FindString(strings.TrimSpace(mangaID)))
+}
+
 func (m mangaDexConnector) ListChapters(ctx context.Context, client *http.Client, bookmark model.Bookmark) ([]Chapter, error) {
 	return m.listChapters(ctx, client, bookmark)
 }

@@ -85,7 +85,7 @@ test-bookmark-title-update:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/update-bookmark-title
 
 test-source-url-canonicalization:
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestBookmarkFromSupportedMangaURLs|TestBookmarkFromMangaDexURLsUseStableUUIDIdentity)$$' -count=1
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain -run '^(TestBookmarkFromSupportedMangaURLs|TestBookmarkFromMangaDexURLsUseStableUUIDIdentity|TestCanonicalMangaDexMangaIDNormalizesRawAndURLForms)$$' -count=1
 
 test-legacy-archive-audit:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/audit-legacy-archive-root
@@ -246,7 +246,7 @@ test-title-storage-migration:
 
 .PHONY: test-canonical-title-storage
 test-canonical-title-storage:
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestSameCanonicalChapterTitleRequiresCompatibleVariants|TestNormalizeLibraryTitleUsesUnicodeCaseFoldAndWhitespace|TestCanonicalTitleIndexGroupsExactNormalizedTitlesWithoutMergingSourceState|TestCanonicalTitlePrimaryUsesLatestKnownChapterAndKeepsAlternates|TestCanonicalTitlePrimaryOrdersCrossLabelEpisodeNumber|TestCompareChapterTitlesOrdersEpisodeAndChapterNumbers|TestCanonicalTitlePromotesRemainingSourceWhenPrimaryIsRemoved|TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable|TestCanonicalBookmarkSourcesExposePerSourceDownloadUsage|TestBookmarkRollupMergesCrossConnectorChapterVariants|TestBookmarkChapterSetKeepsLanguagesAndAmbiguousVolumesSeparate)$$'
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test ./domain ./model ./presentation -run '^(TestSameCanonicalChapterTitleRequiresCompatibleVariants|TestNormalizeLibraryTitleUsesUnicodeCaseFoldAndWhitespace|TestCanonicalTitleIndexGroupsExactNormalizedTitlesWithoutMergingSourceState|TestCanonicalTitlePrimaryUsesLatestKnownChapterAndKeepsAlternates|TestCanonicalTitlePrimaryOrdersCrossLabelEpisodeNumber|TestCompareChapterTitlesOrdersEpisodeAndChapterNumbers|TestCanonicalTitlePromotesRemainingSourceWhenPrimaryIsRemoved|TestBookmarkViewGroupsExactTitlesAndKeepsEverySourceSelectable|TestCanonicalBookmarkSourcesExposePerSourceDownloadUsage|TestCanonicalBookmarkRollupDeduplicatesIdenticalMangaDexUUIDAliases|TestBookmarkSearchMatchesDeduplicatedMangaDexUUIDAlias|TestBookmarkRollupMergesCrossConnectorChapterVariants|TestBookmarkChapterSetKeepsLanguagesAndAmbiguousVolumesSeparate)$$'
 
 .PHONY: test-download-usage-cache
 test-download-usage-cache:

@@ -50,14 +50,15 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 		if len(group.members) == 0 {
 			continue
 		}
+		uniqueMembers := uniqueCanonicalSourceSnapshots(group.members, cachedByTitle, downloadedByTitle)
 		primaryIndex := 0
-		for index, member := range group.members {
+		for index, member := range uniqueMembers {
 			if len(member.Sources) > 0 && member.Sources[0].IsPrimary {
 				primaryIndex = index
 				break
 			}
 		}
-		primary := group.members[primaryIndex]
+		primary := uniqueMembers[primaryIndex]
 		combined := primary
 		combined.Sources = nil
 		combined.Tags = nil
@@ -78,18 +79,13 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 		combined.LastReadStatus = ""
 		combined.LastReadPage = 0
 		combined.ReadingState = bookmarkReadingNotStarted
-		combined.SourceCount = len(group.members)
+		combined.SourceCount = len(uniqueMembers)
 
 		tagSet := make(map[string]string)
 		knownChapters := newBookmarkChapterSet()
 		downloadedChapters := newBookmarkChapterSet()
 		readIndex := -1
 		for index, member := range group.members {
-			mapping := member.Sources[0]
-			mapping.DownloadedBytes = member.DownloadedBytes
-			mapping.DownloadedChapters = member.DownloadedChapters
-			mapping.DownloadedPages = member.DownloadedPages
-			combined.Sources = append(combined.Sources, mapping)
 			if member.LastDownloadedAt != nil && (combined.LastDownloadedAt == nil || member.LastDownloadedAt.After(*combined.LastDownloadedAt)) {
 				value := *member.LastDownloadedAt
 				combined.LastDownloadedAt = &value
@@ -132,10 +128,6 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 				combined.RatingMatchStatus = member.RatingMatchStatus
 				combined.RatingUpdatedAt = member.RatingUpdatedAt
 			}
-			combined.DownloadedBytes += member.DownloadedBytes
-			combined.DownloadedPages += member.DownloadedPages
-			combined.PendingPageCounts += member.PendingPageCounts
-			combined.PageCountsReady = combined.PageCountsReady && member.PageCountsReady
 			for _, tag := range member.Tags {
 				key := strings.ToLower(strings.TrimSpace(tag))
 				if key != "" {
@@ -161,6 +153,17 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 					downloadedChapters.add("Oneshot", "en")
 				}
 			}
+		}
+		for _, member := range uniqueMembers {
+			mapping := member.Sources[0]
+			mapping.DownloadedBytes = member.DownloadedBytes
+			mapping.DownloadedChapters = member.DownloadedChapters
+			mapping.DownloadedPages = member.DownloadedPages
+			combined.Sources = append(combined.Sources, mapping)
+			combined.DownloadedBytes += member.DownloadedBytes
+			combined.DownloadedPages += member.DownloadedPages
+			combined.PendingPageCounts += member.PendingPageCounts
+			combined.PageCountsReady = combined.PageCountsReady && member.PageCountsReady
 		}
 		sort.SliceStable(combined.Sources, func(i, j int) bool {
 			if combined.Sources[i].IsPrimary != combined.Sources[j].IsPrimary {
@@ -197,6 +200,109 @@ func groupCanonicalBookmarks(items []model.Bookmark, sources []model.CanonicalTi
 		result = append(result, combined)
 	}
 	return result
+}
+
+func uniqueCanonicalSourceSnapshots(members []model.Bookmark, cachedByTitle map[string][]model.CachedChapter, downloadedByTitle map[string]map[string]struct{}) []model.Bookmark {
+	result := make([]model.Bookmark, 0, len(members))
+	for _, member := range members {
+		if !strings.EqualFold(strings.TrimSpace(member.Connector), "mangadex") {
+			result = append(result, member)
+			continue
+		}
+		canonicalID := domain.CanonicalMangaDexMangaID(member.MangaID)
+		if canonicalID == "" {
+			result = append(result, member)
+			continue
+		}
+
+		duplicateIndex := -1
+		for index, existing := range result {
+			if !strings.EqualFold(strings.TrimSpace(existing.Connector), "mangadex") || domain.CanonicalMangaDexMangaID(existing.MangaID) != canonicalID {
+				continue
+			}
+			if sameCanonicalSourceSnapshot(existing, member, cachedByTitle, downloadedByTitle) {
+				duplicateIndex = index
+				break
+			}
+		}
+		if duplicateIndex < 0 {
+			result = append(result, member)
+			continue
+		}
+
+		// Keep the canonical primary row as the displayed source when the
+		// duplicate alias was imported first. All original rows are still
+		// processed later for tags, timestamps, and reading progress.
+		if len(member.Sources) > 0 && member.Sources[0].IsPrimary && (len(result[duplicateIndex].Sources) == 0 || !result[duplicateIndex].Sources[0].IsPrimary) {
+			result[duplicateIndex] = member
+		}
+	}
+	return result
+}
+
+func sameCanonicalSourceSnapshot(left, right model.Bookmark, cachedByTitle map[string][]model.CachedChapter, downloadedByTitle map[string]map[string]struct{}) bool {
+	if left.DownloadedBytes != right.DownloadedBytes || left.DownloadedChapters != right.DownloadedChapters || left.DownloadedPages != right.DownloadedPages || left.PendingPageCounts != right.PendingPageCounts || left.PageCountsReady != right.PageCountsReady {
+		return false
+	}
+	if len(left.Sources) != 1 || len(right.Sources) != 1 {
+		return false
+	}
+	leftSource, rightSource := left.Sources[0], right.Sources[0]
+	if leftSource.ChapterCount != rightSource.ChapterCount || leftSource.LatestChapterTitle != rightSource.LatestChapterTitle {
+		return false
+	}
+	if !sameCachedChapterSnapshot(cachedByTitle[downloadUsageKey(left.Connector, left.MangaID)], cachedByTitle[downloadUsageKey(right.Connector, right.MangaID)]) {
+		return false
+	}
+	if !sameChapterKeySet(downloadedByTitle[downloadUsageKey(left.Connector, left.MangaID)], downloadedByTitle[downloadUsageKey(right.Connector, right.MangaID)]) {
+		return false
+	}
+	return true
+}
+
+func sameCachedChapterSnapshot(left, right []model.CachedChapter) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	leftKeys := make([]string, 0, len(left))
+	rightKeys := make([]string, 0, len(right))
+	for _, chapter := range left {
+		leftKeys = append(leftKeys, chapter.ID+"\x00"+chapter.Title+"\x00"+chapter.Language)
+	}
+	for _, chapter := range right {
+		rightKeys = append(rightKeys, chapter.ID+"\x00"+chapter.Title+"\x00"+chapter.Language)
+	}
+	sort.Strings(leftKeys)
+	sort.Strings(rightKeys)
+	for index := range leftKeys {
+		if leftKeys[index] != rightKeys[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameChapterKeySet(left, right map[string]struct{}) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for key := range left {
+		if _, exists := right[key]; !exists {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalBookmarkSourceKey(connector, mangaID string) string {
+	connector = strings.ToLower(strings.TrimSpace(connector))
+	mangaID = strings.TrimSpace(mangaID)
+	if connector == "mangadex" {
+		if canonicalID := domain.CanonicalMangaDexMangaID(mangaID); canonicalID != "" {
+			mangaID = canonicalID
+		}
+	}
+	return downloadUsageKey(connector, mangaID)
 }
 
 type bookmarkChapter struct {
