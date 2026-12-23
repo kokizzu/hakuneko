@@ -179,6 +179,21 @@ func TestResolveMangaDexBJArchmageFolderToExactMangaKatanaBookmark(t *testing.T)
 	}
 }
 
+func TestResolveMangaDexBonnouSaiyuukiFolderToExactMangaKatanaBookmark(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "mangakatana", connectorName: "Mangakatana", mangaID: "https://mangakatana.com/manga/bonnou%e2%98%86saiyuuki.25577", title: "Bonnou☆Saiyuuki", canonicalTitle: "Bonnou☆Saiyuuki", titleID: "5300b54b3c9db5e047dbe0bc9233fe1465a268c372277f4b5f788f36212a10f6", directoryName: "Bonnou☆Saiyuuki"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("MangaDex", "Bonnou☆Saiyuuki", index)
+	if status != "matched" || connector != "mangakatana" || mangaID != "https://mangakatana.com/manga/bonnou%e2%98%86saiyuuki.25577" || titleID != "5300b54b3c9db5e047dbe0bc9233fe1465a268c372277f4b5f788f36212a10f6" || title != "Bonnou☆Saiyuuki" || directory != "Bonnou☆Saiyuuki" {
+		t.Fatalf("MangaDex Bonnou☆Saiyuuki = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact existing MangaKatana title", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "Bonnou☆Saiyuuki Gaiden", index); status != "unknown-title" {
+		t.Fatalf("MangaDex Bonnou☆Saiyuuki Gaiden folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveMangaDexAstroKingFolderToExactBookmarkSource(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/e5b86815-b2f6-4f3e-a5ac-374a9423235f/astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", title: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", canonicalTitle: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", titleID: "title-astro-king", directoryName: "astro-king-shoukan-yuusha"},
