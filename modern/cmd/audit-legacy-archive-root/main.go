@@ -63,6 +63,7 @@ var legacyScopedConnectorFolderAliases = map[string][]legacyConnectorFolderAlias
 	"mangakatana": {
 		{folder: "MangaHasu", title: "An Evil Dragon That Was Sealed Away For 300 Years Became My Friend"},
 		{folder: "MangaDex", title: "Akame ga Kiru! 1.5"},
+		{folder: "MangaDex", title: "BJ Archmage"},
 	},
 	"mangaread": {
 		{folder: "MangaHasu", title: "A Warrior Exiled by the Hero and His Lover"},

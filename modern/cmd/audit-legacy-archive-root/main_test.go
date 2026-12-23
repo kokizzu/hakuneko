@@ -164,6 +164,21 @@ func TestResolveMangaDexAkame15FolderToExactMangaKatanaBookmark(t *testing.T) {
 	}
 }
 
+func TestResolveMangaDexBJArchmageFolderToExactMangaKatanaBookmark(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "mangakatana", connectorName: "Mangakatana", mangaID: "https://mangakatana.com/manga/bj-archmage.26138", title: "BJ Archmage", canonicalTitle: "BJ Archmage", titleID: "title-bj-archmage", directoryName: "BJ Archmage"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("MangaDex", "BJ Archmage", index)
+	if status != "matched" || connector != "mangakatana" || mangaID != "https://mangakatana.com/manga/bj-archmage.26138" || titleID != "title-bj-archmage" || title != "BJ Archmage" || directory != "BJ Archmage" {
+		t.Fatalf("MangaDex BJ Archmage = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact existing MangaKatana title", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "BJ Archmage Side Story", index); status != "unknown-title" {
+		t.Fatalf("MangaDex BJ Archmage side-story folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveMangaDexAstroKingFolderToExactBookmarkSource(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/e5b86815-b2f6-4f3e-a5ac-374a9423235f/astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", title: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", canonicalTitle: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", titleID: "title-astro-king", directoryName: "astro-king-shoukan-yuusha"},
