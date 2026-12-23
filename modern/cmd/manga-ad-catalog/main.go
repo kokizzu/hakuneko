@@ -30,10 +30,20 @@ func main() {
 	adsDir := flag.String("ads-dir", "", "directory for ad image copies and restore-manifest.json")
 	sample := flag.String("sample", "", "user-provided ad image to register as confirmed")
 	syncFrom := flag.String("sync-from", "", "copy the hash-verified confirmed-ad catalog from another _ads directory")
+	verifyCopies := flag.Bool("verify-copies", false, "read-only verify every image copy referenced by this _ads manifest")
 	description := flag.String("description", defaultAdDescription, "why the image is classified as an advertisement")
 	source := flag.String("source", "", "where the sample image was found (defaults to the sample filename)")
 	evidence := flag.String("evidence", defaultAdEvidence, "review evidence supporting the classification")
 	flag.Parse()
+	if *verifyCopies {
+		summary, err := verifyAdCopies(*adsDir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("verified %d unique preserved image copies for %d confirmed ads and %d removal records in %s\n", summary.UniqueCopies, summary.KnownAds, summary.RemovedPages, *adsDir)
+		return
+	}
 	if strings.TrimSpace(*syncFrom) != "" {
 		copied, err := syncConfirmedAds(*syncFrom, *adsDir)
 		if err != nil {
@@ -47,6 +57,98 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+type adCopyVerificationSummary struct {
+	KnownAds     int
+	RemovedPages int
+	UniqueCopies int
+}
+
+func verifyAdCopies(adsDir string) (adCopyVerificationSummary, error) {
+	var summary adCopyVerificationSummary
+	if strings.TrimSpace(adsDir) == "" {
+		return summary, errors.New("ad image directory is required")
+	}
+	manifestPath := filepath.Join(adsDir, "restore-manifest.json")
+	info, err := os.Lstat(manifestPath)
+	if err != nil {
+		return summary, fmt.Errorf("inspect ad restore manifest: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return summary, errors.New("ad restore manifest is not a regular file")
+	}
+	manifest, err := readRestoreManifest(manifestPath)
+	if err != nil {
+		return summary, fmt.Errorf("read ad restore manifest: %w", err)
+	}
+	verified := make(map[string]string, len(manifest.KnownAds))
+	for _, known := range manifest.KnownAds {
+		if known.Classification != "confirmed-ad" {
+			continue
+		}
+		key, err := preservedAdCopyName(known.CopyPath)
+		if err != nil {
+			return summary, fmt.Errorf("verify confirmed ad %s: %w", known.SHA256, err)
+		}
+		if previousHash, exists := verified[key]; exists {
+			if !strings.EqualFold(previousHash, known.SHA256) {
+				return summary, fmt.Errorf("manifest copy path %q is assigned conflicting image hashes", known.CopyPath)
+			}
+			summary.KnownAds++
+			continue
+		}
+		if err := validateKnownAdCopy(adsDir, known); err != nil {
+			return summary, fmt.Errorf("verify confirmed ad %s: %w", known.SHA256, err)
+		}
+		verified[key] = known.SHA256
+		summary.KnownAds++
+	}
+	for _, record := range manifest.RemovedPages {
+		key, err := preservedAdCopyName(record.CopyPath)
+		if err != nil {
+			return summary, fmt.Errorf("verify removed image %s: %w", record.ImageSHA256, err)
+		}
+		if previousHash, exists := verified[key]; exists {
+			if !strings.EqualFold(previousHash, record.ImageSHA256) {
+				return summary, fmt.Errorf("manifest copy path %q is assigned conflicting image hashes", record.CopyPath)
+			}
+		} else {
+			if err := validateRemovedAdCopy(adsDir, record); err != nil {
+				return summary, fmt.Errorf("verify removed image %s: %w", record.ImageSHA256, err)
+			}
+			verified[key] = record.ImageSHA256
+		}
+		summary.RemovedPages++
+	}
+	summary.UniqueCopies = len(verified)
+	return summary, nil
+}
+
+func validateRemovedAdCopy(adsDir string, record model.AdImageRemovedPage) error {
+	copyName, err := preservedAdCopyName(record.CopyPath)
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(filepath.Join(adsDir, copyName))
+	if err != nil {
+		return fmt.Errorf("inspect preserved copy: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("preserved image copy is not a regular file")
+	}
+	return validateKnownAdCopy(adsDir, knownAdImage{SHA256: record.ImageSHA256, ByteSize: info.Size(), CopyPath: copyName})
+}
+
+func preservedAdCopyName(copyPath string) (string, error) {
+	if strings.TrimSpace(copyPath) == "" {
+		return "", errors.New("preserved image path is empty")
+	}
+	copyName := filepath.Clean(filepath.FromSlash(copyPath))
+	if filepath.IsAbs(copyName) || filepath.Base(copyName) != copyName || copyName == "." || strings.Contains(copyPath, "\\") || filepath.ToSlash(copyName) != copyPath {
+		return "", errors.New("preserved image path must be a plain filename inside _ads")
+	}
+	return copyName, nil
 }
 
 func syncConfirmedAds(sourceAdsDir, targetAdsDir string) (int, error) {
@@ -118,9 +220,9 @@ func syncConfirmedAds(sourceAdsDir, targetAdsDir string) (int, error) {
 }
 
 func validateKnownAdCopy(adsDir string, known knownAdImage) error {
-	copyName := filepath.Base(filepath.Clean(known.CopyPath))
-	if copyName == "." || copyName == string(filepath.Separator) || copyName != known.CopyPath {
-		return errors.New("preserved image path must be a filename inside _ads")
+	copyName, err := preservedAdCopyName(known.CopyPath)
+	if err != nil {
+		return err
 	}
 	if len(known.SHA256) != sha256.Size*2 || known.ByteSize <= 0 || known.ByteSize > 80<<20 {
 		return errors.New("manifest has an invalid image hash or byte size")

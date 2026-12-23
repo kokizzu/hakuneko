@@ -226,6 +226,11 @@ sync-manga-ad-catalog:
 	test -n "$(MANGA_AD_DIRECTORY)"
 	go run ./cmd/manga-ad-catalog --sync-from "$(MANGA_AD_SOURCE_DIRECTORY)" --ads-dir "$(MANGA_AD_DIRECTORY)"
 
+.PHONY: manga-ad-catalog-verify-copies
+manga-ad-catalog-verify-copies:
+	test -n "$(MANGA_AD_DIRECTORY)"
+	go run ./cmd/manga-ad-catalog --ads-dir "$(MANGA_AD_DIRECTORY)" --verify-copies
+
 MANGA_AD_ROOT ?= /media/kyz/sshhlashtor/Manga
 MANGA_AD_INVENTORY ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/inventory.sqlite
 MANGA_AD_INVENTORY_PLAN ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/inventory-plan.json

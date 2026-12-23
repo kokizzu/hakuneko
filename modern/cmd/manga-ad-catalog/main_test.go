@@ -222,6 +222,99 @@ func TestSyncConfirmedAdsRejectsBadSourceHashBeforeChangingTargetManifest(t *tes
 	}
 }
 
+func TestVerifyAdCopiesChecksKnownAdsAndDeduplicatesRemovalRecords(t *testing.T) {
+	root := t.TempDir()
+	adsDir := filepath.Join(root, "Manga", "_ads")
+	if err := os.MkdirAll(adsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	contents := seedFixturePNG(t, filepath.Join(root, "ad.png"))
+	known := fixtureKnownAd(contents, "sha256-"+imageSHA256(contents)+".png")
+	if err := os.WriteFile(filepath.Join(adsDir, known.CopyPath), contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removed := model.AdImageRemovedPage{
+		ArchivePath: "Title/chapter.cbz",
+		ImageSHA256: known.SHA256,
+		CopyPath:    known.CopyPath,
+	}
+	writeFixtureManifest(t, adsDir, restoreManifest{
+		FormatVersion: restoreManifestVersion,
+		KnownAds:      []knownAdImage{known},
+		RemovedPages:  []model.AdImageRemovedPage{removed, removed},
+	})
+
+	summary, err := verifyAdCopies(adsDir)
+	if err != nil {
+		t.Fatalf("verifyAdCopies() error = %v", err)
+	}
+	if summary.KnownAds != 1 || summary.RemovedPages != 2 || summary.UniqueCopies != 1 {
+		t.Fatalf("verification summary = %+v; want 1 known ad, 2 restore records, and 1 verified copy", summary)
+	}
+}
+
+func TestVerifyAdCopiesRejectsMissingOrChangedCopies(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		writeCopy bool
+		contents  []byte
+	}{
+		{name: "missing", writeCopy: false},
+		{name: "changed", writeCopy: true, contents: []byte("wrong ad bytes")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			adsDir := filepath.Join(root, "Manga", "_ads")
+			if err := os.MkdirAll(adsDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			original := seedFixturePNG(t, filepath.Join(root, "ad.png"))
+			copyPath := "sha256-" + imageSHA256(original) + ".png"
+			if test.writeCopy {
+				if err := os.WriteFile(filepath.Join(adsDir, copyPath), test.contents, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeFixtureManifest(t, adsDir, restoreManifest{
+				FormatVersion: restoreManifestVersion,
+				RemovedPages: []model.AdImageRemovedPage{{
+					ArchivePath: "Title/chapter.cbz",
+					ImageSHA256: imageSHA256(original),
+					CopyPath:    copyPath,
+				}},
+			})
+
+			if _, err := verifyAdCopies(adsDir); err == nil {
+				t.Fatal("verifyAdCopies() accepted a missing or changed image copy")
+			}
+		})
+	}
+}
+
+func TestVerifyAdCopiesRejectsNonCanonicalPathEvenWhenDeduplicated(t *testing.T) {
+	root := t.TempDir()
+	adsDir := filepath.Join(root, "Manga", "_ads")
+	if err := os.MkdirAll(adsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	contents := seedFixturePNG(t, filepath.Join(root, "ad.png"))
+	copyPath := "sha256-" + imageSHA256(contents) + ".png"
+	if err := os.WriteFile(filepath.Join(adsDir, copyPath), contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureManifest(t, adsDir, restoreManifest{
+		FormatVersion: restoreManifestVersion,
+		RemovedPages: []model.AdImageRemovedPage{
+			{ArchivePath: "Title/chapter.cbz", ImageSHA256: imageSHA256(contents), CopyPath: copyPath},
+			{ArchivePath: "Title/another-chapter.cbz", ImageSHA256: imageSHA256(contents), CopyPath: "nested/../" + copyPath},
+		},
+	})
+
+	if _, err := verifyAdCopies(adsDir); err == nil {
+		t.Fatal("verifyAdCopies() accepted a non-canonical path after the same copy was already verified")
+	}
+}
+
 func fixtureKnownAd(contents []byte, copyPath string) knownAdImage {
 	hash := imageSHA256(contents)
 	return knownAdImage{
