@@ -209,6 +209,21 @@ func TestResolveMangaDexBonnouSaiyuukiFolderToExactMangaKatanaBookmark(t *testin
 	}
 }
 
+func TestResolveMangaDexTatsumigaharaFolderToExactCanonicalBookmark(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/feb3e599-d4af-43cc-b7d3-564e7645776b", title: "tatsumigahara san no ai kara wa nigerarenai", canonicalTitle: "You Can't Escape From Tatsumigahara-san's Love", titleID: "title-tatsumigahara", directoryName: "You Can't Escape From Tatsumigahara-san's Love"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("MangaDex", "Can't Escape From Tatsumigahara's Love", index)
+	if status != "matched" || connector != "mangadex" || mangaID != "https://mangadex.org/title/feb3e599-d4af-43cc-b7d3-564e7645776b" || titleID != "title-tatsumigahara" || title != "tatsumigahara san no ai kara wa nigerarenai" || directory != "You Can't Escape From Tatsumigahara-san's Love" {
+		t.Fatalf("MangaDex Tatsumigahara folder = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact canonical MangaDex source", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "Tatsumigahara-san Side Story", index); status != "unknown-title" {
+		t.Fatalf("MangaDex Tatsumigahara side-story folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveMangaDexAstroKingFolderToExactBookmarkSource(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/e5b86815-b2f6-4f3e-a5ac-374a9423235f/astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", title: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", canonicalTitle: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", titleID: "title-astro-king", directoryName: "astro-king-shoukan-yuusha"},
