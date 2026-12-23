@@ -122,6 +122,61 @@ INSERT INTO bookmarks VALUES('fourth','fourth-id');`)
 	}
 }
 
+func TestBuildReportForTitleScopesArchiveComparison(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(t.TempDir(), "library.sqlite")
+	db, err := sql.Open("sqlite", databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+CREATE TABLE canonical_titles(title_id TEXT PRIMARY KEY,title TEXT,primary_connector TEXT,primary_manga_id TEXT);
+CREATE TABLE canonical_title_sources(title_id TEXT,connector TEXT,connector_name TEXT,manga_id TEXT);
+CREATE TABLE bookmarks(connector TEXT,manga_id TEXT);
+CREATE TABLE downloaded_chapters(connector TEXT,manga_id TEXT,title_key TEXT,title TEXT,download_path TEXT,page_count INTEGER,file_size_bytes INTEGER,downloaded_at INTEGER);
+INSERT INTO canonical_titles VALUES('target','Target Manga','primary','target-primary');
+INSERT INTO canonical_titles VALUES('other','Other Manga','other-primary','other-primary-id');
+INSERT INTO canonical_title_sources VALUES('target','primary','Primary','target-primary');
+INSERT INTO canonical_title_sources VALUES('target','alternate','Alternate','target-alternate');
+INSERT INTO canonical_title_sources VALUES('other','other-primary','Other Primary','other-primary-id');
+INSERT INTO canonical_title_sources VALUES('other','other-alternate','Other Alternate','other-alternate-id');
+INSERT INTO bookmarks VALUES('primary','target-primary');
+INSERT INTO bookmarks VALUES('alternate','target-alternate');
+INSERT INTO bookmarks VALUES('other-primary','other-primary-id');
+INSERT INTO bookmarks VALUES('other-alternate','other-alternate-id');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	paths := []string{
+		filepath.Join(root, "target-primary.cbz"),
+		filepath.Join(root, "target-alternate.cbz"),
+		filepath.Join(root, "other-primary.cbz"),
+		filepath.Join(root, "other-alternate.cbz"),
+	}
+	for _, path := range paths {
+		writeAuditArchive(t, path, []byte("same chapter pages"))
+	}
+	insertAuditDownload(t, databasePath, "primary", "target-primary", "Chapter 1", paths[0])
+	insertAuditDownload(t, databasePath, "alternate", "target-alternate", "Chapter 1", paths[1])
+	insertAuditDownload(t, databasePath, "other-primary", "other-primary-id", "Chapter 1", paths[2])
+	insertAuditDownload(t, databasePath, "other-alternate", "other-alternate-id", "Chapter 1", paths[3])
+
+	result, err := buildReportForTitle(context.Background(), databasePath, root, "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.TrackedFiles != 2 || result.CandidatePairs != 1 || result.ExactPageSequence != 1 || len(result.Pairs) != 1 {
+		t.Fatalf("scoped report = tracked %d, candidates %d, exact %d, pairs %d; want 2, 1, 1, 1", result.TrackedFiles, result.CandidatePairs, result.ExactPageSequence, len(result.Pairs))
+	}
+	if result.Pairs[0].TitleID != "target" {
+		t.Fatalf("scoped pair title ID = %q; want target", result.Pairs[0].TitleID)
+	}
+}
+
 func TestWriteReportRefusesToOverwriteReviewedData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "report.json")
 	if err := os.WriteFile(path, []byte("keep this"), 0o600); err != nil {

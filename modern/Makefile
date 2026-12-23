@@ -24,7 +24,7 @@ help:
 	@printf '%s\n' '  make sync-manga-ad-catalog MANGA_AD_SOURCE_DIRECTORY=... MANGA_AD_DIRECTORY=... copy verified ad signatures to another Manga root'
 	@printf '%s\n' '  make test-bookmark-rollup run canonical bookmark chapter-count regressions'
 	@printf '%s\n' '  make test-canonical-chapter-archive-digest test ordered image-page archive fingerprints used by duplicate audits'
-	@printf '%s\n' '  make canonical-chapter-duplicate-audit audit exact duplicate pages across linked canonical sources; report only'
+	@printf '%s\n' '  make canonical-chapter-duplicate-audit audit exact duplicate pages across linked canonical sources; optionally set CANONICAL_CHAPTER_DUPLICATE_TITLE_ID to scope one title'
 	@printf '%s\n' '  make canonical-chapter-duplicate-cleanup-plan build a reviewed plan for exact non-primary archive duplicates'
 	@printf '%s\n' '  make canonical-chapter-duplicate-cleanup-apply apply the reviewed duplicate plan, preserving read state'
 	@printf '%s\n' '  make canonical-chapter-duplicate-cleanup-verify verify each remap and removed duplicate from the applied plan'

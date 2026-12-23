@@ -141,7 +141,7 @@ func buildCleanupPlan(ctx context.Context, databasePath, downloadRoot, reportPat
 		return duplicateCleanupPlan{}, fmt.Errorf("open library read-only: %w", err)
 	}
 	defer db.Close()
-	sources, err := loadSources(ctx, db)
+	sources, err := loadSources(ctx, db, "")
 	if err != nil {
 		return duplicateCleanupPlan{}, err
 	}

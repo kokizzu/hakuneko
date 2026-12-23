@@ -58,6 +58,7 @@ type report struct {
 	GeneratedAt          time.Time `json:"generatedAt"`
 	Database             string    `json:"database"`
 	DownloadRoot         string    `json:"downloadRoot"`
+	CanonicalTitleID     string    `json:"canonicalTitleId,omitempty"`
 	TrackedFiles         int       `json:"trackedFiles"`
 	CandidatePairs       int       `json:"candidatePairs"`
 	ExactPageSequence    int       `json:"exactPageSequencePairs"`
@@ -71,6 +72,7 @@ type report struct {
 func main() {
 	databasePath := flag.String("database", "", "read-only library database")
 	downloadRoot := flag.String("download-root", "", "canonical manga download root to audit")
+	canonicalTitleID := flag.String("canonical-title-id", "", "optional canonical title ID to scope the archive scan")
 	reportPath := flag.String("report", "", "new report path; existing files are never overwritten")
 	planFromReport := flag.String("plan-from-report", "", "build a reviewed cleanup plan from an existing audit report")
 	planPath := flag.String("plan", "", "new cleanup plan path, or the plan to apply")
@@ -122,7 +124,7 @@ func main() {
 	if strings.TrimSpace(*databasePath) == "" || strings.TrimSpace(*downloadRoot) == "" || strings.TrimSpace(*reportPath) == "" {
 		fatal(errors.New("database, download-root, and report are required"))
 	}
-	result, err := buildReport(context.Background(), *databasePath, *downloadRoot)
+	result, err := buildReportForTitle(context.Background(), *databasePath, *downloadRoot, strings.TrimSpace(*canonicalTitleID))
 	if err != nil {
 		fatal(err)
 	}
@@ -142,6 +144,10 @@ func main() {
 }
 
 func buildReport(ctx context.Context, databasePath, downloadRoot string) (report, error) {
+	return buildReportForTitle(ctx, databasePath, downloadRoot, "")
+}
+
+func buildReportForTitle(ctx context.Context, databasePath, downloadRoot, canonicalTitleID string) (report, error) {
 	databasePath, err := filepath.Abs(databasePath)
 	if err != nil {
 		return report{}, fmt.Errorf("resolve database path: %w", err)
@@ -163,16 +169,17 @@ func buildReport(ctx context.Context, databasePath, downloadRoot string) (report
 	}
 	defer db.Close()
 
-	sources, err := loadSources(ctx, db)
+	sources, err := loadSources(ctx, db, canonicalTitleID)
 	if err != nil {
 		return report{}, err
 	}
-	records, result, err := loadArchives(ctx, db, sources, downloadRoot)
+	records, result, err := loadArchives(ctx, db, sources, downloadRoot, canonicalTitleID)
 	if err != nil {
 		return report{}, err
 	}
 	result.Database = databasePath
 	result.DownloadRoot = downloadRoot
+	result.CanonicalTitleID = canonicalTitleID
 	result.TrackedFiles = len(records)
 
 	groups := make(map[string][]archive)
@@ -282,11 +289,12 @@ func canonicalAuditChapterTitle(connector, title string) string {
 	return "Chapter " + parts[1]
 }
 
-func loadSources(ctx context.Context, db *sql.DB) (map[string]source, error) {
+func loadSources(ctx context.Context, db *sql.DB, canonicalTitleID string) (map[string]source, error) {
 	rows, err := db.QueryContext(ctx, `SELECT t.title_id,t.title,ts.connector,ts.connector_name,ts.manga_id,t.primary_connector,t.primary_manga_id
 FROM canonical_titles t JOIN canonical_title_sources ts ON ts.title_id=t.title_id
 JOIN bookmarks b ON b.connector=ts.connector AND b.manga_id=ts.manga_id
-ORDER BY t.title,ts.connector,ts.manga_id`)
+WHERE (? = '' OR t.title_id = ?)
+ORDER BY t.title,ts.connector,ts.manga_id`, canonicalTitleID, canonicalTitleID)
 	if err != nil {
 		return nil, fmt.Errorf("read canonical title sources: %w", err)
 	}
@@ -302,9 +310,19 @@ ORDER BY t.title,ts.connector,ts.manga_id`)
 	return result, rows.Err()
 }
 
-func loadArchives(ctx context.Context, db *sql.DB, sources map[string]source, root string) ([]archive, report, error) {
-	rows, err := db.QueryContext(ctx, `SELECT connector,manga_id,title_key,title,download_path,page_count,file_size_bytes
-FROM downloaded_chapters ORDER BY connector,manga_id,title_key`)
+func loadArchives(ctx context.Context, db *sql.DB, sources map[string]source, root, canonicalTitleID string) ([]archive, report, error) {
+	query := `SELECT connector,manga_id,title_key,title,download_path,page_count,file_size_bytes
+FROM downloaded_chapters`
+	args := []any{}
+	if canonicalTitleID != "" {
+		query += ` WHERE EXISTS (
+			SELECT 1 FROM canonical_title_sources ts
+			WHERE ts.title_id = ? AND ts.connector = downloaded_chapters.connector AND ts.manga_id = downloaded_chapters.manga_id
+		)`
+		args = append(args, canonicalTitleID)
+	}
+	query += ` ORDER BY connector,manga_id,title_key`
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, report{}, fmt.Errorf("read downloaded chapter rows: %w", err)
 	}
