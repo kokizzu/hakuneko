@@ -77,12 +77,15 @@ func main() {
 	applyPlan := flag.Bool("apply-plan", false, "apply the exact ready items recorded in an existing transfer plan")
 	reportPlan := flag.Bool("report-plan", false, "read-only report of a saved transfer plan and apply failures")
 	listPendingReady := flag.Bool("list-pending-ready", false, "read-only list of exact ready plan rows not yet applied")
+	listPendingTracked := flag.Bool("list-pending-tracked", false, "read-only list of one mapped archive candidate per pending source")
+	trackedLimit := flag.Int("tracked-limit", 25, "maximum pending tracked-source candidates to list")
 	compareConflicts := flag.Bool("compare-conflicts", false, "read-only compare image page sequences for existing-target conflicts")
 	compareDuplicateTargets := flag.Bool("compare-duplicate-targets", false, "read-only compare image page sequences for legacy archives that resolve to one target")
 	applyConflicts := flag.Bool("apply-reviewed-conflicts", false, "remove only identical duplicate sources listed in a reviewed conflict report")
 	conflictReport := flag.String("conflict-report", "", "saved exact conflict comparison report for reviewed duplicate cleanup")
 	duplicateTargetReport := flag.String("duplicate-target-report", "", "new report path for exact duplicate-target page comparisons")
 	compareTracked := flag.Bool("compare-tracked-copies", false, "read-only compare legacy archives already tracked by the library")
+	trackedSourcePath := flag.String("tracked-source-path", "", "compare only this exact pending tracked legacy archive path")
 	applyTracked := flag.Bool("apply-reviewed-tracked-duplicates", false, "remove exact duplicate copies from a reviewed tracked-copy report")
 	trackedCopyReport := flag.String("tracked-copy-report", "", "saved tracked-copy comparison report")
 	excludeSourcePath := flag.String("exclude-source-path", "", "exact source archive to preserve for separate review while building a transfer plan")
@@ -118,6 +121,18 @@ func main() {
 	}
 	if *listPendingReady {
 		result, err := listPendingReadyTransfers(context.Background(), *plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *listPendingTracked {
+		result, err := listPendingTrackedCopies(context.Background(), *plan, *trackedLimit)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -172,7 +187,7 @@ func main() {
 		return
 	}
 	if *compareTracked {
-		result, err := compareTrackedPageCopies(context.Background(), *plan)
+		result, err := compareTrackedPageCopies(context.Background(), *plan, *trackedSourcePath)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -568,6 +583,24 @@ type pendingReadyTransferReport struct {
 	Items      []pendingReadyTransfer `json:"items"`
 }
 
+type pendingTrackedCopyCandidate struct {
+	SourcePath   string `json:"sourcePath"`
+	TargetPath   string `json:"targetPath"`
+	Connector    string `json:"connector"`
+	MangaID      string `json:"mangaId"`
+	ChapterID    string `json:"chapterId"`
+	Title        string `json:"title"`
+	TitleKey     string `json:"titleKey"`
+	ChapterTitle string `json:"chapterTitle"`
+	Language     string `json:"language"`
+}
+
+type pendingTrackedCopyReport struct {
+	Plan              string                        `json:"plan"`
+	TotalSourceGroups int                           `json:"totalSourceGroups"`
+	Items             []pendingTrackedCopyCandidate `json:"items"`
+}
+
 type transferConflictPageReport struct {
 	Plan              string                     `json:"plan"`
 	Database          string                     `json:"database"`
@@ -870,6 +903,68 @@ func listPendingReadyTransfers(ctx context.Context, planPath string) (pendingRea
 	return report, nil
 }
 
+func listPendingTrackedCopies(ctx context.Context, planPath string, limit int) (pendingTrackedCopyReport, error) {
+	if strings.TrimSpace(planPath) == "" {
+		return pendingTrackedCopyReport{}, errors.New("transfer plan path is required")
+	}
+	if limit <= 0 {
+		limit = 25
+	}
+	if limit > 250 {
+		return pendingTrackedCopyReport{}, errors.New("tracked-source candidate limit must be between 1 and 250")
+	}
+	planPath, err := filepath.Abs(planPath)
+	if err != nil {
+		return pendingTrackedCopyReport{}, fmt.Errorf("resolve transfer plan path: %w", err)
+	}
+	db, err := openReadOnly(planPath)
+	if err != nil {
+		return pendingTrackedCopyReport{}, fmt.Errorf("open transfer plan read-only: %w", err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return pendingTrackedCopyReport{}, fmt.Errorf("read transfer plan schema version: %w", err)
+	}
+	if version != 5 {
+		return pendingTrackedCopyReport{}, fmt.Errorf("transfer plan schema version is %d; tracked-source listing requires version 5", version)
+	}
+	report := pendingTrackedCopyReport{Plan: planPath, Items: make([]pendingTrackedCopyCandidate, 0, limit)}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT connector,manga_id FROM transfer_items WHERE status='already-tracked' AND apply_status='pending' GROUP BY connector,manga_id)`).Scan(&report.TotalSourceGroups); err != nil {
+		return pendingTrackedCopyReport{}, fmt.Errorf("count pending tracked source groups: %w", err)
+	}
+	rows, err := db.QueryContext(ctx, `WITH source_groups AS (
+    SELECT connector,manga_id,MIN(source_path) AS source_path
+    FROM transfer_items
+    WHERE status='already-tracked' AND apply_status='pending'
+    GROUP BY connector,manga_id
+)
+SELECT items.source_path,items.target_path,items.connector,items.manga_id,items.chapter_id,items.title,items.title_key,items.chapter_title,items.language
+FROM source_groups
+JOIN transfer_items AS items
+  ON items.connector=source_groups.connector
+ AND items.manga_id=source_groups.manga_id
+ AND items.source_path=source_groups.source_path
+WHERE items.status='already-tracked' AND items.apply_status='pending'
+ORDER BY LOWER(items.title),items.connector,items.manga_id
+LIMIT ?`, limit)
+	if err != nil {
+		return pendingTrackedCopyReport{}, fmt.Errorf("list bounded tracked-source candidates: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item pendingTrackedCopyCandidate
+		if err := rows.Scan(&item.SourcePath, &item.TargetPath, &item.Connector, &item.MangaID, &item.ChapterID, &item.Title, &item.TitleKey, &item.ChapterTitle, &item.Language); err != nil {
+			return pendingTrackedCopyReport{}, fmt.Errorf("scan tracked-source candidate: %w", err)
+		}
+		report.Items = append(report.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return pendingTrackedCopyReport{}, fmt.Errorf("read tracked-source candidates: %w", err)
+	}
+	return report, nil
+}
+
 func compareBlockedPageConflicts(ctx context.Context, planPath string) (transferConflictPageReport, error) {
 	if strings.TrimSpace(planPath) == "" {
 		return transferConflictPageReport{}, errors.New("transfer plan path is required")
@@ -1155,13 +1250,19 @@ func writeDuplicateTargetComparisonReport(path string, report duplicateTargetCom
 	return nil
 }
 
-func compareTrackedPageCopies(ctx context.Context, planPath string) (trackedCopyReport, error) {
+func compareTrackedPageCopies(ctx context.Context, planPath, exactSourcePath string) (trackedCopyReport, error) {
 	if strings.TrimSpace(planPath) == "" {
 		return trackedCopyReport{}, errors.New("transfer plan path is required")
 	}
 	planPath, err := filepath.Abs(planPath)
 	if err != nil {
 		return trackedCopyReport{}, fmt.Errorf("resolve transfer plan path: %w", err)
+	}
+	if strings.TrimSpace(exactSourcePath) != "" {
+		exactSourcePath, err = filepath.Abs(exactSourcePath)
+		if err != nil {
+			return trackedCopyReport{}, fmt.Errorf("resolve tracked source path: %w", err)
+		}
 	}
 	planDB, err := openReadOnly(planPath)
 	if err != nil {
@@ -1191,7 +1292,14 @@ func compareTrackedPageCopies(ctx context.Context, planPath string) (trackedCopy
 		return trackedCopyReport{}, fmt.Errorf("open library read-only: %w", err)
 	}
 	defer library.Close()
-	rows, err := planDB.QueryContext(ctx, `SELECT source_path,connector,manga_id,chapter_id,title,title_key FROM transfer_items WHERE status='already-tracked' AND apply_status='pending' ORDER BY source_path`)
+	query := `SELECT source_path,connector,manga_id,chapter_id,title,title_key FROM transfer_items WHERE status='already-tracked' AND apply_status='pending'`
+	args := make([]any, 0, 1)
+	if exactSourcePath != "" {
+		query += ` AND source_path=?`
+		args = append(args, exactSourcePath)
+	}
+	query += ` ORDER BY source_path`
+	rows, err := planDB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return report, fmt.Errorf("read already-tracked legacy archives: %w", err)
 	}
@@ -1259,6 +1367,9 @@ func compareTrackedPageCopies(ctx context.Context, planPath string) (trackedCopy
 	}
 	if err := rows.Err(); err != nil {
 		return report, fmt.Errorf("read already-tracked legacy archives: %w", err)
+	}
+	if exactSourcePath != "" && report.Compared == 0 {
+		return trackedCopyReport{}, errors.New("no pending tracked archive matches the exact source path")
 	}
 	return report, nil
 }

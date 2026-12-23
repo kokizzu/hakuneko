@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kokizzu/hakuneko-modern/domain"
@@ -292,12 +293,53 @@ func TestApplyReviewedConflictKeepsSourceWhenDatabaseTargetChangesAfterReview(t 
 
 func TestCompareTrackedPageCopiesRequiresExactOrderedPageBytes(t *testing.T) {
 	fixture := newTrackedCopyFixture(t, true)
-	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath)
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Compared != 1 || report.SamePageSequence != 0 || report.SafeDuplicateCopy != 0 || len(report.Items) != 1 || report.Items[0].SafeDuplicateCopy {
 		t.Fatalf("tracked-copy report = %+v; want one preserved source with different page bytes", report)
+	}
+}
+
+func TestListTrackedCopyCandidatesAndCompareOneExactSource(t *testing.T) {
+	fixture := newTrackedCopyFixture(t, false)
+	secondSource := filepath.Join(fixture.base, "legacy", "Another", "Chapter 2.cbz")
+	planDB, err := sql.Open("sqlite", fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planDB.Exec(`INSERT INTO transfer_items(source_path,target_path,connector,manga_id,chapter_id,title,title_key,chapter_title,language,status,reason,size_bytes,modified_ns,page_count) VALUES(?, '', 'fixture', 'series-2', 'chapter-2', 'Another', 'chapter 2 lang en', 'Chapter 2', 'en', 'already-tracked', 'chapter is already recorded as downloaded',0,0,0)`, secondSource); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	duplicateSource := fixture.sourcePath + ".copy"
+	if _, err := planDB.Exec(`INSERT INTO transfer_items(source_path,target_path,connector,manga_id,chapter_id,title,title_key,chapter_title,language,status,reason,size_bytes,modified_ns,page_count) VALUES(?, '', 'fixture', 'series-1', 'chapter-1-copy', 'Series', 'chapter 1 lang en', 'Chapter 1 copy', 'en', 'already-tracked', 'chapter is already recorded as downloaded',0,0,0)`, duplicateSource); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	if err := planDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	candidates, err := listPendingTrackedCopies(context.Background(), fixture.planPath, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if candidates.TotalSourceGroups != 2 || len(candidates.Items) != 2 || candidates.Items[0].Title != "Another" || candidates.Items[0].SourcePath != secondSource || candidates.Items[1].SourcePath != fixture.sourcePath {
+		t.Fatalf("tracked-copy candidates = %+v; want one candidate per 2 source groups, ordered by title", candidates)
+	}
+
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, fixture.sourcePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Compared != 1 || len(report.Items) != 1 || report.Items[0].SourcePath != fixture.sourcePath || !report.Items[0].SamePageSequence {
+		t.Fatalf("source-scoped tracked-copy comparison = %+v; want only the exact requested source and matching ordered pages", report)
+	}
+	missingSource := filepath.Join(fixture.base, "legacy", "Missing", "chapter.cbz")
+	if _, err := compareTrackedPageCopies(context.Background(), fixture.planPath, missingSource); err == nil || !strings.Contains(err.Error(), "no pending tracked archive matches") {
+		t.Fatalf("missing exact-source comparison error = %v; want missing pending-source error", err)
 	}
 }
 
@@ -345,7 +387,7 @@ func TestCompareDuplicateTargetGroupsUsesOrderedImagePageBytes(t *testing.T) {
 
 func TestApplyReviewedTrackedDuplicateRemovesExactCopyAndPreservesReadingProgress(t *testing.T) {
 	fixture := newTrackedCopyFixture(t, false)
-	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath)
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, "")
 	if err != nil {
 		t.Fatal(err)
 	}

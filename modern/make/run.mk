@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-copy-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-list-tracked legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-source-report legacy-archive-transfer-tracked-copy-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -105,6 +105,11 @@ legacy-archive-transfer-list-ready:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --list-pending-ready
 
+LEGACY_ARCHIVE_TRANSFER_TRACKED_LIMIT ?= 25
+legacy-archive-transfer-list-tracked:
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --list-pending-tracked --tracked-limit "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_LIMIT)"
+
 legacy-archive-transfer-conflict-report:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --compare-conflicts
@@ -126,6 +131,14 @@ legacy-archive-transfer-tracked-copy-report:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_REPORT)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --compare-tracked-copies --tracked-copy-report "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_REPORT)"
+
+LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE ?=
+LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE_REPORT ?= $(HOME)/.local/state/codex/hakuneko-title-storage/legacy-archive-tracked-source-comparison-20261223.json
+legacy-archive-transfer-tracked-source-report:
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE)"
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE_REPORT)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --compare-tracked-copies --tracked-source-path "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE)" --tracked-copy-report "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE_REPORT)"
 
 legacy-archive-transfer-tracked-copy-apply:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
