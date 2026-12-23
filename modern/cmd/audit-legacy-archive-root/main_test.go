@@ -82,6 +82,21 @@ func TestResolveKomikuYandereShinjaFolderToExactBookmarkSource(t *testing.T) {
 	}
 }
 
+func TestResolveMangaHereExlossFolderToHxErosBookmark(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/dokyuu_hentai_hxeros/", title: "Dokyuu Hentai HxEros", canonicalTitle: "Dokyuu Hentai HxEros", titleID: "title-hxeros", directoryName: "Dokyuu Hentai HxEros"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("MangaHere", "Dokyuu Hentai Exloss", index)
+	if status != "matched" || connector != "mangahere" || mangaID != "/manga/dokyuu_hentai_hxeros/" || titleID != "title-hxeros" || title != "Dokyuu Hentai HxEros" || directory != "Dokyuu Hentai HxEros" {
+		t.Fatalf("MangaHere Exloss folder = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact existing HxEros bookmark", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaHere", "Dokyuu Hentai Exloss Side Story", index); status != "unknown-title" {
+		t.Fatalf("MangaHere Exloss side-story folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveManhuaUsFolderToExactMangaReadBookmark(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "mangaread", connectorName: "Mangaread", mangaID: "https://www.mangaread.org/manga/the-max-level-players-100th-regression/", title: "The Max-Level Player’s 100th Regression", canonicalTitle: "The Max-Level Player’s 100th Regression", titleID: "title-max-level-player", directoryName: "the-max-level-players-100th-regression"},

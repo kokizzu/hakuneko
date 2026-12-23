@@ -116,6 +116,7 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 	},
 	"mangahere": {
 		{mangaID: "/manga/houkago_bitch_craft/", folder: "After School Bitchcraft"},
+		{mangaID: "/manga/dokyuu_hentai_hxeros/", folder: "Dokyuu Hentai Exloss"},
 		{mangaID: "/manga/honkai_impact_3rd_anti_entropy_invasion/", folder: "Honkai Impact 3 - Anti-Entropy Invasion"},
 		{mangaID: "/manga/honkai_impact_3rd_moon_shadow/", folder: "Honkai Impact 3 - Moon Shadow"},
 		{mangaID: "/manga/shinmai_ossan_bouken_sha_saikyou_paati_ni_shinu_hodo_kitae_rarete_muteki_ni_naru/", folder: "Shinmai Ossan Bouken-sha, Saikyou Paati Ni Shinu Hodo Kitae Rarete Muteki Ni Naru. (manga)"},
