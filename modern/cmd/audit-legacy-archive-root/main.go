@@ -104,6 +104,7 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 	"komiku": {
 		{mangaID: "/manga/god-game/", folder: "God Game"},
 		{mangaID: "/manga/gakuen-1-no-bishoujo-wa-x-x-eshi-no-ore-ni-horeteiru/", folder: "Gakuen 1 no Bishoujo wa x x Eshi no Ore ni Horeteiru!?"},
+		{mangaID: "/manga/is-it-tough-being-a-friend/", folder: "Is it Tough Being a Friend?"},
 	},
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},

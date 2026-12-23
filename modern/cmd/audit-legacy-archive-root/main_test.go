@@ -52,6 +52,21 @@ func TestResolveKomikuGakuenFolderToExactBookmarkSource(t *testing.T) {
 	}
 }
 
+func TestResolveKomikuToughFriendFolderToExactBookmarkSource(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "komiku", connectorName: "Komiku", mangaID: "/manga/is-it-tough-being-a-friend/", title: "Komik Is it Tough Being a Friend?", canonicalTitle: "Komik Is it Tough Being a Friend?", titleID: "title-tough-friend", directoryName: "Komik Is it Tough Being a Friend?"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("Komiku", "Is it Tough Being a Friend?", index)
+	if status != "matched" || connector != "komiku" || mangaID != "/manga/is-it-tough-being-a-friend/" || titleID != "title-tough-friend" || title != "Komik Is it Tough Being a Friend?" || directory != "Komik Is it Tough Being a Friend?" {
+		t.Fatalf("Komiku Tough Friend folder = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact existing bookmark", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Komiku", "Is it Tough Being a Friend? Side Story", index); status != "unknown-title" {
+		t.Fatalf("Komiku Tough Friend side-story folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveManhuaUsFolderToExactMangaReadBookmark(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "mangaread", connectorName: "Mangaread", mangaID: "https://www.mangaread.org/manga/the-max-level-players-100th-regression/", title: "The Max-Level Player’s 100th Regression", canonicalTitle: "The Max-Level Player’s 100th Regression", titleID: "title-max-level-player", directoryName: "the-max-level-players-100th-regression"},
