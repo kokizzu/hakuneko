@@ -119,6 +119,21 @@ func TestResolveMangaDexAkame15FolderToExactMangaKatanaBookmark(t *testing.T) {
 	}
 }
 
+func TestResolveMangaDexAstroKingFolderToExactBookmarkSource(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "mangadex", connectorName: "MangaDex", mangaID: "https://mangadex.org/title/e5b86815-b2f6-4f3e-a5ac-374a9423235f/astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", title: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", canonicalTitle: "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!", titleID: "title-astro-king", directoryName: "astro-king-shoukan-yuusha"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("MangaDex", "Astro King - Summoned as a Hero, I Turned Out to Be Low Rank, so I Made a Maid Harem!", index)
+	if status != "matched" || connector != "mangadex" || mangaID != "https://mangadex.org/title/e5b86815-b2f6-4f3e-a5ac-374a9423235f/astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem" || titleID != "title-astro-king" || title != "Astro King: Shoukan Yuusha dakedo Kakyuu Nintei Sareta node Maid Harem o Tsukurimasu!" || directory != "astro-king-shoukan-yuusha" {
+		t.Fatalf("MangaDex Astro King folder = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact existing MangaDex source", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("MangaDex", "Astro King Side Story", index); status != "unknown-title" {
+		t.Fatalf("MangaDex Astro King side-story folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveMangaDexArcticColdWarFolderToExistingComicKBookmark(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "comick", connectorName: "ComicK", mangaID: "PJ8eH6C_", title: "Arctic Cold War", canonicalTitle: "Komik Frozen Frontiers", titleID: "title-frozen-frontiers", directoryName: "Arctic Cold War"},

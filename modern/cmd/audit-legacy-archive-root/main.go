@@ -108,6 +108,7 @@ var legacyScopedTitleFolderAliases = map[string][]legacyTitleFolderAlias{
 	"komikindo": {{mangaID: "/manga/gachiakuta/", folder: "Gachiakuta"}},
 	"mangant":   {{mangaID: "/manga/boys-abyss-32356", folder: "Boy's Abyss"}},
 	"mangadex": {
+		{mangaID: "https://mangadex.org/title/e5b86815-b2f6-4f3e-a5ac-374a9423235f/astro-king-summoned-as-a-hero-i-turned-out-to-be-low-rank-so-i-made-a-maid-harem", folder: "Astro King - Summoned as a Hero, I Turned Out to Be Low Rank, so I Made a Maid Harem!"},
 		{mangaID: "https://mangadex.org/title/30b68b83-d8cd-46c2-ad6c-e2eca355ab36/deathbound-dukes-daughter-and-the-seven-nobles", folder: "Deathbound Duke's Daughter And Seven Noblemen"},
 		{mangaID: "https://mangadex.org/title/078309e3-40cc-4584-822e-ad4577336d58", folder: "The Strongest Wizard Becomes A Countryside Guardsman After Taking An Arrow To The Knee"},
 	},
