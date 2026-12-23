@@ -8,6 +8,12 @@ const baseURL = process.env.HAKUNEKO_URL || 'http://127.0.0.1:4077';
 const readerURL = process.env.HAKUNEKO_READER_URL || '';
 const requestedMangaURL = process.env.HAKUNEKO_MANGA_URL?.trim() || '';
 const requestedMangaView = process.env.HAKUNEKO_MANGA_VIEW?.trim() || 'table';
+const requestedBookmarkQuery = process.env.HAKUNEKO_BOOKMARK_QUERY?.trim() || '';
+const requestedBookmarkTitle = process.env.HAKUNEKO_BOOKMARK_EXPECT_TITLE?.trim() || requestedBookmarkQuery;
+const expectedBookmarkConnectors = (process.env.HAKUNEKO_BOOKMARK_EXPECT_CONNECTORS || '')
+  .split(',')
+  .map((connector) => connector.trim())
+  .filter(Boolean);
 let mangaRoute = '';
 if (requestedMangaURL) {
   const candidate = new URL(requestedMangaURL, baseURL);
@@ -191,6 +197,8 @@ try {
       api: ['/api/manga/chapters'],
       ready: (body) => /Showing\s+[\d,]+\s+of\s+[\d,]+\s+chapters\./.test(body),
     },
+  ] : requestedBookmarkQuery ? [
+    { route: '/bookmarks.html', label: 'bookmarks', api: ['/api/status', '/api/sources', '/api/bookmarks'], ready: (body) => body.includes('Showing') && !body.includes('Loading bookmarks…') },
   ] : [
     { route: '/', label: 'overview', api: ['/api/status', '/api/queue'], ready: (body) => body.includes('Overview') },
     { route: '/bookmarks.html', label: 'bookmarks', api: ['/api/status', '/api/sources', '/api/bookmarks'], ready: (body) => body.includes('Showing') && !body.includes('Loading bookmarks…') },
@@ -241,6 +249,41 @@ try {
     assert.ok(mounted, `${page.label} page mounted its application view`);
     const pageErrors = errors.filter((item) => item.label === page.label).map((item) => item.message);
     assert.deepEqual(pageErrors, [], `${page.label} page has no JavaScript or resource errors`);
+    if (page.label === 'bookmarks' && requestedBookmarkQuery) {
+      const searchReady = await evaluate(`(() => {
+        const input = document.querySelector('input[placeholder="Search title or ID"]');
+        if (!input) return false;
+        input.value = ${JSON.stringify(requestedBookmarkQuery)};
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      assert.equal(searchReady, true, 'bookmark search input is available');
+      const expectedTitle = requestedBookmarkTitle.toLocaleLowerCase();
+      const bookmark = await waitUntil(
+        () => evaluate(`(() => {
+          const row = [...document.querySelectorAll('.bookmarkTable tbody tr')].find((candidate) => {
+            const title = candidate.querySelector('.mangaLink')?.textContent.trim().toLocaleLowerCase() || '';
+            return title.includes(${JSON.stringify(expectedTitle)});
+          });
+          if (!row) return null;
+          return {
+            title: row.querySelector('.mangaLink')?.textContent.trim() || '',
+            connectors: [...row.querySelectorAll('.bookmarkSourceList .sourcePill')].map((pill) => pill.textContent.trim()),
+          };
+        })()`),
+        Boolean,
+        `filtered bookmark ${requestedBookmarkTitle}`,
+        15000,
+      );
+      for (const expectedConnector of expectedBookmarkConnectors) {
+        assert.ok(
+          bookmark.connectors.some((connector) => connector.toLocaleLowerCase().includes(expectedConnector.toLocaleLowerCase())),
+          `bookmark ${JSON.stringify(bookmark.title)} displays connector ${JSON.stringify(expectedConnector)}: ${JSON.stringify(bookmark.connectors)}`,
+        );
+      }
+      process.stdout.write(`bookmarks filtered row: title=${JSON.stringify(bookmark.title)}; connectors=${bookmark.connectors.join(', ') || 'none'}; expected=${expectedBookmarkConnectors.join(', ') || 'not supplied'}\n`);
+      continue;
+    }
     if (page.label === 'manga' && mangaRoute) {
       const chapterView = await evaluate(`(() => {
         const navigation = performance.getEntriesByType('navigation')[0];
