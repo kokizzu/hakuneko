@@ -82,6 +82,21 @@ func TestResolveKomikuYandereShinjaFolderToExactBookmarkSource(t *testing.T) {
 	}
 }
 
+func TestResolveKomikuIsekaiKiyoubinbodeFolderToExactBookmarkSource(t *testing.T) {
+	index := buildSourceIndex([]sourceRecord{
+		{connector: "komiku", connectorName: "Komiku", mangaID: "/manga/isekai-ni-kita-boku-wa-kiyoubinbode-subaya-sa-tayorina-tabi-o-suru/", title: "Komik Isekai ni Kita Boku wa Kiyoubinbode Subaya-sa Tayorina Tabi o Suru", canonicalTitle: "Komik Isekai ni Kita Boku wa Kiyoubinbode Subaya-sa Tayorina Tabi o Suru", titleID: "19e9eef495b33f82937a590f4a40e516696a49491df72673c3c961814e822b61", directoryName: "Komik Isekai ni Kita Boku wa Kiyoubinbode Subaya-sa Tayorina Tabi o Suru"},
+	})
+
+	status, _, connector, mangaID, titleID, title, directory := resolveArchiveIdentity("Komiku", "Isekai ni Kita Boku wa Kiyoubinbode Subaya-sa Tayorina Tabi o Suru", index)
+	if status != "matched" || connector != "komiku" || mangaID != "/manga/isekai-ni-kita-boku-wa-kiyoubinbode-subaya-sa-tayorina-tabi-o-suru/" || titleID != "19e9eef495b33f82937a590f4a40e516696a49491df72673c3c961814e822b61" || title != "Komik Isekai ni Kita Boku wa Kiyoubinbode Subaya-sa Tayorina Tabi o Suru" || directory != "Komik Isekai ni Kita Boku wa Kiyoubinbode Subaya-sa Tayorina Tabi o Suru" {
+		t.Fatalf("Komiku Isekai Kiyoubinbode folder = status %q connector %q mangaID %q titleID %q title %q directory %q; want exact existing bookmark", status, connector, mangaID, titleID, title, directory)
+	}
+
+	if status, _, _, _, _, _, _ := resolveArchiveIdentity("Komiku", "Isekai ni Kita Boku wa Kiyoubinbode Subaya-sa Tayorina Tabi o Suru Side Story", index); status != "unknown-title" {
+		t.Fatalf("Komiku Isekai Kiyoubinbode side-story folder status = %q; want unknown-title", status)
+	}
+}
+
 func TestResolveMangaHereExlossFolderToHxErosBookmark(t *testing.T) {
 	index := buildSourceIndex([]sourceRecord{
 		{connector: "mangahere", connectorName: "MangaHere", mangaID: "/manga/dokyuu_hentai_hxeros/", title: "Dokyuu Hentai HxEros", canonicalTitle: "Dokyuu Hentai HxEros", titleID: "title-hxeros", directoryName: "Dokyuu Hentai HxEros"},
