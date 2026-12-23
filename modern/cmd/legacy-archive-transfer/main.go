@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -77,8 +78,10 @@ func main() {
 	reportPlan := flag.Bool("report-plan", false, "read-only report of a saved transfer plan and apply failures")
 	listPendingReady := flag.Bool("list-pending-ready", false, "read-only list of exact ready plan rows not yet applied")
 	compareConflicts := flag.Bool("compare-conflicts", false, "read-only compare image page sequences for existing-target conflicts")
+	compareDuplicateTargets := flag.Bool("compare-duplicate-targets", false, "read-only compare image page sequences for legacy archives that resolve to one target")
 	applyConflicts := flag.Bool("apply-reviewed-conflicts", false, "remove only identical duplicate sources listed in a reviewed conflict report")
 	conflictReport := flag.String("conflict-report", "", "saved exact conflict comparison report for reviewed duplicate cleanup")
+	duplicateTargetReport := flag.String("duplicate-target-report", "", "new report path for exact duplicate-target page comparisons")
 	compareTracked := flag.Bool("compare-tracked-copies", false, "read-only compare legacy archives already tracked by the library")
 	applyTracked := flag.Bool("apply-reviewed-tracked-duplicates", false, "remove exact duplicate copies from a reviewed tracked-copy report")
 	trackedCopyReport := flag.String("tracked-copy-report", "", "saved tracked-copy comparison report")
@@ -130,6 +133,24 @@ func main() {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *compareDuplicateTargets {
+		result, err := compareDuplicateTargetGroups(context.Background(), *plan)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if strings.TrimSpace(*duplicateTargetReport) != "" {
+			if err := writeDuplicateTargetComparisonReport(*duplicateTargetReport, result); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 		}
 		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -556,6 +577,49 @@ type transferConflictPageReport struct {
 	Items             []transferConflictPageItem `json:"items"`
 }
 
+type duplicateTargetComparisonReport struct {
+	Plan                      string                 `json:"plan"`
+	Database                  string                 `json:"database"`
+	Groups                    int                    `json:"groups"`
+	Archives                  int                    `json:"archives"`
+	ComparedPairs             int                    `json:"comparedPairs"`
+	SamePageSequencePairs     int                    `json:"samePageSequencePairs"`
+	DifferentPageContentPairs int                    `json:"differentPageContentPairs"`
+	UnreadablePairs           int                    `json:"unreadablePairs"`
+	Items                     []duplicateTargetGroup `json:"items"`
+}
+
+type duplicateTargetGroup struct {
+	TargetPath   string                    `json:"targetPath"`
+	Connector    string                    `json:"connector"`
+	MangaID      string                    `json:"mangaId"`
+	ChapterID    string                    `json:"chapterId"`
+	Title        string                    `json:"title"`
+	TitleKey     string                    `json:"titleKey"`
+	ChapterTitle string                    `json:"chapterTitle"`
+	Language     string                    `json:"language"`
+	Archives     []duplicateTargetArchive  `json:"archives"`
+	Pairs        []duplicateTargetPagePair `json:"pairs"`
+}
+
+type duplicateTargetArchive struct {
+	Kind               string `json:"kind"`
+	Path               string `json:"path"`
+	PlannedPageCount   int    `json:"plannedPageCount,omitempty"`
+	PlannedSizeBytes   int64  `json:"plannedSizeBytes,omitempty"`
+	PageCount          int    `json:"pageCount"`
+	SizeBytes          int64  `json:"sizeBytes"`
+	PageSequenceSHA256 string `json:"pageSequenceSha256,omitempty"`
+	Error              string `json:"error,omitempty"`
+}
+
+type duplicateTargetPagePair struct {
+	LeftPath         string `json:"leftPath"`
+	RightPath        string `json:"rightPath"`
+	SamePageSequence bool   `json:"samePageSequence"`
+	Reason           string `json:"reason"`
+}
+
 type trackedCopyReport struct {
 	Plan              string            `json:"plan"`
 	Database          string            `json:"database"`
@@ -919,6 +983,176 @@ func compareBlockedPageConflicts(ctx context.Context, planPath string) (transfer
 		return report, fmt.Errorf("read existing-target conflicts: %w", err)
 	}
 	return report, nil
+}
+
+func compareDuplicateTargetGroups(ctx context.Context, planPath string) (duplicateTargetComparisonReport, error) {
+	if strings.TrimSpace(planPath) == "" {
+		return duplicateTargetComparisonReport{}, errors.New("transfer plan path is required")
+	}
+	planPath, err := filepath.Abs(planPath)
+	if err != nil {
+		return duplicateTargetComparisonReport{}, fmt.Errorf("resolve transfer plan path: %w", err)
+	}
+	planDB, err := openReadOnly(planPath)
+	if err != nil {
+		return duplicateTargetComparisonReport{}, fmt.Errorf("open transfer plan read-only: %w", err)
+	}
+	defer planDB.Close()
+	var version int
+	if err := planDB.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return duplicateTargetComparisonReport{}, fmt.Errorf("read transfer plan schema version: %w", err)
+	}
+	if version != 5 {
+		return duplicateTargetComparisonReport{}, fmt.Errorf("transfer plan schema version is %d; duplicate-target comparison requires version 5", version)
+	}
+	report := duplicateTargetComparisonReport{Plan: planPath, Items: make([]duplicateTargetGroup, 0)}
+	var sourceRoot, targetRoot string
+	if err := planDB.QueryRowContext(ctx, `SELECT database_path,source_root,target_root FROM plan_meta WHERE id=1`).Scan(&report.Database, &sourceRoot, &targetRoot); err != nil {
+		return duplicateTargetComparisonReport{}, fmt.Errorf("read transfer plan roots: %w", err)
+	}
+	for label, path := range map[string]*string{"database": &report.Database, "source root": &sourceRoot, "target root": &targetRoot} {
+		*path, err = filepath.Abs(*path)
+		if err != nil {
+			return duplicateTargetComparisonReport{}, fmt.Errorf("resolve %s path: %w", label, err)
+		}
+	}
+	rows, err := planDB.QueryContext(ctx, `SELECT source_path,target_path,connector,manga_id,chapter_id,title,title_key,chapter_title,language,size_bytes,page_count
+FROM transfer_items WHERE status='blocked-duplicate-target' AND apply_status='pending'
+ORDER BY target_path,source_path`)
+	if err != nil {
+		return duplicateTargetComparisonReport{}, fmt.Errorf("read duplicate-target groups: %w", err)
+	}
+	groups := make(map[string]*duplicateTargetGroup)
+	var targetOrder []string
+	for rows.Next() {
+		var sourcePath, targetPath, connector, mangaID, chapterID, title, titleKey, chapterTitle, language string
+		var sizeBytes int64
+		var plannedPages int
+		if err := rows.Scan(&sourcePath, &targetPath, &connector, &mangaID, &chapterID, &title, &titleKey, &chapterTitle, &language, &sizeBytes, &plannedPages); err != nil {
+			_ = rows.Close()
+			return duplicateTargetComparisonReport{}, fmt.Errorf("scan duplicate-target group: %w", err)
+		}
+		group, ok := groups[targetPath]
+		if !ok {
+			group = &duplicateTargetGroup{TargetPath: targetPath, Connector: connector, MangaID: mangaID, ChapterID: chapterID, Title: title, TitleKey: titleKey, ChapterTitle: chapterTitle, Language: language, Archives: make([]duplicateTargetArchive, 0, 3), Pairs: make([]duplicateTargetPagePair, 0)}
+			groups[targetPath] = group
+			targetOrder = append(targetOrder, targetPath)
+		}
+		item := inspectDuplicateTargetArchive("legacy-source", sourcePath, sourceRoot, plannedPages)
+		item.PlannedSizeBytes = sizeBytes
+		group.Archives = append(group.Archives, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return duplicateTargetComparisonReport{}, fmt.Errorf("read duplicate-target groups: %w", err)
+	}
+	if err := rows.Close(); err != nil {
+		return duplicateTargetComparisonReport{}, err
+	}
+	sort.Strings(targetOrder)
+	for _, targetPath := range targetOrder {
+		group := groups[targetPath]
+		sort.Slice(group.Archives, func(i, j int) bool { return group.Archives[i].Path < group.Archives[j].Path })
+		if pathWithinRoot(targetPath, targetRoot) {
+			if _, err := os.Lstat(targetPath); err == nil {
+				group.Archives = append(group.Archives, inspectDuplicateTargetArchive("canonical-target", targetPath, targetRoot, 0))
+			} else if !errors.Is(err, os.ErrNotExist) {
+				group.Archives = append(group.Archives, duplicateTargetArchive{Kind: "canonical-target", Path: targetPath, Error: err.Error()})
+			}
+		} else {
+			group.Archives = append(group.Archives, duplicateTargetArchive{Kind: "canonical-target", Path: targetPath, Error: "canonical target escapes the planned root"})
+		}
+		for left := 0; left < len(group.Archives); left++ {
+			for right := left + 1; right < len(group.Archives); right++ {
+				leftItem, rightItem := group.Archives[left], group.Archives[right]
+				comparison := duplicateTargetPagePair{LeftPath: leftItem.Path, RightPath: rightItem.Path}
+				report.ComparedPairs++
+				switch {
+				case leftItem.Error != "" || rightItem.Error != "":
+					comparison.Reason = "one or both archives could not be read; preserve all files"
+					report.UnreadablePairs++
+				case leftItem.PageCount > 0 && leftItem.PageCount == rightItem.PageCount && leftItem.PageSequenceSHA256 == rightItem.PageSequenceSHA256:
+					comparison.SamePageSequence = true
+					comparison.Reason = "exact same ordered image bytes; review before any duplicate cleanup"
+					report.SamePageSequencePairs++
+				default:
+					comparison.Reason = "page count or ordered image bytes differ; preserve both"
+					report.DifferentPageContentPairs++
+				}
+				group.Pairs = append(group.Pairs, comparison)
+			}
+		}
+		report.Archives += len(group.Archives)
+		report.Items = append(report.Items, *group)
+	}
+	report.Groups = len(report.Items)
+	return report, nil
+}
+
+func inspectDuplicateTargetArchive(kind, path, root string, plannedPages int) duplicateTargetArchive {
+	item := duplicateTargetArchive{Kind: kind, Path: path, PlannedPageCount: plannedPages}
+	if !pathWithinRoot(path, root) {
+		item.Error = "archive path escapes the planned root"
+		return item
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		item.Error = err.Error()
+		return item
+	}
+	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || !resolvedPathWithinRoot(path, root) {
+		item.Error = "archive is not a regular file within the planned root"
+		return item
+	}
+	item.SizeBytes = info.Size()
+	item.PageSequenceSHA256, item.PageCount, err = archivePageSequenceDigest(path)
+	if err != nil {
+		item.Error = err.Error()
+	}
+	return item
+}
+
+func writeDuplicateTargetComparisonReport(path string, report duplicateTargetComparisonReport) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("duplicate-target report path is required")
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve duplicate-target report path: %w", err)
+	}
+	dir := filepath.Dir(path)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect duplicate-target report directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("duplicate-target report directory is not a regular directory")
+	}
+	temp, err := os.CreateTemp(dir, ".duplicate-target-report-*")
+	if err != nil {
+		return fmt.Errorf("create duplicate-target report staging file: %w", err)
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("set duplicate-target report permissions: %w", err)
+	}
+	if err := json.NewEncoder(temp).Encode(report); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write duplicate-target report: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("sync duplicate-target report: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close duplicate-target report: %w", err)
+	}
+	if err := os.Link(tempPath, path); err != nil {
+		return fmt.Errorf("publish duplicate-target report without overwriting an existing report: %w", err)
+	}
+	return nil
 }
 
 func compareTrackedPageCopies(ctx context.Context, planPath string) (trackedCopyReport, error) {

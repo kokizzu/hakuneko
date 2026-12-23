@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-copy-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-copy-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -108,6 +108,12 @@ legacy-archive-transfer-list-ready:
 legacy-archive-transfer-conflict-report:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --compare-conflicts
+
+LEGACY_ARCHIVE_TRANSFER_DUPLICATE_TARGET_REPORT ?= $(HOME)/.local/state/codex/hakuneko-title-storage/legacy-archive-duplicate-target-page-comparison-20261223.json
+legacy-archive-transfer-duplicate-target-report:
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_DUPLICATE_TARGET_REPORT)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --compare-duplicate-targets --duplicate-target-report "$(LEGACY_ARCHIVE_TRANSFER_DUPLICATE_TARGET_REPORT)"
 
 LEGACY_ARCHIVE_TRANSFER_CONFLICT_REPORT ?= $(HOME)/.local/state/codex/hakuneko-title-storage/legacy-archive-conflict-page-comparison-20261222-v2.json
 legacy-archive-transfer-conflict-apply:

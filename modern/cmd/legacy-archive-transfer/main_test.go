@@ -301,6 +301,48 @@ func TestCompareTrackedPageCopiesRequiresExactOrderedPageBytes(t *testing.T) {
 	}
 }
 
+func TestCompareDuplicateTargetGroupsUsesOrderedImagePageBytes(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	secondSource := filepath.Join(fixture.base, "legacy", "Series", "Chapter 1 copy.cbz")
+	thirdSource := filepath.Join(fixture.base, "legacy", "Series", "Chapter 1 alternate.cbz")
+	writeTestPageArchive(t, secondSource, []testArchivePage{{name: "0001.jpg", data: []byte("page one")}, {name: "0002.jpg", data: []byte("page two")}})
+	writeTestPageArchive(t, thirdSource, []testArchivePage{{name: "001.jpg", data: []byte("different page one")}, {name: "002.jpg", data: []byte("page two")}})
+
+	planDB, err := sql.Open("sqlite", fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planDB.Exec(`UPDATE transfer_items SET status='blocked-duplicate-target',reason='multiple legacy archives resolve to the same canonical source/chapter path',apply_status='pending',apply_error='' WHERE source_path=?`, fixture.sourcePath); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	for _, sourcePath := range []string{secondSource, thirdSource} {
+		info, err := os.Stat(sourcePath)
+		if err != nil {
+			_ = planDB.Close()
+			t.Fatal(err)
+		}
+		if _, err := planDB.Exec(`INSERT INTO transfer_items(source_path,target_path,connector,manga_id,chapter_id,title,title_key,chapter_title,language,status,reason,size_bytes,modified_ns,page_count) VALUES(?,?,?,?,?,?,?,?,?,'blocked-duplicate-target','multiple legacy archives resolve to the same canonical source/chapter path',?,?,2)`, sourcePath, fixture.targetPath, "fixture", "series-1", "chapter-1", "Series", fixture.titleKey, "Chapter 1", "en", info.Size(), info.ModTime().UnixNano()); err != nil {
+			_ = planDB.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := planDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := compareDuplicateTargetGroups(context.Background(), fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Archives != 4 || report.ComparedPairs != 6 || report.SamePageSequencePairs != 3 || report.DifferentPageContentPairs != 3 || report.Groups != 1 || len(report.Items) != 1 {
+		t.Fatalf("duplicate-target comparison = archives %d, pairs %d, exact %d, different %d, groups %d; want 4, 6, 3, 3, 1", report.Archives, report.ComparedPairs, report.SamePageSequencePairs, report.DifferentPageContentPairs, report.Groups)
+	}
+	if report.Items[0].TargetPath != fixture.targetPath || len(report.Items[0].Pairs) != 6 {
+		t.Fatalf("duplicate-target group = %+v; want one mapped target with six archive comparisons", report.Items[0])
+	}
+}
+
 func TestApplyReviewedTrackedDuplicateRemovesExactCopyAndPreservesReadingProgress(t *testing.T) {
 	fixture := newTrackedCopyFixture(t, false)
 	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath)
