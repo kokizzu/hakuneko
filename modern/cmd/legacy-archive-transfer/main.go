@@ -79,6 +79,7 @@ func main() {
 	listPendingReady := flag.Bool("list-pending-ready", false, "read-only list of exact ready plan rows not yet applied")
 	listPendingTracked := flag.Bool("list-pending-tracked", false, "read-only list of one mapped archive candidate per pending source")
 	trackedLimit := flag.Int("tracked-limit", 25, "maximum pending tracked-source candidates to list")
+	trackedOffset := flag.Int("tracked-offset", 0, "number of pending tracked-source candidates to skip before listing")
 	compareConflicts := flag.Bool("compare-conflicts", false, "read-only compare image page sequences for existing-target conflicts")
 	compareDuplicateTargets := flag.Bool("compare-duplicate-targets", false, "read-only compare image page sequences for legacy archives that resolve to one target")
 	applyConflicts := flag.Bool("apply-reviewed-conflicts", false, "remove only identical duplicate sources listed in a reviewed conflict report")
@@ -132,7 +133,7 @@ func main() {
 		return
 	}
 	if *listPendingTracked {
-		result, err := listPendingTrackedCopies(context.Background(), *plan, *trackedLimit)
+		result, err := listPendingTrackedCopies(context.Background(), *plan, *trackedLimit, *trackedOffset)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -903,9 +904,12 @@ func listPendingReadyTransfers(ctx context.Context, planPath string) (pendingRea
 	return report, nil
 }
 
-func listPendingTrackedCopies(ctx context.Context, planPath string, limit int) (pendingTrackedCopyReport, error) {
+func listPendingTrackedCopies(ctx context.Context, planPath string, limit, offset int) (pendingTrackedCopyReport, error) {
 	if strings.TrimSpace(planPath) == "" {
 		return pendingTrackedCopyReport{}, errors.New("transfer plan path is required")
+	}
+	if offset < 0 {
+		return pendingTrackedCopyReport{}, errors.New("tracked-source candidate offset must be zero or greater")
 	}
 	if limit <= 0 {
 		limit = 25
@@ -947,7 +951,7 @@ JOIN transfer_items AS items
  AND items.source_path=source_groups.source_path
 WHERE items.status='already-tracked' AND items.apply_status='pending'
 ORDER BY LOWER(items.title),items.connector,items.manga_id
-LIMIT ?`, limit)
+LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return pendingTrackedCopyReport{}, fmt.Errorf("list bounded tracked-source candidates: %w", err)
 	}

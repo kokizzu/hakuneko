@@ -322,12 +322,23 @@ func TestListTrackedCopyCandidatesAndCompareOneExactSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	candidates, err := listPendingTrackedCopies(context.Background(), fixture.planPath, 10)
+	candidates, err := listPendingTrackedCopies(context.Background(), fixture.planPath, 10, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if candidates.TotalSourceGroups != 2 || len(candidates.Items) != 2 || candidates.Items[0].Title != "Another" || candidates.Items[0].SourcePath != secondSource || candidates.Items[1].SourcePath != fixture.sourcePath {
 		t.Fatalf("tracked-copy candidates = %+v; want one candidate per 2 source groups, ordered by title", candidates)
+	}
+
+	secondPage, err := listPendingTrackedCopies(context.Background(), fixture.planPath, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if secondPage.TotalSourceGroups != 2 || len(secondPage.Items) != 1 || secondPage.Items[0].Title != "Series" || secondPage.Items[0].SourcePath != fixture.sourcePath {
+		t.Fatalf("offset tracked-copy candidates = %+v; want the second source group only", secondPage)
+	}
+	if _, err := listPendingTrackedCopies(context.Background(), fixture.planPath, 1, -1); err == nil || !strings.Contains(err.Error(), "offset must be zero or greater") {
+		t.Fatalf("negative tracked-copy offset error = %v; want a clear validation error", err)
 	}
 
 	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, fixture.sourcePath)

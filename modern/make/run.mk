@@ -106,9 +106,10 @@ legacy-archive-transfer-list-ready:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --list-pending-ready
 
 LEGACY_ARCHIVE_TRANSFER_TRACKED_LIMIT ?= 25
+LEGACY_ARCHIVE_TRANSFER_TRACKED_OFFSET ?= 0
 legacy-archive-transfer-list-tracked:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
-	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --list-pending-tracked --tracked-limit "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_LIMIT)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --list-pending-tracked --tracked-limit "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_LIMIT)" --tracked-offset "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_OFFSET)"
 
 legacy-archive-transfer-conflict-report:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
