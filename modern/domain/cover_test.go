@@ -208,6 +208,46 @@ func TestFetchMangaCoverImageUsesDownloadedFirstChapterWithoutNetwork(t *testing
 	}
 }
 
+func TestFetchMangaChapterCoverImageUsesTitleKeyForDownloadedChapter(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	downloadDir := filepath.Join(root, "downloads")
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha Original Title"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	chapterOnePath := filepath.Join(downloadDir, "Alpha", "Chapter 1.cbz")
+	chapterTwoPath := filepath.Join(downloadDir, "Alpha", "Chapter 2.cbz")
+	chapterOnePage := []byte("chapter one first page")
+	chapterTwoPage := []byte("chapter two first page")
+	writeCoverCBZ(t, chapterOnePath, chapterOnePage)
+	writeCoverCBZ(t, chapterTwoPath, chapterTwoPage)
+	for _, item := range []model.ExistingChapter{
+		{Connector: "fixture", MangaID: "alpha", TitleKey: ChapterTitleKey("Chapter 1", "en"), Title: "Chapter 1", Path: chapterOnePath, PageCount: 1},
+		{Connector: "fixture", MangaID: "alpha", TitleKey: ChapterTitleKey("Chapter 2", "en"), Title: "Chapter 2", Path: chapterTwoPath, PageCount: 1},
+	} {
+		if err := store.RecordDownloadedChapter(ctx, item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scanner := NewScanner(store, downloadDir, false, ".cbz")
+
+	for _, chapterID := range []string{"", "source-episode-2"} {
+		data, err := scanner.FetchMangaChapterCoverImage(ctx, bookmark, chapterID, ChapterTitleKey("Chapter 2", "en"))
+		if err != nil {
+			t.Fatalf("FetchMangaChapterCoverImage(chapterID=%q) error = %v", chapterID, err)
+		}
+		if !bytes.Equal(data, chapterTwoPage) {
+			t.Fatalf("chapter thumbnail with source ID %q = %q; want first page from Chapter 2", chapterID, data)
+		}
+	}
+}
+
 func TestFetchMangaCoverImageFallsBackToDownloadedChapterWhenFirstChapterHasNoPages(t *testing.T) {
 	pageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "chapter page unavailable", http.StatusBadGateway)

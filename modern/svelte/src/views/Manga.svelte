@@ -454,7 +454,7 @@
                 <td><span class="sourcePill" title={`${chapter.connector || 'unknown'} · ${chapter.mangaId || ''}`}>{chapter.connectorName || chapter.connector || 'unknown'}</span></td>
                 <td class="titleCell">
                   <div class="mangaChapterTitle">
-                    <CoverThumbnail connector={connector} mangaId={mangaId} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} href={chapterCoverURL(chapter)} />
+                    <CoverThumbnail connector={connector} mangaId={mangaId} chapterId={chapter.id} titleKey={chapter.titleKey} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} href={chapterCoverURL(chapter)} />
                     {#if chapter.downloaded}
                       <a class="chapterTitleLink" href={readerURL(chapter)}>{chapter.title}</a>
                     {:else}
@@ -503,7 +503,7 @@
         <div class="chapterCoverGrid">
           {#each displayChapters as chapter (chapter.id || chapter.titleKey)}
             <article class="chapterCoverCard">
-              <CoverThumbnail size="card" connector={connector} mangaId={mangaId} chapterId={chapter.id} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} href={chapterCoverURL(chapter)} />
+              <CoverThumbnail size="card" connector={connector} mangaId={mangaId} chapterId={chapter.id} titleKey={chapter.titleKey} title={`${bookmark?.title || 'Manga'} · ${chapter.title}`} href={chapterCoverURL(chapter)} />
               <div class="chapterCoverInfo">
                 <div class="chapterCoverTitle">{#if chapter.downloaded}<a class="chapterTitleLink" href={readerURL(chapter)}>{chapter.title}</a>{:else}<span class="chapterTitleText">{chapter.title}</span>{/if}</div>
                 <div class="chapterCoverBadges">

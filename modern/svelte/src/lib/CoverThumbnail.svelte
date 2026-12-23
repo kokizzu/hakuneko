@@ -2,6 +2,7 @@
   export let connector = '';
   export let mangaId = '';
   export let chapterId = '';
+  export let titleKey = '';
   export let title = '';
   export let size = 'row';
   export let href = '';
@@ -12,9 +13,12 @@
   let hovering = false;
   let previewStyle = '';
 
-  $: query = new URLSearchParams({ connector, mangaId, v: String(cacheVersion) });
-  $: if (chapterId) query.set('chapterId', chapterId);
-  $: imageURL = `/api/manga/cover?${query}`;
+  $: imageURL = (() => {
+    const query = new URLSearchParams({ connector, mangaId, v: String(cacheVersion) });
+    if (chapterId) query.set('chapterId', chapterId);
+    if (titleKey) query.set('titleKey', titleKey);
+    return `/api/manga/cover?${query}`;
+  })();
   $: if (imageURL) {
     failed = false;
     loaded = false;

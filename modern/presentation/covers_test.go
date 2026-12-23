@@ -11,6 +11,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -137,6 +138,74 @@ func TestMangaCoverRouteServesCachedCoverWithoutUpstreamRequest(t *testing.T) {
 	}
 	if !bytes.Equal(served.Bytes(), body) {
 		t.Fatal("cover endpoint did not serve the cached cover.jpg")
+	}
+}
+
+func TestMangaCoverRouteServesDownloadedChapterSelectedByTitleKey(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	downloadDir := filepath.Join(root, "downloads")
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	bookmark := model.Bookmark{Connector: "fixture", MangaID: "alpha", Title: "Alpha"}
+	if added, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil || added != 1 {
+		t.Fatalf("AddBookmarks() = %d, %v", added, err)
+	}
+	chapters := []struct {
+		title string
+		page  []byte
+	}{
+		{title: "Chapter 1", page: testCoverPNG(t, 12, 18)},
+		{title: "Chapter 2", page: testCoverPNG(t, 24, 36)},
+	}
+	for _, chapter := range chapters {
+		archivePath := filepath.Join(downloadDir, "Alpha", chapter.title+".cbz")
+		writePresentationCoverCBZ(t, archivePath, chapter.page)
+		if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+			Connector: bookmark.Connector,
+			MangaID:   bookmark.MangaID,
+			TitleKey:  domain.ChapterTitleKey(chapter.title, "en"),
+			Title:     chapter.title,
+			Path:      archivePath,
+			PageCount: 1,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := New(store, domain.NewLibrary(store, filepath.Join(root, "legacy.json")), domain.NewScanner(store, downloadDir, false, ".cbz"), t.TempDir(), databasePath, downloadDir)
+	requestCover := func(chapterID, titleKey string) []byte {
+		t.Helper()
+		query := url.Values{"connector": {bookmark.Connector}, "mangaId": {bookmark.MangaID}}
+		if chapterID != "" {
+			query.Set("chapterId", chapterID)
+		}
+		if titleKey != "" {
+			query.Set("titleKey", titleKey)
+		}
+		response, err := server.App().Test(httptest.NewRequest(http.MethodGet, "/api/manga/cover?"+query.Encode(), nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			var payload map[string]any
+			_ = json.NewDecoder(response.Body).Decode(&payload)
+			t.Fatalf("cover status = %d, body=%v", response.StatusCode, payload)
+		}
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+	defaultCover := requestCover("", "")
+	chapterTwoCover := requestCover("source-episode-2", domain.ChapterTitleKey("Chapter 2", "en"))
+	if bytes.Equal(defaultCover, chapterTwoCover) {
+		t.Fatal("chapter-specific thumbnail reused the title cover instead of Chapter 2's first page")
 	}
 }
 

@@ -9,6 +9,7 @@ const readerURL = process.env.HAKUNEKO_READER_URL || '';
 const requestedMangaURL = process.env.HAKUNEKO_MANGA_URL?.trim() || '';
 const requestedMangaView = process.env.HAKUNEKO_MANGA_VIEW?.trim() || 'table';
 const requestedBookmarkQuery = process.env.HAKUNEKO_BOOKMARK_QUERY?.trim() || '';
+const verifyChapterCoverImages = process.env.HAKUNEKO_VERIFY_CHAPTER_COVER_IMAGES === '1';
 const requestedBookmarkTitle = process.env.HAKUNEKO_BOOKMARK_EXPECT_TITLE?.trim() || requestedBookmarkQuery;
 const expectedBookmarkConnectors = (process.env.HAKUNEKO_BOOKMARK_EXPECT_CONNECTORS || '')
   .split(',')
@@ -294,6 +295,14 @@ try {
           })
           .map((entry) => Math.round(entry.duration));
         const thumbnails = [...document.querySelectorAll('.coverThumbnail')];
+        const coverRequests = thumbnails.map((thumbnail) => {
+          const coverURL = new URL(thumbnail.dataset.coverSrc, location.href);
+          return {
+            url: coverURL.href,
+            chapterId: coverURL.searchParams.get('chapterId') || '',
+            titleKey: coverURL.searchParams.get('titleKey') || '',
+          };
+        });
         const images = thumbnails.flatMap((thumbnail) => [...thumbnail.querySelectorAll('img')]);
         const visibleImages = images.filter((image) => {
           const bounds = image.getBoundingClientRect();
@@ -315,6 +324,7 @@ try {
           chapterConnectors,
           coverCards: document.querySelectorAll('.chapterCoverCard').length,
           thumbnails: thumbnails.length,
+          coverRequests,
           coverImages: images.length,
           visibleCoverImages: visibleImages.length,
           loadedVisibleCoverImages: visibleImages.filter((image) => image.complete && image.naturalWidth > 0).length,
@@ -327,6 +337,23 @@ try {
       })()`);
       assert.equal(chapterView.view.toLowerCase(), requestedMangaView, `chapter page opened in requested ${requestedMangaView} view: ${JSON.stringify(chapterView)}`);
       assert.ok(chapterView.tableRows > 0 || chapterView.coverCards > 0, `chapter view rendered rows or cards: ${JSON.stringify(chapterView)}`);
+      const coverIdentities = chapterView.coverRequests.map((item) => item.chapterId ? `id:${item.chapterId}` : item.titleKey ? `key:${item.titleKey}` : '');
+      assert.ok(coverIdentities.every(Boolean), `each chapter thumbnail request has a chapter identity: ${JSON.stringify(chapterView.coverRequests)}`);
+      assert.equal(new Set(coverIdentities).size, chapterView.coverRequests.length, `each chapter requests its own thumbnail: ${JSON.stringify(chapterView.coverRequests)}`);
+      if (verifyChapterCoverImages) {
+        const coverResponses = await evaluate(`Promise.all([...document.querySelectorAll('.mangaChapterTable tbody .coverThumbnail, .chapterCoverCard .coverThumbnail')].slice(0, 10).map(async (cover) => {
+          const url = new URL(cover.dataset.coverSrc, location.href);
+          const response = await fetch(url);
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+          const sha256 = [...digest].map((value) => value.toString(16).padStart(2, '0')).join('');
+          return { chapterId: url.searchParams.get('chapterId'), titleKey: url.searchParams.get('titleKey'), status: response.status, contentType: response.headers.get('content-type') || '', bytes: bytes.byteLength, sha256 };
+        }))`);
+        assert.ok(coverResponses.length > 0, 'live chapter cover verification found chapter thumbnail requests');
+        assert.ok(coverResponses.every((item) => item.status === 200 && item.contentType.startsWith('image/')), `live chapter thumbnails return image data: ${JSON.stringify(coverResponses)}`);
+        const coverFingerprints = coverResponses.map((item) => `${item.titleKey || item.chapterId}: ${item.bytes} bytes sha256=${item.sha256.slice(0, 16)}`);
+        process.stdout.write(`chapter cover responses: ${coverResponses.length} unique requests returned HTTP 200 images; ${coverFingerprints.join('; ')}\n`);
+      }
       if (requestedMangaView === 'table') {
         assert.equal(chapterView.chapterHeaders[0], 'Connector', `chapter table starts with the connector column: ${JSON.stringify(chapterView.chapterHeaders)}`);
         assert.equal(chapterView.chapterConnectors.length, chapterView.tableRows, `each chapter row displays its source connector: ${JSON.stringify(chapterView.chapterConnectors)}`);

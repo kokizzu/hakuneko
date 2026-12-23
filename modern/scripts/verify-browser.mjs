@@ -1067,7 +1067,7 @@ try {
       assert.match(manga, /Filter chapters/, 'manga list can filter chapter titles');
        assert.match(manga, /Read first chapter · Chapter 1/, 'title page offers the first chapter');
        assert.match(manga, /Continue reading · Chapter 1/, 'continue falls back to the first chapter before reading progress exists');
-      assert.equal(await browserSession.evaluate('document.querySelectorAll(".mangaChapterTable thead th").length'), 3, 'manga chapter table fits in three columns');
+      assert.equal(await browserSession.evaluate('document.querySelectorAll(".mangaChapterTable thead th").length'), 4, 'manga chapter table shows connector, chapter, language, and action columns');
       assert.match(await browserSession.evaluate('document.querySelector(".chapterTitleLink")?.getAttribute("href") || ""'), /reader\.html/, 'downloaded chapter title opens the reader');
       const chapterCoverActions = await browserSession.evaluate(`(() => Array.from(document.querySelectorAll('.mangaChapterTable tbody tr')).map((row) => {
         const action = row.querySelector('.chapterActionCell .actionLink');
@@ -1075,11 +1075,13 @@ try {
       }).filter((item) => item.action))()`);
       const chapterTableCoverSources = await browserSession.evaluate(`Array.from(document.querySelectorAll('.mangaChapterTable tbody .coverThumbnail')).map((cover) => {
         const url = new URL(cover.dataset.coverSrc, location.href);
-        return { url: url.href, chapterSpecific: url.searchParams.has('chapterId') };
+        return { url: url.href, chapterId: url.searchParams.get('chapterId'), titleKey: url.searchParams.get('titleKey') };
       })`);
       assert.ok(chapterTableCoverSources.length > 1, 'chapter table fixture has multiple cover thumbnails');
-      assert.equal(chapterTableCoverSources.some((item) => item.chapterSpecific), false, 'table thumbnails reuse the manga first-chapter cover instead of requesting a cover for every chapter');
-      assert.equal(new Set(chapterTableCoverSources.map((item) => item.url)).size, 1, 'all table rows share one title-cover URL');
+      const chapterTableCoverIdentities = chapterTableCoverSources.map((item) => item.chapterId ? `id:${item.chapterId}` : item.titleKey ? `key:${item.titleKey}` : '');
+      assert.ok(chapterTableCoverIdentities.every(Boolean), 'every table thumbnail is keyed to its chapter by ID or title key');
+      assert.equal(new Set(chapterTableCoverIdentities).size, chapterTableCoverSources.length, 'table thumbnails use a distinct chapter identity for every row');
+      assert.equal(new Set(chapterTableCoverSources.map((item) => item.url)).size, chapterTableCoverSources.length, 'table rows request distinct chapter-cover URLs');
       for (const actionName of ['Read', 'Preview']) {
         const item = chapterCoverActions.find((candidate) => candidate.action === actionName);
         assert.ok(item, `fixture includes a chapter ${actionName.toLowerCase()} action`);

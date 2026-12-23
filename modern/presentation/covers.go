@@ -44,6 +44,7 @@ func (s *Server) getMangaCover(c *fiber.Ctx) error {
 	connector := strings.ToLower(strings.TrimSpace(c.Query("connector")))
 	mangaID := strings.TrimSpace(c.Query("mangaId"))
 	chapterID := strings.TrimSpace(c.Query("chapterId"))
+	titleKey := strings.TrimSpace(c.Query("titleKey"))
 	if connector == "" || mangaID == "" {
 		return fiber.NewError(fiber.StatusBadRequest, "connector and mangaId are required")
 	}
@@ -57,8 +58,12 @@ func (s *Server) getMangaCover(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
-	cachePath, cacheKey := s.mangaCoverCachePath(connector, mangaID, chapterID)
-	if err := s.ensureMangaCoverCached(c.Context(), cacheKey, cachePath, bookmark, chapterID); err != nil {
+	cacheChapterKey := chapterID
+	if titleKey != "" {
+		cacheChapterKey += "\x00title-key:" + titleKey
+	}
+	cachePath, cacheKey := s.mangaCoverCachePath(connector, mangaID, cacheChapterKey)
+	if err := s.ensureMangaCoverCached(c.Context(), cacheKey, cachePath, bookmark, chapterID, titleKey); err != nil {
 		if coverSourceMissing(err) {
 			if removeErr := os.Remove(cachePath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 				return fiber.NewError(fiber.StatusInternalServerError, fmt.Sprintf("remove stale cover: %v", removeErr))
@@ -123,7 +128,7 @@ func InvalidateMangaCoverCache(databasePath, connector, mangaID string) error {
 	return nil
 }
 
-func (s *Server) ensureMangaCoverCached(ctx context.Context, key, cachePath string, bookmark model.Bookmark, chapterID string) error {
+func (s *Server) ensureMangaCoverCached(ctx context.Context, key, cachePath string, bookmark model.Bookmark, chapterID, titleKey string) error {
 	if info, err := os.Stat(cachePath); err == nil && coverCacheFresh(info, time.Now()) {
 		return nil
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -174,7 +179,7 @@ func (s *Server) ensureMangaCoverCached(ctx context.Context, key, cachePath stri
 
 	requestContext, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	data, err := s.scanner.FetchMangaCoverImage(requestContext, bookmark, chapterID)
+	data, err := s.scanner.FetchMangaChapterCoverImage(requestContext, bookmark, chapterID, titleKey)
 	if err == nil {
 		var encoded []byte
 		encoded, err = encodeCoverJPEG(data)

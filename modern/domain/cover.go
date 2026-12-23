@@ -72,6 +72,19 @@ func (s *Scanner) fetchDownloadedChapterCover(ctx context.Context, bookmark mode
 	return nil, ErrNoDownloadedChapterCover
 }
 
+func (s *Scanner) fetchDownloadedChapterCoverByTitleKey(ctx context.Context, bookmark model.Bookmark, titleKey string) ([]byte, error) {
+	chapters, err := s.store.ListDownloadedChapters(ctx, bookmark.Connector, bookmark.MangaID)
+	if err != nil {
+		return nil, fmt.Errorf("list downloaded chapters for cover: %w", err)
+	}
+	for _, chapter := range chapters {
+		if chapter.TitleKey == titleKey {
+			return s.readDownloadedChapterCover(chapter.Path)
+		}
+	}
+	return nil, ErrNoDownloadedChapterCover
+}
+
 func downloadedCoverLanguagePriority(titleKey string) int {
 	_, language, found := strings.Cut(strings.ToLower(titleKey), " lang ")
 	if !found {

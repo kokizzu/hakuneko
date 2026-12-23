@@ -22,7 +22,7 @@ inspect-auto-download:
 verify-browser:
 	sh ./scripts/build-frontend.sh
 	sh ./scripts/build-go.sh
-	node ./scripts/verify-browser.mjs
+	HAKUNEKO_VERIFY_BROWSER_SCREENSHOTS="$${HAKUNEKO_VERIFY_BROWSER_SCREENSHOTS:-0}" node ./scripts/verify-browser.mjs
 
 review-original-upstream:
 	sh ./scripts/review-original-upstream.sh
