@@ -31,6 +31,10 @@ make title-storage-apply TITLE_STORAGE_DOWNLOAD_ROOT=/path/to/Mangas TITLE_STORA
 
 `make title-storage-verify` checks the persisted manifest against the library and files. `make title-storage-rollback` requires a verified migration and creates a separate pre-rollback database backup before restoring exact original paths. Both operations restart the user service and verify its configured paths.
 
+## Library database backups
+
+The `backup-rating-library`, `backfill-reading-history-apply`, and `import-manga-ratings` targets default to `/media/kyz/wd12tbA/idxbackup/hakuneko/_dbBackup` on the mounted ext4 backup volume. Their prerequisite path checks confirm the destination is on `/media/kyz/wd12tbA` before writing.
+
 The source pill in the library also shows connector history when available: `!` has one tooltip line per error category, and `✓` shows successful chapter-list checks. Each line contains the last local date and time, occurrence count, and error category or `OK`.
 
 The **Bookmarks** page includes a filterable directory of all indexed connectors, with language tags and source links. Paste one or more manga URLs from a registered source to add each title once and start an automatic scan. Catalog search has a persistent multi-select picker listing indexed sites. Select any combination of currently searchable adapters, or use **Select all searchable**. Results are cached in SQLite per site and query. Indexed sources without a verified catalog-search adapter remain visible but disabled until their adapter is implemented and verified or the site is accessible.
