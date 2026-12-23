@@ -54,6 +54,7 @@ type cleanupPlan struct {
 	ConfirmedAdCatalogSHA256 string               `json:"confirmedAdCatalogSha256"`
 	GeneratedAt              time.Time            `json:"generatedAt"`
 	ReviewedAt               time.Time            `json:"reviewedAt,omitempty"`
+	ReviewedSelectionSHA256  string               `json:"reviewedSelectionSha256,omitempty"`
 	CompletedAt              time.Time            `json:"completedAt,omitempty"`
 	Items                    []archivePlanItem    `json:"items"`
 	BlockedItems             []blockedArchiveItem `json:"blockedItems,omitempty"`
@@ -126,6 +127,10 @@ func main() {
 		}
 		if err := reviewCleanupPlan(ctx, store, *root, *inventoryPath, &plan); err != nil {
 			fatal("review ad-removal plan: %v", err)
+		}
+		plan.ReviewedSelectionSHA256, err = cleanupSelectionFingerprint(plan)
+		if err != nil {
+			fatal("fingerprint reviewed ad-removal selection: %v", err)
 		}
 		plan.ReviewedAt = time.Now().UTC()
 		if err := writeCleanupPlan(*planPath, plan); err != nil {
@@ -277,6 +282,13 @@ func reviewCleanupPlan(ctx context.Context, store *model.Store, root, inventoryP
 	if bytesSHA256(inventoryBytes) != plan.InventorySHA256 {
 		return errors.New("inventory plan changed after cleanup planning")
 	}
+	var inventory inventoryPlanDocument
+	if err := json.Unmarshal(inventoryBytes, &inventory); err != nil {
+		return fmt.Errorf("decode inventory plan: %w", err)
+	}
+	if err := validateCleanupPlanSelection(inventory, *plan); err != nil {
+		return fmt.Errorf("cleanup selection differs from the complete inventory: %w", err)
+	}
 	ads, fingerprint, err := loadConfirmedAds(ctx, store, rootPath)
 	if err != nil {
 		return err
@@ -322,6 +334,20 @@ func applyCleanupPlan(ctx context.Context, store *model.Store, databasePath, roo
 	}
 	if bytesSHA256(inventoryBytes) != plan.InventorySHA256 {
 		return errors.New("inventory plan changed after review")
+	}
+	var inventory inventoryPlanDocument
+	if err := json.Unmarshal(inventoryBytes, &inventory); err != nil {
+		return fmt.Errorf("decode inventory plan: %w", err)
+	}
+	if err := validateCleanupPlanSelection(inventory, *plan); err != nil {
+		return fmt.Errorf("cleanup selection differs from the complete inventory: %w", err)
+	}
+	selectionSHA256, err := cleanupSelectionFingerprint(*plan)
+	if err != nil {
+		return fmt.Errorf("fingerprint reviewed cleanup selection: %w", err)
+	}
+	if plan.ReviewedSelectionSHA256 == "" || selectionSHA256 != plan.ReviewedSelectionSHA256 {
+		return errors.New("cleanup selection changed after review; review the plan again before applying")
 	}
 	ads, fingerprint, err := loadConfirmedAds(ctx, store, rootPath)
 	if err != nil {
@@ -652,6 +678,184 @@ func verifyAppliedArchive(root string, item archivePlanItem) error {
 		}
 	}
 	return nil
+}
+
+type cleanupMatchIdentity struct {
+	Index    int    `json:"index"`
+	Name     string `json:"name"`
+	CRC32    uint32 `json:"crc32"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
+	CopyPath string `json:"copyPath"`
+}
+
+type cleanupArchiveSelection struct {
+	ArchivePath      string             `json:"archivePath"`
+	ArchiveSHA256    string             `json:"archiveSha256"`
+	ArchiveBytes     int64              `json:"archiveBytes"`
+	ArchiveModTimeNS int64              `json:"archiveModTimeNs"`
+	BeforePageCount  int                `json:"beforePageCount"`
+	AfterPageCount   int                `json:"afterPageCount"`
+	BlockedReason    string             `json:"blockedReason,omitempty"`
+	DatabaseRefs     []chapterReference `json:"databaseRefs,omitempty"`
+	Matches          []removalEntry     `json:"matches"`
+}
+
+type cleanupArchiveIdentity struct {
+	ArchiveBytes     int64
+	ArchiveModTimeNS int64
+}
+
+func validateCleanupPlanSelection(inventory inventoryPlanDocument, plan cleanupPlan) error {
+	if inventory.Version != 1 || !inventory.Complete {
+		return errors.New("inventory is not a completed version 1 plan")
+	}
+	if filepath.Clean(inventory.Root) != filepath.Clean(plan.Root) {
+		return errors.New("inventory root does not match cleanup plan root")
+	}
+
+	expectedArchives := make(map[string]cleanupArchiveIdentity)
+	expectedMatches := make(map[string]cleanupMatchIdentity)
+	for index, occurrence := range inventory.ExactConfirmedMatches {
+		relative, err := cleanArchiveRelativePath(occurrence.ArchivePath)
+		if err != nil {
+			return fmt.Errorf("inventory match %d has an invalid archive path: %w", index+1, err)
+		}
+		identity := cleanupArchiveIdentity{ArchiveBytes: occurrence.ArchiveSize, ArchiveModTimeNS: occurrence.ArchiveModTimeNS}
+		if previous, found := expectedArchives[relative]; found && previous != identity {
+			return fmt.Errorf("inventory archive identity is inconsistent for %s", relative)
+		}
+		expectedArchives[relative] = identity
+		key := fmt.Sprintf("%s\x00%d", relative, occurrence.EntryIndex)
+		if _, found := expectedMatches[key]; found {
+			return fmt.Errorf("inventory repeats entry %d in %s", occurrence.EntryIndex, relative)
+		}
+		expectedMatches[key] = cleanupMatchIdentity{
+			Index: occurrence.EntryIndex, Name: occurrence.EntryName, CRC32: occurrence.EntryCRC32,
+			Size: occurrence.EntrySize, SHA256: occurrence.SHA256, CopyPath: occurrence.ConfirmedAdCopy,
+		}
+	}
+
+	selectedArchives := make(map[string]cleanupArchiveIdentity)
+	selectedMatches := make(map[string]cleanupMatchIdentity)
+	addArchive := func(relative string, identity cleanupArchiveIdentity, matches []removalEntry) error {
+		if previous, found := selectedArchives[relative]; found {
+			return fmt.Errorf("cleanup plan repeats archive %s (previous identity %+v)", relative, previous)
+		}
+		selectedArchives[relative] = identity
+		for _, match := range matches {
+			key := fmt.Sprintf("%s\x00%d", relative, match.Index)
+			if _, found := selectedMatches[key]; found {
+				return fmt.Errorf("cleanup plan repeats entry %d in %s", match.Index, relative)
+			}
+			selectedMatches[key] = cleanupMatchIdentity{
+				Index: match.Index, Name: match.Name, CRC32: match.CRC32,
+				Size: match.Size, SHA256: match.SHA256, CopyPath: match.CopyPath,
+			}
+		}
+		return nil
+	}
+	for index, item := range plan.Items {
+		relative, err := cleanupPlanRelativePath(plan.Root, item.ArchivePath)
+		if err != nil {
+			return fmt.Errorf("cleanup item %d has an invalid archive path: %w", index+1, err)
+		}
+		if err := addArchive(relative, cleanupArchiveIdentity{ArchiveBytes: item.ArchiveBytes, ArchiveModTimeNS: item.ArchiveModTimeNS}, item.Matches); err != nil {
+			return err
+		}
+	}
+	for index, item := range plan.BlockedItems {
+		relative, err := cleanupPlanRelativePath(plan.Root, item.ArchivePath)
+		if err != nil {
+			return fmt.Errorf("blocked item %d has an invalid archive path: %w", index+1, err)
+		}
+		if err := addArchive(relative, cleanupArchiveIdentity{ArchiveBytes: item.ArchiveBytes, ArchiveModTimeNS: item.ArchiveModTimeNS}, item.Matches); err != nil {
+			return err
+		}
+	}
+	if len(selectedArchives) != len(expectedArchives) {
+		return fmt.Errorf("cleanup plan contains %d archives, inventory contains %d exact-match archives", len(selectedArchives), len(expectedArchives))
+	}
+	for relative, expected := range expectedArchives {
+		selected, found := selectedArchives[relative]
+		if !found || selected != expected {
+			return fmt.Errorf("cleanup archive identity is missing or changed for %s", relative)
+		}
+	}
+	if len(selectedMatches) != len(expectedMatches) {
+		return fmt.Errorf("cleanup plan contains %d exact entries, inventory contains %d", len(selectedMatches), len(expectedMatches))
+	}
+	for key, expected := range expectedMatches {
+		selected, found := selectedMatches[key]
+		if !found || selected != expected {
+			return fmt.Errorf("cleanup entry is missing or changed for %s entry %d", strings.SplitN(key, "\x00", 2)[0], expected.Index)
+		}
+	}
+	return nil
+}
+
+func cleanupPlanRelativePath(root, archivePath string) (string, error) {
+	relative, err := filepath.Rel(root, archivePath)
+	if err != nil || filepath.IsAbs(relative) || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", errors.New("archive path is outside the cleanup root")
+	}
+	return cleanArchiveRelativePath(relative)
+}
+
+func cleanArchiveRelativePath(archivePath string) (string, error) {
+	if filepath.IsAbs(archivePath) {
+		return "", errors.New("absolute archive path is not allowed")
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(archivePath))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return "", errors.New("archive path escapes the root")
+	}
+	return filepath.ToSlash(cleaned), nil
+}
+
+func cleanupSelectionFingerprint(plan cleanupPlan) (string, error) {
+	selection := make([]cleanupArchiveSelection, 0, len(plan.Items)+len(plan.BlockedItems))
+	for _, item := range plan.Items {
+		matches := append([]removalEntry(nil), item.Matches...)
+		sort.Slice(matches, func(i, j int) bool { return matches[i].Index < matches[j].Index })
+		databaseRefs := append([]chapterReference(nil), item.DatabaseRefs...)
+		sort.Slice(databaseRefs, func(i, j int) bool {
+			left, right := databaseRefs[i], databaseRefs[j]
+			if left.Connector != right.Connector {
+				return left.Connector < right.Connector
+			}
+			if left.MangaID != right.MangaID {
+				return left.MangaID < right.MangaID
+			}
+			if left.TitleKey != right.TitleKey {
+				return left.TitleKey < right.TitleKey
+			}
+			return left.Path < right.Path
+		})
+		selection = append(selection, cleanupArchiveSelection{
+			ArchivePath: item.ArchivePath, ArchiveSHA256: item.ArchiveSHA256, ArchiveBytes: item.ArchiveBytes,
+			ArchiveModTimeNS: item.ArchiveModTimeNS, BeforePageCount: item.BeforePageCount, AfterPageCount: item.AfterPageCount,
+			DatabaseRefs: databaseRefs, Matches: matches,
+		})
+	}
+	for _, item := range plan.BlockedItems {
+		matches := append([]removalEntry(nil), item.Matches...)
+		sort.Slice(matches, func(i, j int) bool { return matches[i].Index < matches[j].Index })
+		selection = append(selection, cleanupArchiveSelection{
+			ArchivePath: item.ArchivePath, ArchiveSHA256: item.ArchiveSHA256, ArchiveBytes: item.ArchiveBytes,
+			ArchiveModTimeNS: item.ArchiveModTimeNS, BeforePageCount: item.BeforePageCount,
+			BlockedReason: item.Reason, Matches: matches,
+		})
+	}
+	sort.Slice(selection, func(i, j int) bool { return selection[i].ArchivePath < selection[j].ArchivePath })
+	serialized, err := json.Marshal(struct {
+		Root      string                    `json:"root"`
+		Selection []cleanupArchiveSelection `json:"selection"`
+	}{Root: plan.Root, Selection: selection})
+	if err != nil {
+		return "", err
+	}
+	return bytesSHA256(serialized), nil
 }
 
 func downloadedChapterArchiveKey(connector, mangaID, titleKey, path string) string {

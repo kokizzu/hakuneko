@@ -213,6 +213,37 @@ func TestValidateBlockedArchiveAcceptsOnlyAdPagesAndRejectsChangedPlan(t *testin
 	}
 }
 
+func TestValidateCleanupPlanSelectionMatchesCompleteInventory(t *testing.T) {
+	root := t.TempDir()
+	first := removalEntry{Index: 1, Name: "ad-a.jpg", CRC32: 11, Size: 100, SHA256: "sha-a", CopyPath: "a.jpg"}
+	second := removalEntry{Index: 3, Name: "ad-b.jpg", CRC32: 22, Size: 200, SHA256: "sha-b", CopyPath: "b.jpg"}
+	inventory := inventoryPlanDocument{
+		Version: 1, Root: root, Complete: true, ConfirmedAdCatalogSHA256: "catalog",
+		ExactConfirmedMatches: []inventoryMatchDoc{
+			{ArchivePath: "Title/Chapter.cbz", ArchiveSize: 1000, ArchiveModTimeNS: 50, EntryIndex: first.Index, EntryName: first.Name, EntryCRC32: first.CRC32, EntrySize: first.Size, SHA256: first.SHA256, ConfirmedAdSHA256: first.SHA256, ConfirmedAdCopy: first.CopyPath},
+			{ArchivePath: "Title/Chapter.cbz", ArchiveSize: 1000, ArchiveModTimeNS: 50, EntryIndex: second.Index, EntryName: second.Name, EntryCRC32: second.CRC32, EntrySize: second.Size, SHA256: second.SHA256, ConfirmedAdSHA256: second.SHA256, ConfirmedAdCopy: second.CopyPath},
+		},
+	}
+	plan := cleanupPlan{
+		Root:  root,
+		Items: []archivePlanItem{{ArchivePath: filepath.Join(root, "Title", "Chapter.cbz"), ArchiveBytes: 1000, ArchiveModTimeNS: 50, Matches: []removalEntry{first, second}}},
+	}
+	if err := validateCleanupPlanSelection(inventory, plan); err != nil {
+		t.Fatalf("complete plan rejected: %v", err)
+	}
+
+	plan.Items[0].Matches = plan.Items[0].Matches[:1]
+	if err := validateCleanupPlanSelection(inventory, plan); err == nil {
+		t.Fatal("plan with one exact inventory match omitted was accepted")
+	}
+
+	plan.Items[0].Matches = []removalEntry{first, second}
+	plan.Items[0].ArchiveModTimeNS++
+	if err := validateCleanupPlanSelection(inventory, plan); err == nil {
+		t.Fatal("plan with mismatched inventory archive identity was accepted")
+	}
+}
+
 func TestRewriteArchiveWithRestoredAdsInsertsOriginalImageAtRecordedPosition(t *testing.T) {
 	root := t.TempDir()
 	archivePath := filepath.Join(root, "chapter.cbz")
