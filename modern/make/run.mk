@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image review-manga-ad-variants seed-reviewed-manga-ad-variants manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-list-tracked legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-source-report legacy-archive-transfer-tracked-copy-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types check-cbz-integrity repair-cbz-plan repair-cbz-apply seed-manga-ad-image review-manga-ad-variants seed-reviewed-manga-ad-variants manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-list-tracked legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-source-report legacy-archive-transfer-tracked-copy-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -289,6 +289,13 @@ manga-ad-cleanup-restore-all:
 CBZ_AUDIT_REPORT ?=
 audit-cbz-image-types:
 	sh ./scripts/audit-cbz-image-types.sh "$(CBZ_AUDIT_REPORT)"
+
+CBZ_INTEGRITY_INPUT ?=
+CBZ_INTEGRITY_REPORT ?=
+check-cbz-integrity:
+	test -n "$(CBZ_INTEGRITY_INPUT)"
+	test -n "$(CBZ_INTEGRITY_REPORT)"
+	node ./scripts/check-cbz-integrity.mjs "$(CBZ_INTEGRITY_INPUT)" "$(CBZ_INTEGRITY_REPORT)"
 
 REPAIR_PLAN ?=
 DOWNLOAD_ROOT ?=
