@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"image"
 	"image/color"
@@ -46,6 +47,7 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 		t.Fatal(err)
 	}
 	firstPage := inventoryTestPNG(t, 64, 40, color.RGBA{R: 40, G: 160, B: 80, A: 255})
+	otherFirstPage := inventoryTestPNG(t, 65, 41, color.RGBA{R: 160, G: 40, B: 80, A: 255})
 	otherPage := inventoryTestPNG(t, 31, 47, color.RGBA{R: 20, G: 40, B: 220, A: 255})
 	decodedAd, _, err := image.Decode(bytes.NewReader(adImage))
 	if err != nil {
@@ -60,6 +62,7 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	writeInventoryArchive(t, filepath.Join(root, "Manga", "Title B", "Chapter 1.cbz"), firstPage, otherPage)
 	writeInventoryArchive(t, filepath.Join(root, "Manga", "Title C", "Chapter 1.cbz"), adImage, otherPage)
 	writeInventoryArchive(t, filepath.Join(root, "Manga", "Title D", "Chapter 1.cbz"), reencodedAd.Bytes(), otherPage)
+	writeInventoryArchive(t, filepath.Join(root, "Manga", "Title E", "Chapter 1.cbz"), otherFirstPage, otherPage, reencodedAd.Bytes())
 	writeInventoryArchive(t, filepath.Join(root, "Manga", "King of Apocalypse", "Ch.472.cbz"), adImage)
 
 	inventoryPath := filepath.Join(root, "state", "inventory.sqlite")
@@ -73,8 +76,8 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	if err != nil {
 		t.Fatalf("first run: %v", err)
 	}
-	if firstRun.ArchivesProcessed != 4 || firstRun.ArchivesSkipped != 0 || firstRun.ArchivesWithErrors != 0 || firstRun.ExactConfirmedMatches != 2 || firstRun.NearConfirmedCandidates != 1 || firstRun.RepeatedFirstPageGroups != 2 {
-		t.Fatalf("first run summary = %+v; want 4 processed, 2 exact matches, 1 review candidate, and 2 repeated first-page groups", firstRun)
+	if firstRun.ArchivesProcessed != 5 || firstRun.ArchivesSkipped != 0 || firstRun.ArchivesWithErrors != 0 || firstRun.ExactConfirmedMatches != 2 || firstRun.NearConfirmedCandidates != 2 || firstRun.RepeatedFirstPageGroups != 2 {
+		t.Fatalf("first run summary = %+v; want 5 processed, 2 exact matches, 2 review candidates, and 2 repeated first-page groups", firstRun)
 	}
 	planBytes, err := os.ReadFile(planPath)
 	if err != nil {
@@ -83,6 +86,9 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	var plan inventoryPlan
 	if err := json.Unmarshal(planBytes, &plan); err != nil {
 		t.Fatal(err)
+	}
+	if plan.Version != 1 {
+		t.Fatalf("inventory plan version = %d; want cleanup-compatible version 1", plan.Version)
 	}
 	if len(plan.ExactConfirmedMatches) != 2 || plan.ExactConfirmedMatches[0].EntryIndex != 1 || plan.ExactConfirmedMatches[0].ArchivePath != "Title A/Chapter 1.cbz" {
 		t.Fatalf("exact confirmed plan = %+v; want the known ad in Title A page 2 and on Title C's cover", plan.ExactConfirmedMatches)
@@ -101,16 +107,29 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	if err != nil {
 		t.Fatalf("regenerate report: %v", err)
 	}
-	if !report.Complete || report.Summary.ArchivesIndexed != 4 {
-		t.Fatalf("regenerated report = %+v; want a complete report with four indexed archives", report)
+	if !report.Complete || report.Summary.ArchivesIndexed != 5 {
+		t.Fatalf("regenerated report = %+v; want a complete report with five indexed archives", report)
 	}
 	changedExclusions := opts
 	changedExclusions.ExcludeTitle = "Different title"
 	if _, err := writeInventoryPlan(ctx, changedExclusions); err == nil {
 		t.Fatal("report accepted exclusions that do not match the completed scan")
 	}
-	if len(plan.NearConfirmedCandidates) != 1 || plan.NearConfirmedCandidates[0].ArchivePath != "Title D/Chapter 1.cbz" || plan.NearConfirmedCandidates[0].ConfirmedAdSHA256 != confirmedAd.SHA256 {
-		t.Fatalf("perceptual review candidates = %+v; want the re-encoded ad image in Title D", plan.NearConfirmedCandidates)
+	if len(plan.NearConfirmedCandidates) != 2 {
+		t.Fatalf("perceptual review candidates = %+v; want the first-page and last-page re-encoded ads", plan.NearConfirmedCandidates)
+	}
+	candidatePositions := map[string]struct{ first, last bool }{}
+	for _, candidate := range plan.NearConfirmedCandidates {
+		if candidate.ConfirmedAdSHA256 != confirmedAd.SHA256 {
+			t.Fatalf("perceptual candidate %s matched signature %s; want %s", candidate.ArchivePath, candidate.ConfirmedAdSHA256, confirmedAd.SHA256)
+		}
+		candidatePositions[candidate.ArchivePath] = struct{ first, last bool }{candidate.FirstPage, candidate.LastPage}
+	}
+	if candidatePositions["Title D/Chapter 1.cbz"] != (struct{ first, last bool }{first: true, last: false}) {
+		t.Fatalf("first-page candidate position = %+v; want first only", candidatePositions["Title D/Chapter 1.cbz"])
+	}
+	if candidatePositions["Title E/Chapter 1.cbz"] != (struct{ first, last bool }{first: false, last: true}) {
+		t.Fatalf("last-page candidate position = %+v; want last only", candidatePositions["Title E/Chapter 1.cbz"])
 	}
 	for _, match := range plan.ExactConfirmedMatches {
 		if match.ArchivePath == "King of Apocalypse/Ch.472.cbz" {
@@ -122,7 +141,7 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	if err != nil {
 		t.Fatalf("resumed run: %v", err)
 	}
-	if secondRun.ArchivesProcessed != 0 || secondRun.ArchivesSkipped != 4 {
+	if secondRun.ArchivesProcessed != 0 || secondRun.ArchivesSkipped != 5 {
 		t.Fatalf("resumed run summary = %+v; want all unchanged archives skipped", secondRun)
 	}
 
@@ -131,7 +150,7 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	if err != nil {
 		t.Fatalf("changed-file run: %v", err)
 	}
-	if thirdRun.ArchivesProcessed != 1 || thirdRun.ArchivesSkipped != 3 || thirdRun.RepeatedFirstPageGroups != 1 {
+	if thirdRun.ArchivesProcessed != 1 || thirdRun.ArchivesSkipped != 4 || thirdRun.RepeatedFirstPageGroups != 1 {
 		t.Fatalf("changed-file run summary = %+v; want only the changed archive rescanned and the exact duplicate removed", thirdRun)
 	}
 	planBytes, err = os.ReadFile(planPath)
@@ -172,8 +191,8 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	if err != nil {
 		t.Fatalf("rescan after confirmed-ad catalog change: %v", err)
 	}
-	if changedCatalogRun.ArchivesProcessed != 4 || changedCatalogRun.ArchivesSkipped != 0 || changedCatalogRun.ExactConfirmedMatches != 6 {
-		t.Fatalf("catalog-change rescan = %+v; want all four archives rescanned and all six exact entries discovered", changedCatalogRun)
+	if changedCatalogRun.ArchivesProcessed != 5 || changedCatalogRun.ArchivesSkipped != 0 || changedCatalogRun.ExactConfirmedMatches != 7 {
+		t.Fatalf("catalog-change rescan = %+v; want all five archives rescanned and all seven exact entries discovered", changedCatalogRun)
 	}
 
 	scoped := opts
@@ -199,6 +218,55 @@ func TestRunInventoryFindsExactAdsAndRepeatedFirstPagesAndResumes(t *testing.T) 
 	}
 	if _, err := writeInventoryPlan(ctx, scoped); err != nil {
 		t.Fatalf("regenerate scoped report: %v", err)
+	}
+}
+
+func TestOpenInventoryDBMigratesLastPageAndInvalidatesOldRows(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy-inventory.sqlite")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySchema := `
+CREATE TABLE inventory_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE archives (archive_path TEXT PRIMARY KEY, byte_size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', scanned_at INTEGER NOT NULL);
+CREATE TABLE image_occurrences (archive_path TEXT NOT NULL, entry_index INTEGER NOT NULL, entry_name TEXT NOT NULL, entry_crc32 INTEGER NOT NULL, entry_size INTEGER NOT NULL, sha256 TEXT NOT NULL, perceptual_hash TEXT NOT NULL DEFAULT '', width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0, format TEXT NOT NULL DEFAULT '', first_page INTEGER NOT NULL DEFAULT 0, confirmed_ad_sha256 TEXT NOT NULL DEFAULT '', PRIMARY KEY (archive_path,entry_index));
+CREATE TABLE present_archives (archive_path TEXT PRIMARY KEY);
+INSERT INTO inventory_meta(key,value) VALUES('schema_version','1'),('root','/library'),('included_path',''),('ad_fingerprint','same-catalog'),('complete','1');
+INSERT INTO archives(archive_path,byte_size,mtime_ns,status,error,scanned_at) VALUES('Title/Chapter.cbz',123,456,'ok','',1);`
+	if _, err := db.Exec(legacySchema); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := openInventoryDB(path)
+	if err != nil {
+		t.Fatalf("open legacy inventory: %v", err)
+	}
+	defer store.db.Close()
+	var lastPageColumn int
+	if err := store.db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('image_occurrences') WHERE name='last_page'`).Scan(&lastPageColumn); err != nil {
+		t.Fatal(err)
+	}
+	if lastPageColumn != 1 {
+		t.Fatalf("last_page column count = %d; want 1", lastPageColumn)
+	}
+	if _, err := buildInventoryPlan(ctx, store.db, "/library", nil, "", nil); err == nil {
+		t.Fatal("legacy inventory report was accepted without last-page signatures")
+	}
+	if err := store.startRun(ctx, "/library", nil, "", "same-catalog"); err != nil {
+		t.Fatalf("start migrated inventory run: %v", err)
+	}
+	unchanged, err := store.isUnchanged(ctx, "Title/Chapter.cbz", 123, 456)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unchanged {
+		t.Fatal("legacy archive row was treated as current after adding last-page signatures")
 	}
 }
 

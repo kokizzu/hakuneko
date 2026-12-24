@@ -27,7 +27,8 @@ import (
 )
 
 const (
-	inventorySchemaVersion = 1
+	inventoryPlanVersion   = 1
+	inventorySchemaVersion = 2
 	maxInventoryImageBytes = 80 << 20
 	nearAdHashDistance     = 6
 )
@@ -89,6 +90,8 @@ type inventoryOccurrence struct {
 	Width              int    `json:"width,omitempty"`
 	Height             int    `json:"height,omitempty"`
 	Format             string `json:"format,omitempty"`
+	FirstPage          bool   `json:"firstPage,omitempty"`
+	LastPage           bool   `json:"lastPage,omitempty"`
 	ConfirmedAdSHA256  string `json:"confirmedAdSha256,omitempty"`
 	ConfirmedAdCopy    string `json:"confirmedAdCopy,omitempty"`
 	ConfirmedAdSummary string `json:"confirmedAdSummary,omitempty"`
@@ -119,6 +122,7 @@ type archiveOccurrence struct {
 	Height            int
 	Format            string
 	FirstPage         bool
+	LastPage          bool
 	ConfirmedAdSHA256 string
 }
 
@@ -534,6 +538,7 @@ CREATE TABLE IF NOT EXISTS image_occurrences (
   height INTEGER NOT NULL DEFAULT 0,
   format TEXT NOT NULL DEFAULT '',
   first_page INTEGER NOT NULL DEFAULT 0,
+  last_page INTEGER NOT NULL DEFAULT 0,
   confirmed_ad_sha256 TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (archive_path, entry_index),
   FOREIGN KEY (archive_path) REFERENCES archives(archive_path) ON DELETE CASCADE
@@ -547,11 +552,47 @@ CREATE TABLE IF NOT EXISTS present_archives (
 		_ = db.Close()
 		return nil, fmt.Errorf("create inventory schema: %w", err)
 	}
+	if err := ensureInventoryColumn(db, "last_page", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate inventory schema: %w", err)
+	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("protect inventory database: %w", err)
 	}
 	return &inventoryDB{db: db}, nil
+}
+
+func ensureInventoryColumn(db *sql.DB, name, definition string) error {
+	rows, err := db.Query(`PRAGMA table_info(image_occurrences)`)
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var columnName, columnType string
+		var defaultValue sql.NullString
+		if err := rows.Scan(&cid, &columnName, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		if columnName == name {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	_, err = db.Exec(`ALTER TABLE image_occurrences ADD COLUMN ` + name + ` ` + definition)
+	return err
 }
 
 func (s *inventoryDB) startRun(ctx context.Context, root string, excluded []string, includedPath, adFingerprint string) error {
@@ -567,6 +608,10 @@ func (s *inventoryDB) startRun(ctx context.Context, root string, excluded []stri
 	if err := s.db.QueryRowContext(ctx, `SELECT value FROM inventory_meta WHERE key='ad_fingerprint'`).Scan(&previousAdFingerprint); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	previousSchemaVersion := ""
+	if err := s.db.QueryRowContext(ctx, `SELECT value FROM inventory_meta WHERE key='schema_version'`).Scan(&previousSchemaVersion); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -579,7 +624,7 @@ func (s *inventoryDB) startRun(ctx context.Context, root string, excluded []stri
 		if _, err := tx.ExecContext(ctx, `DELETE FROM archives`); err != nil {
 			return err
 		}
-	} else if previousAdFingerprint != adFingerprint {
+	} else if previousAdFingerprint != adFingerprint || (previousSchemaVersion != "" && previousSchemaVersion != strconv.Itoa(inventorySchemaVersion)) {
 		if _, err := tx.ExecContext(ctx, `UPDATE archives SET status='stale'`); err != nil {
 			return err
 		}
@@ -644,10 +689,10 @@ func (s *inventoryDB) saveArchive(ctx context.Context, relative string, size, mt
 	}
 	for _, occurrence := range result.ImageMatches {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO image_occurrences(
-archive_path,entry_index,entry_name,entry_crc32,entry_size,sha256,perceptual_hash,width,height,format,first_page,confirmed_ad_sha256
-) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, relative, occurrence.EntryIndex, occurrence.EntryName, occurrence.EntryCRC32,
+archive_path,entry_index,entry_name,entry_crc32,entry_size,sha256,perceptual_hash,width,height,format,first_page,last_page,confirmed_ad_sha256
+) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, relative, occurrence.EntryIndex, occurrence.EntryName, occurrence.EntryCRC32,
 			occurrence.EntrySize, occurrence.SHA256, occurrence.PerceptualHash, occurrence.Width, occurrence.Height, occurrence.Format,
-			boolToInt(occurrence.FirstPage), occurrence.ConfirmedAdSHA256); err != nil {
+			boolToInt(occurrence.FirstPage), boolToInt(occurrence.LastPage), occurrence.ConfirmedAdSHA256); err != nil {
 			return err
 		}
 	}
@@ -678,20 +723,32 @@ func scanArchive(path string, bySize map[int64]map[string]model.AdImageSignature
 		return archiveScanResult{Status: "error", Error: err.Error()}
 	}
 	result := archiveScanResult{Status: "ok", ImageMatches: make([]archiveOccurrence, 0)}
-	firstPageFound := false
+	firstImageIndex, lastImageIndex := -1, -1
 	for index, entry := range archive.File {
-		isFirstPage := false
-		if !firstPageFound && domain.IsImageArchiveEntry(entry) {
-			isFirstPage = true
-			firstPageFound = true
+		if domain.IsImageArchiveEntry(entry) {
+			if firstImageIndex < 0 {
+				firstImageIndex = index
+			}
+			lastImageIndex = index
 		}
+	}
+	for index, entry := range archive.File {
+		isFirstPage := index == firstImageIndex
+		isLastPage := index == lastImageIndex
+		isReviewPage := isFirstPage || isLastPage
 		knownAtSize := bySize[int64(entry.UncompressedSize64)]
-		if !isFirstPage && len(knownAtSize) == 0 {
+		if !isReviewPage && len(knownAtSize) == 0 {
 			continue
 		}
 		if entry.UncompressedSize64 > maxInventoryImageBytes {
-			if isFirstPage {
-				result.Error = appendInventoryError(result.Error, fmt.Sprintf("first page %q exceeds %d MiB signature limit", entry.Name, maxInventoryImageBytes>>20))
+			if isReviewPage {
+				pageLabel := "last page"
+				if isFirstPage && isLastPage {
+					pageLabel = "only page"
+				} else if isFirstPage {
+					pageLabel = "first page"
+				}
+				result.Error = appendInventoryError(result.Error, fmt.Sprintf("%s %q exceeds %d MiB signature limit", pageLabel, entry.Name, maxInventoryImageBytes>>20))
 				result.Status = "error"
 			}
 			continue
@@ -707,15 +764,21 @@ func scanArchive(path string, bySize map[int64]map[string]model.AdImageSignature
 		ad, exactMatch := knownAtSize[sha]
 		occurrence := archiveOccurrence{
 			EntryIndex: index, EntryName: entry.Name, EntryCRC32: entry.CRC32,
-			EntrySize: int64(entry.UncompressedSize64), SHA256: sha, FirstPage: isFirstPage,
+			EntrySize: int64(entry.UncompressedSize64), SHA256: sha, FirstPage: isFirstPage, LastPage: isLastPage,
 		}
 		if exactMatch {
 			occurrence.ConfirmedAdSHA256 = ad.SHA256
 		}
-		if isFirstPage {
+		if isReviewPage {
 			signature, signatureErr := domain.ComputeImageSignature(data)
 			if signatureErr != nil {
-				result.Error = appendInventoryError(result.Error, fmt.Sprintf("first page %q signature: %v", entry.Name, signatureErr))
+				pageLabel := "last page"
+				if isFirstPage && isLastPage {
+					pageLabel = "only page"
+				} else if isFirstPage {
+					pageLabel = "first page"
+				}
+				result.Error = appendInventoryError(result.Error, fmt.Sprintf("%s %q signature: %v", pageLabel, entry.Name, signatureErr))
 				result.Status = "error"
 			} else {
 				occurrence.PerceptualHash = signature.PerceptualHash
@@ -724,7 +787,7 @@ func scanArchive(path string, bySize map[int64]map[string]model.AdImageSignature
 				occurrence.Format = signature.Format
 			}
 		}
-		if exactMatch || isFirstPage {
+		if exactMatch || isReviewPage {
 			result.ImageMatches = append(result.ImageMatches, occurrence)
 		}
 	}
@@ -759,10 +822,17 @@ func readArchiveEntry(entry *zip.File) ([]byte, error) {
 
 func buildInventoryPlan(ctx context.Context, db *sql.DB, root string, excluded []string, includedPath string, ads []model.AdImageSignature) (inventoryPlan, error) {
 	plan := inventoryPlan{
-		Version: inventorySchemaVersion, Root: root, IncludedPath: includedPath, GeneratedAt: time.Now().UTC(),
+		Version: inventoryPlanVersion, Root: root, IncludedPath: includedPath, GeneratedAt: time.Now().UTC(),
 		ExcludedTitles: excluded, ExactConfirmedMatches: []inventoryOccurrence{},
 		NearConfirmedCandidates: []inventoryOccurrence{}, RepeatedFirstPages: []repeatedFirstPageGroup{},
 		ArchiveErrors: []inventoryArchiveError{},
+	}
+	var savedSchemaVersion string
+	if err := db.QueryRowContext(ctx, `SELECT value FROM inventory_meta WHERE key='schema_version'`).Scan(&savedSchemaVersion); err != nil {
+		return plan, fmt.Errorf("inventory schema metadata is unavailable: %w", err)
+	}
+	if savedSchemaVersion != strconv.Itoa(inventorySchemaVersion) {
+		return plan, errors.New("inventory schema changed; rerun the inventory scan before generating a report")
 	}
 	var complete, savedRoot, savedExcluded string
 	if err := db.QueryRowContext(ctx, `SELECT value FROM inventory_meta WHERE key='complete'`).Scan(&complete); err != nil {
@@ -797,7 +867,7 @@ func buildInventoryPlan(ctx context.Context, db *sql.DB, root string, excluded [
 	plan.Summary.ArchivesIndexed = archivesTotal
 	plan.Summary.ArchivesWithErrors = archivesError
 
-	rows, err := db.QueryContext(ctx, `SELECT a.archive_path,a.byte_size,a.mtime_ns,i.entry_index,i.entry_name,i.entry_crc32,i.entry_size,i.sha256,i.perceptual_hash,i.width,i.height,i.format,i.confirmed_ad_sha256,i.first_page
+	rows, err := db.QueryContext(ctx, `SELECT a.archive_path,a.byte_size,a.mtime_ns,i.entry_index,i.entry_name,i.entry_crc32,i.entry_size,i.sha256,i.perceptual_hash,i.width,i.height,i.format,i.confirmed_ad_sha256,i.first_page,i.last_page
 FROM image_occurrences i JOIN archives a ON a.archive_path=i.archive_path WHERE a.status='ok' ORDER BY a.archive_path,i.entry_index`)
 	if err != nil {
 		return plan, err
@@ -805,27 +875,33 @@ FROM image_occurrences i JOIN archives a ON a.archive_path=i.archive_path WHERE 
 	defer rows.Close()
 	firstPagesBySHA := make(map[string][]inventoryOccurrence)
 	firstPagesByPerceptualHash := make(map[string][]inventoryOccurrence)
+	reviewPagesByPerceptualHash := make(map[string][]inventoryOccurrence)
 	for rows.Next() {
 		var occurrence inventoryOccurrence
 		var adSHA string
-		var firstPage int
+		var firstPage, lastPage int
 		if err := rows.Scan(&occurrence.ArchivePath, &occurrence.ArchiveSize, &occurrence.ArchiveModTimeNS,
 			&occurrence.EntryIndex, &occurrence.EntryName, &occurrence.EntryCRC32, &occurrence.EntrySize,
-			&occurrence.SHA256, &occurrence.PerceptualHash, &occurrence.Width, &occurrence.Height, &occurrence.Format, &adSHA, &firstPage); err != nil {
+			&occurrence.SHA256, &occurrence.PerceptualHash, &occurrence.Width, &occurrence.Height, &occurrence.Format, &adSHA, &firstPage, &lastPage); err != nil {
 			return plan, err
 		}
 		if titleExcluded(occurrence.ArchivePath, excluded) || !pathInInventoryScope(occurrence.ArchivePath, includedPath) {
 			continue
 		}
+		occurrence.FirstPage = firstPage != 0
+		occurrence.LastPage = lastPage != 0
 		if adSHA != "" {
 			occurrence.ConfirmedAdSHA256 = adSHA
 			plan.ExactConfirmedMatches = append(plan.ExactConfirmedMatches, occurrence)
 		}
-		if firstPage != 0 {
+		if occurrence.FirstPage {
 			firstPagesBySHA[occurrence.SHA256] = append(firstPagesBySHA[occurrence.SHA256], occurrence)
 			if occurrence.PerceptualHash != "" {
 				firstPagesByPerceptualHash[occurrence.PerceptualHash] = append(firstPagesByPerceptualHash[occurrence.PerceptualHash], occurrence)
 			}
+		}
+		if (occurrence.FirstPage || occurrence.LastPage) && occurrence.PerceptualHash != "" {
+			reviewPagesByPerceptualHash[occurrence.PerceptualHash] = append(reviewPagesByPerceptualHash[occurrence.PerceptualHash], occurrence)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -847,7 +923,7 @@ FROM image_occurrences i JOIN archives a ON a.archive_path=i.archive_path WHERE 
 		if err != nil {
 			continue
 		}
-		for _, occurrences := range firstPagesByPerceptualHash {
+		for _, occurrences := range reviewPagesByPerceptualHash {
 			for _, occurrence := range occurrences {
 				if occurrence.SHA256 == ad.SHA256 {
 					continue
