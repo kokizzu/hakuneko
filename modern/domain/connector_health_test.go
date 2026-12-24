@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"errors"
+	"image"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -78,10 +79,11 @@ func TestManualMangaChapterDownloadCreatesReadableCBZAndSkipsDuplicates(t *testi
 		t.Fatal(err)
 	}
 	pageHits := 0
+	page := encodePNG(t, image.NewRGBA(image.Rect(0, 0, 2, 2)))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		pageHits++
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte("fixture-page"))
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(page)
 	}))
 	defer server.Close()
 	connector := &connectorHealthFixture{failFor: map[string]error{}, pageURL: server.URL}

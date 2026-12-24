@@ -2,6 +2,7 @@ package domain
 
 import (
 	"archive/zip"
+	"image"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +15,7 @@ func TestCountCBZPagesCountsImageEntriesOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := zip.NewWriter(file)
+	validPage := encodePNG(t, image.NewRGBA(image.Rect(0, 0, 2, 2)))
 	for _, name := range []string{"001.jpg", "002.webp", "003.png", "notes.txt", "nested/", "nested/004.jpeg", "page-without-extension"} {
 		entry, err := archive.Create(name)
 		if err != nil {
@@ -22,9 +24,9 @@ func TestCountCBZPagesCountsImageEntriesOnly(t *testing.T) {
 		if name == "nested/" {
 			continue
 		}
-		data := []byte("page")
-		if name == "page-without-extension" {
-			data = []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10}
+		data := validPage
+		if name == "notes.txt" {
+			data = []byte("notes")
 		}
 		if _, err := entry.Write(data); err != nil {
 			t.Fatal(err)
@@ -43,6 +45,43 @@ func TestCountCBZPagesCountsImageEntriesOnly(t *testing.T) {
 	}
 	if got != 5 {
 		t.Fatalf("CountCBZPages() = %d; want 5 image pages including the extensionless JPEG", got)
+	}
+}
+
+func TestCountValidatedCBZPagesRejectsErrorBodiesNamedAsImages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "http-error-pages.cbz")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(file)
+	for name, contents := range map[string][]byte{
+		"001.jpg": encodePNG(t, image.NewRGBA(image.Rect(0, 0, 2, 2))),
+		"002.jpg": []byte(`{"code":"not_found","message":"File with such name does not exist.","status":404}`),
+		"003.jpg": nil,
+		"004.jpg": {0xff, 0xd8, 0xff, 0xd9},
+	} {
+		entry, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(contents); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := CountValidatedCBZPages(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != 0 {
+		t.Fatalf("CountValidatedCBZPages() = %d; want zero because the archive contains invalid image entries", got)
 	}
 }
 

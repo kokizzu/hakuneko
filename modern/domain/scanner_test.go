@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -533,6 +534,7 @@ func TestScannerSkipsChaptersCoveredByLinkedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	validPage := encodePNG(t, image.NewRGBA(image.Rect(0, 0, 2, 2)))
 	writeArchive := func(name string) string {
 		t.Helper()
 		path := filepath.Join(root, name+".cbz")
@@ -545,7 +547,7 @@ func TestScannerSkipsChaptersCoveredByLinkedSource(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := entry.Write([]byte{0xff, 0xd8, 0xff, 0xd9}); err != nil {
+		if _, err := entry.Write(validPage); err != nil {
 			t.Fatal(err)
 		}
 		if err := archive.Close(); err != nil {
@@ -616,6 +618,73 @@ func TestScannerSkipsChaptersCoveredByLinkedSource(t *testing.T) {
 		if state, exists := states[id]; !exists || state.State != "queued" {
 			t.Errorf("alternate chapter %s state = %+v, exists %v; want queued", id, state, exists)
 		}
+	}
+}
+
+func TestScannerQueuesAlternateWhenLinkedArchiveContainsHTTPErrorPages(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	primary := model.Bookmark{Connector: "kissmangain", MangaID: "kurogane-primary", Title: "Kurogane no Mahoutsukai"}
+	alternate := model.Bookmark{Connector: "mangatown", MangaID: "kurogane-alternate", Title: "Kurogane no mahoutsukai"}
+	if _, err := store.AddBookmarks(ctx, []model.Bookmark{primary, alternate}); err != nil {
+		t.Fatal(err)
+	}
+	archivePath := filepath.Join(root, "Chapter 17.cbz")
+	archiveFile, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := zip.NewWriter(archiveFile)
+	for _, name := range []string{"0001.jpg", "0002.jpg"} {
+		entry, err := archive.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(`{"code":"not_found","message":"File with such name does not exist.","status":404}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := archiveFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordDownloadedChapter(ctx, model.ExistingChapter{
+		Connector: primary.Connector, MangaID: primary.MangaID,
+		TitleKey: ChapterTitleKey("Chapter 17", "en"), Title: "Chapter 17",
+		Path: archivePath, PageCount: 2,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LinkCanonicalTitleSource(ctx, alternate.Connector, alternate.MangaID, primary.Connector, primary.MangaID); err != nil {
+		t.Fatal(err)
+	}
+	chapters := []Chapter{{ID: "mangatown-chapter-17", Title: "Chapter 17", Language: "en"}}
+	scanner := NewScanner(store, filepath.Join(root, "downloads"), false, ".cbz")
+	scanner.connectors = map[string]Connector{
+		alternate.Connector: fixtureConnector{chapters: &chapters},
+	}
+
+	queued, err := scanner.QueueMangaChapters(ctx, alternate, []string{"mangatown-chapter-17"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued != 1 {
+		t.Fatalf("QueueMangaChapters() queued %d chapters; want the alternate for the corrupt two-page archive", queued)
+	}
+	states, err := store.ListChapterQueueStates(ctx, alternate.Connector, alternate.MangaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, found := states["mangatown-chapter-17"]; !found || state.State != "queued" {
+		t.Fatalf("alternate chapter state = %+v, found=%v; want queued", state, found)
 	}
 }
 
@@ -719,11 +788,12 @@ func TestQueueMangaChaptersRecoversLegacyTitlePrefixedArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	archive := zip.NewWriter(archiveFile)
+	validPage := encodePNG(t, image.NewRGBA(image.Rect(0, 0, 2, 2)))
 	page, err := archive.Create("0001.jpg")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := page.Write([]byte{0xff, 0xd8, 0xff, 0xd9}); err != nil {
+	if _, err := page.Write(validPage); err != nil {
 		t.Fatal(err)
 	}
 	if err := archive.Close(); err != nil {
@@ -977,9 +1047,10 @@ func TestScannerDownloadsOnlyEnglishAndIndonesianAndSkipsAgain(t *testing.T) {
 	if _, _, err := store.ImportLegacy(ctx, "legacy.json", legacy); err != nil {
 		t.Fatal(err)
 	}
+	page := encodePNG(t, image.NewRGBA(image.Rect(0, 0, 2, 2)))
 	pageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/jpeg")
-		_, _ = w.Write([]byte("page-bytes"))
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(page)
 	}))
 	defer pageServer.Close()
 

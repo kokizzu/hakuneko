@@ -607,7 +607,7 @@ func existingChapterPageCount(path string) (int, error) {
 		}
 		return 0, err
 	}
-	pages, err := CountCBZPages(path)
+	pages, err := CountValidatedCBZPages(path)
 	if errors.Is(err, zip.ErrFormat) {
 		return 0, nil
 	}
