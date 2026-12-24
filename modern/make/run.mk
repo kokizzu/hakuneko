@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-list-tracked legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-source-report legacy-archive-transfer-tracked-copy-apply legacy-archive-transfer-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types repair-cbz-plan repair-cbz-apply seed-manga-ad-image review-manga-ad-variants seed-reviewed-manga-ad-variants manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-list-tracked legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-source-report legacy-archive-transfer-tracked-copy-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -218,6 +218,20 @@ seed-manga-ad-image:
 	test -n "$(MANGA_AD_DIRECTORY)"
 	test -n "$(MANGA_AD_SAMPLE)"
 	go run ./cmd/manga-ad-catalog --database "$(MANGA_AD_DATABASE)" --ads-dir "$(MANGA_AD_DIRECTORY)" --sample "$(MANGA_AD_SAMPLE)" --description "$(MANGA_AD_DESCRIPTION)" --source "$(MANGA_AD_SOURCE)" --evidence "$(MANGA_AD_EVIDENCE)"
+
+MANGA_AD_REVIEWED_VARIANTS_PLAN ?=
+MANGA_AD_SOURCE_ROOT ?=
+review-manga-ad-variants:
+	test -n "$(MANGA_AD_DIRECTORY)"
+	test -n "$(MANGA_AD_REVIEWED_VARIANTS_PLAN)"
+	test -n "$(MANGA_AD_SOURCE_ROOT)"
+	go run ./cmd/manga-ad-catalog --database "$(MANGA_AD_DATABASE)" --ads-dir "$(MANGA_AD_DIRECTORY)" --source-root "$(MANGA_AD_SOURCE_ROOT)" --reviewed-variants-plan "$(MANGA_AD_REVIEWED_VARIANTS_PLAN)" --review-only
+
+seed-reviewed-manga-ad-variants:
+	test -n "$(MANGA_AD_DIRECTORY)"
+	test -n "$(MANGA_AD_REVIEWED_VARIANTS_PLAN)"
+	test -n "$(MANGA_AD_SOURCE_ROOT)"
+	go run ./cmd/manga-ad-catalog --database "$(MANGA_AD_DATABASE)" --ads-dir "$(MANGA_AD_DIRECTORY)" --source-root "$(MANGA_AD_SOURCE_ROOT)" --reviewed-variants-plan "$(MANGA_AD_REVIEWED_VARIANTS_PLAN)"
 
 MANGA_AD_SOURCE_DIRECTORY ?=
 .PHONY: sync-manga-ad-catalog

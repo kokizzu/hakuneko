@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -25,16 +26,69 @@ const defaultAdEvidence = "provided example image inspected by the user and assi
 type restoreManifest = model.AdImageRestoreManifest
 type knownAdImage = model.AdImageRestoreKnown
 
+type reviewedAdFamilySummary struct {
+	UniqueHashes   int `json:"uniqueHashes"`
+	Confirmed      int `json:"confirmed"`
+	Uncertain      int `json:"uncertain"`
+	FalsePositives int `json:"falsePositives"`
+}
+
+type reviewedAdVariantsReview struct {
+	MangaBuddy reviewedAdFamilySummary `json:"MangaBuddy"`
+	KSGroup    reviewedAdFamilySummary `json:"KSGroup"`
+}
+
+type reviewedAdVariantCandidate struct {
+	Family           string `json:"family"`
+	Classification   string `json:"classification"`
+	SHA256           string `json:"sha256"`
+	ArchivePath      string `json:"archivePath"`
+	ArchiveSize      int64  `json:"archiveSize"`
+	ArchiveModTimeNS int64  `json:"archiveModTimeNs"`
+	EntryIndex       int    `json:"entryIndex"`
+	EntryName        string `json:"entryName"`
+	EntryCRC32       uint32 `json:"entryCrc32"`
+	EntrySize        int64  `json:"entrySize"`
+	Width            int    `json:"width"`
+	Height           int    `json:"height"`
+	Format           string `json:"format"`
+	PerceptualHash   string `json:"perceptualHash"`
+}
+
+type reviewedAdVariantsPlan struct {
+	Version    int                          `json:"version"`
+	ReviewedAt string                       `json:"reviewedAt"`
+	SourceRoot string                       `json:"sourceRoot"`
+	Review     reviewedAdVariantsReview     `json:"review"`
+	Candidates []reviewedAdVariantCandidate `json:"candidates"`
+}
+
 func main() {
 	database := flag.String("database", "", "HakuNeko SQLite database")
 	adsDir := flag.String("ads-dir", "", "directory for ad image copies and restore-manifest.json")
 	sample := flag.String("sample", "", "user-provided ad image to register as confirmed")
+	reviewedPlan := flag.String("reviewed-variants-plan", "", "hash-bound, visually reviewed ad variant plan to seed")
+	reviewOnly := flag.Bool("review-only", false, "validate a reviewed ad variant plan without changing the catalog")
+	sourceRoot := flag.String("source-root", "", "Manga root containing archive entries referenced by the reviewed plan")
 	syncFrom := flag.String("sync-from", "", "copy the hash-verified confirmed-ad catalog from another _ads directory")
 	verifyCopies := flag.Bool("verify-copies", false, "read-only verify every image copy referenced by this _ads manifest")
 	description := flag.String("description", defaultAdDescription, "why the image is classified as an advertisement")
 	source := flag.String("source", "", "where the sample image was found (defaults to the sample filename)")
 	evidence := flag.String("evidence", defaultAdEvidence, "review evidence supporting the classification")
 	flag.Parse()
+	if strings.TrimSpace(*reviewedPlan) != "" {
+		count, err := seedReviewedVariants(context.Background(), *database, *adsDir, *sourceRoot, *reviewedPlan, !*reviewOnly)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if *reviewOnly {
+			fmt.Printf("Validated %d reviewed exact ad variants from %s; no catalog changed\n", count, *reviewedPlan)
+		} else {
+			fmt.Printf("Registered %d reviewed exact ad variants from %s into %s\n", count, *reviewedPlan, *adsDir)
+		}
+		return
+	}
 	if *verifyCopies {
 		summary, err := verifyAdCopies(*adsDir)
 		if err != nil {
@@ -282,26 +336,47 @@ func seedImageWithMetadata(ctx context.Context, databasePath, adsDir, samplePath
 	if err != nil {
 		return fmt.Errorf("read sample image: %w", err)
 	}
+	signature, err := seedImageContentsWithMetadata(ctx, databasePath, adsDir, contents, description, source, evidence)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Registered confirmed ad image %s (%dx%d %s); preserved copy %s and updated %s\n", signature.SHA256, signature.Width, signature.Height, signature.Format, filepath.Join(adsDir, signature.CopyPath), filepath.Join(adsDir, "restore-manifest.json"))
+	return nil
+}
+
+func seedImageContentsWithMetadata(ctx context.Context, databasePath, adsDir string, contents []byte, description, source, evidence string) (model.AdImageSignature, error) {
+	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(adsDir) == "" {
+		return model.AdImageSignature{}, errors.New("--database and --ads-dir are required")
+	}
+	if len(contents) == 0 || len(contents) > 80<<20 {
+		return model.AdImageSignature{}, errors.New("sample image bytes must be non-empty and no larger than 80 MiB")
+	}
+	if strings.TrimSpace(description) == "" || strings.TrimSpace(evidence) == "" {
+		return model.AdImageSignature{}, errors.New("--description and --evidence must be non-empty")
+	}
+	if strings.TrimSpace(source) == "" {
+		source = "sample image bytes"
+	}
 	signature, err := domain.ComputeImageSignature(contents)
 	if err != nil {
-		return fmt.Errorf("signature sample image: %w", err)
+		return model.AdImageSignature{}, fmt.Errorf("signature sample image: %w", err)
 	}
 	extension, err := imageFileExtension(signature.Format)
 	if err != nil {
-		return err
+		return model.AdImageSignature{}, err
 	}
 	if err := ensureAdsDirectory(adsDir); err != nil {
-		return err
+		return model.AdImageSignature{}, err
 	}
 	manifestPath := filepath.Join(adsDir, "restore-manifest.json")
 	manifest, err := readRestoreManifest(manifestPath)
 	if err != nil {
-		return err
+		return model.AdImageSignature{}, err
 	}
 	copyName := "sha256-" + signature.SHA256 + extension
 	copyPath := filepath.Join(adsDir, copyName)
 	if err := ensureImageCopy(copyPath, contents, signature.SHA256); err != nil {
-		return err
+		return model.AdImageSignature{}, err
 	}
 	signature.Classification = "confirmed-ad"
 	signature.Description = strings.TrimSpace(description)
@@ -310,14 +385,14 @@ func seedImageWithMetadata(ctx context.Context, databasePath, adsDir, samplePath
 
 	store, err := model.Open(databasePath)
 	if err != nil {
-		return fmt.Errorf("open ad image database: %w", err)
+		return model.AdImageSignature{}, fmt.Errorf("open ad image database: %w", err)
 	}
 	if err := store.SaveAdImageSignature(ctx, signature); err != nil {
 		_ = store.Close()
-		return err
+		return model.AdImageSignature{}, err
 	}
 	if err := store.Close(); err != nil {
-		return fmt.Errorf("close ad image database: %w", err)
+		return model.AdImageSignature{}, fmt.Errorf("close ad image database: %w", err)
 	}
 
 	now := time.Now().UTC()
@@ -343,11 +418,204 @@ func seedImageWithMetadata(ctx context.Context, databasePath, adsDir, samplePath
 	}
 	manifest.UpdatedAt = now
 	if err := writeRestoreManifest(manifestPath, manifest); err != nil {
-		return err
+		return model.AdImageSignature{}, err
+	}
+	return signature, nil
+}
+
+func seedReviewedVariants(ctx context.Context, databasePath, adsDir, sourceRoot, planPath string, apply bool) (int, error) {
+	if strings.TrimSpace(databasePath) == "" || strings.TrimSpace(adsDir) == "" || strings.TrimSpace(sourceRoot) == "" || strings.TrimSpace(planPath) == "" {
+		return 0, errors.New("database, ad directory, source root, and reviewed variants plan are required")
+	}
+	root, err := canonicalSourceRoot(sourceRoot)
+	if err != nil {
+		return 0, fmt.Errorf("resolve reviewed archive root: %w", err)
+	}
+	planBytes, err := os.ReadFile(planPath)
+	if err != nil {
+		return 0, fmt.Errorf("read reviewed ad variants plan: %w", err)
+	}
+	var plan reviewedAdVariantsPlan
+	if err := json.Unmarshal(planBytes, &plan); err != nil {
+		return 0, fmt.Errorf("decode reviewed ad variants plan: %w", err)
+	}
+	if plan.Version != 1 || strings.TrimSpace(plan.ReviewedAt) == "" || len(plan.Candidates) == 0 {
+		return 0, errors.New("reviewed ad variants plan has an unsupported version or is incomplete")
+	}
+	plannedRoot, err := canonicalSourceRoot(plan.SourceRoot)
+	if err != nil || plannedRoot != root {
+		return 0, errors.New("reviewed ad variants plan source root does not match the requested Manga root")
 	}
 
-	fmt.Printf("Registered confirmed ad image %s (%dx%d %s); preserved copy %s and updated %s\n", signature.SHA256, signature.Width, signature.Height, signature.Format, copyPath, manifestPath)
+	type verifiedCandidate struct {
+		candidate reviewedAdVariantCandidate
+		contents  []byte
+	}
+	verified := make([]verifiedCandidate, 0, len(plan.Candidates))
+	seenHashes := make(map[string]struct{}, len(plan.Candidates))
+	familyCounts := map[string]int{"MangaBuddy": 0, "KS Group": 0}
+	for index, candidate := range plan.Candidates {
+		if candidate.Classification != "confirmed-ad" {
+			return 0, fmt.Errorf("candidate %d is not classified as a confirmed ad", index+1)
+		}
+		if _, ok := familyCounts[candidate.Family]; !ok {
+			return 0, fmt.Errorf("candidate %d has unsupported ad family %q", index+1, candidate.Family)
+		}
+		if len(candidate.SHA256) != sha256.Size*2 {
+			return 0, fmt.Errorf("candidate %d has an invalid image SHA-256", index+1)
+		}
+		if _, err := hex.DecodeString(candidate.SHA256); err != nil {
+			return 0, fmt.Errorf("candidate %d has an invalid image SHA-256", index+1)
+		}
+		candidate.SHA256 = strings.ToLower(candidate.SHA256)
+		if _, duplicate := seenHashes[candidate.SHA256]; duplicate {
+			return 0, fmt.Errorf("reviewed plan repeats image hash %s", candidate.SHA256)
+		}
+		seenHashes[candidate.SHA256] = struct{}{}
+
+		archivePath, err := resolveReviewedArchivePath(root, candidate.ArchivePath)
+		if err != nil {
+			return 0, fmt.Errorf("candidate %d archive path: %w", index+1, err)
+		}
+		info, err := os.Stat(archivePath)
+		if err != nil {
+			return 0, fmt.Errorf("inspect candidate %d archive: %w", index+1, err)
+		}
+		if !info.Mode().IsRegular() || info.Size() != candidate.ArchiveSize || info.ModTime().UnixNano() != candidate.ArchiveModTimeNS {
+			return 0, fmt.Errorf("candidate %d archive changed since visual review: %s", index+1, archivePath)
+		}
+		archive, err := zip.OpenReader(archivePath)
+		if err != nil {
+			return 0, fmt.Errorf("open candidate %d archive: %w", index+1, err)
+		}
+		if candidate.EntryIndex < 0 || candidate.EntryIndex >= len(archive.File) {
+			_ = archive.Close()
+			return 0, fmt.Errorf("candidate %d entry index is outside the archive", index+1)
+		}
+		entry := archive.File[candidate.EntryIndex]
+		if entry.Name != candidate.EntryName || entry.CRC32 != candidate.EntryCRC32 || entry.UncompressedSize64 != uint64(candidate.EntrySize) {
+			_ = archive.Close()
+			return 0, fmt.Errorf("candidate %d entry metadata changed since visual review", index+1)
+		}
+		contents, err := readReviewedArchiveEntry(entry)
+		closeErr := archive.Close()
+		if err != nil {
+			return 0, fmt.Errorf("read candidate %d entry: %w", index+1, err)
+		}
+		if closeErr != nil {
+			return 0, fmt.Errorf("close candidate %d archive: %w", index+1, closeErr)
+		}
+		if imageSHA256(contents) != candidate.SHA256 {
+			return 0, fmt.Errorf("candidate %d entry bytes do not match the visually reviewed image hash", index+1)
+		}
+		signature, err := domain.ComputeImageSignature(contents)
+		if err != nil {
+			return 0, fmt.Errorf("verify candidate %d image signature: %w", index+1, err)
+		}
+		if (candidate.Width > 0 && signature.Width != candidate.Width) || (candidate.Height > 0 && signature.Height != candidate.Height) || (candidate.Format != "" && signature.Format != candidate.Format) || (candidate.PerceptualHash != "" && signature.PerceptualHash != candidate.PerceptualHash) {
+			return 0, fmt.Errorf("candidate %d image signature changed since visual review", index+1)
+		}
+		verified = append(verified, verifiedCandidate{candidate: candidate, contents: contents})
+		familyCounts[candidate.Family]++
+	}
+	if err := validateReviewedFamilySummary("MangaBuddy", plan.Review.MangaBuddy, familyCounts["MangaBuddy"]); err != nil {
+		return 0, err
+	}
+	if err := validateReviewedFamilySummary("KS Group", plan.Review.KSGroup, familyCounts["KS Group"]); err != nil {
+		return 0, err
+	}
+	if !apply {
+		return len(verified), nil
+	}
+
+	planAbsolute, err := filepath.Abs(planPath)
+	if err != nil {
+		return 0, err
+	}
+	seeded := 0
+	for _, item := range verified {
+		description := "MangaBuddy reader-site promotion banner, visually confirmed as advertisement."
+		if item.candidate.Family == "KS Group" {
+			description = "KS Group community and donation promotion page, visually confirmed as advertisement."
+		}
+		evidence := fmt.Sprintf("All %d unique %s near-signature images in the reviewed plan were inspected; %d were confirmed, with %d uncertain and %d false positives. Reviewed at %s.", familyCounts[item.candidate.Family], item.candidate.Family, familyCounts[item.candidate.Family], 0, 0, plan.ReviewedAt)
+		source := filepath.ToSlash(filepath.Join(root, filepath.FromSlash(item.candidate.ArchivePath))) + "!" + item.candidate.EntryName
+		if _, err := seedImageContentsWithMetadata(ctx, databasePath, adsDir, item.contents, description, source, evidence+" Plan: "+planAbsolute); err != nil {
+			return seeded, fmt.Errorf("register reviewed ad variant %d/%d: %w", seeded+1, len(verified), err)
+		}
+		seeded++
+	}
+	return seeded, nil
+}
+
+func validateReviewedFamilySummary(family string, summary reviewedAdFamilySummary, candidates int) error {
+	if summary.UniqueHashes != candidates || summary.Confirmed != candidates || summary.Uncertain != 0 || summary.FalsePositives != 0 {
+		return fmt.Errorf("review summary for %s does not match its exact confirmed candidates", family)
+	}
 	return nil
+}
+
+func canonicalSourceRoot(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("path is empty")
+	}
+	absolute, err := filepath.Abs(filepath.Clean(path))
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errors.New("path is not a directory")
+	}
+	return resolved, nil
+}
+
+func resolveReviewedArchivePath(root, relative string) (string, error) {
+	if strings.TrimSpace(relative) == "" || filepath.IsAbs(relative) || strings.Contains(relative, "\\") {
+		return "", errors.New("archive path must be a clean relative path")
+	}
+	cleaned := filepath.Clean(filepath.FromSlash(relative))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) || filepath.ToSlash(cleaned) != relative {
+		return "", errors.New("archive path must stay inside the reviewed Manga root")
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, cleaned))
+	if err != nil {
+		return "", err
+	}
+	withinRoot, err := filepath.Rel(root, resolved)
+	if err != nil || withinRoot == ".." || strings.HasPrefix(withinRoot, ".."+string(filepath.Separator)) || filepath.IsAbs(withinRoot) {
+		return "", errors.New("archive path resolves outside the reviewed Manga root")
+	}
+	return resolved, nil
+}
+
+func readReviewedArchiveEntry(entry *zip.File) ([]byte, error) {
+	if entry.UncompressedSize64 == 0 || entry.UncompressedSize64 > 80<<20 {
+		return nil, errors.New("reviewed archive entry must be non-empty and no larger than 80 MiB")
+	}
+	reader, err := entry.Open()
+	if err != nil {
+		return nil, err
+	}
+	contents, readErr := io.ReadAll(io.LimitReader(reader, 80<<20+1))
+	closeErr := reader.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	if uint64(len(contents)) != entry.UncompressedSize64 {
+		return nil, errors.New("reviewed archive entry size differs from its ZIP header")
+	}
+	return contents, nil
 }
 
 func imageFileExtension(format string) (string, error) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -135,6 +136,176 @@ func TestSeedImagePersistsSpecificAdvertisementEvidence(t *testing.T) {
 	}
 	if len(manifest.KnownAds) != 1 || manifest.KnownAds[0].Source != "KomikIndoID Chapter 4" || manifest.KnownAds[0].Evidence != "Visually verified as a gambling banner in repeated first pages" {
 		t.Fatalf("restore manifest evidence = %+v", manifest.KnownAds)
+	}
+}
+
+func TestSeedReviewedVariantsVerifiesAndRegistersHashBoundArchiveEntries(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	adsDir := filepath.Join(root, "Manga", "_ads")
+	sourceRoot := filepath.Join(root, "Manga")
+	archiveRelative := "MangaBuddy/Title/Chapter 1.cbz"
+	archivePath := filepath.Join(sourceRoot, archiveRelative)
+	contents := seedFixturePNG(t, filepath.Join(root, "ad.png"))
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archiveFile, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(archiveFile)
+	entryWriter, err := writer.Create("001.png")
+	if err != nil {
+		_ = archiveFile.Close()
+		t.Fatal(err)
+	}
+	if _, err := entryWriter.Write(contents); err != nil {
+		_ = archiveFile.Close()
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		_ = archiveFile.Close()
+		t.Fatal(err)
+	}
+	if err := archiveFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archiveInfo, err := os.Stat(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveEntry := archive.File[0]
+	candidate := reviewedAdVariantCandidate{
+		Family: "MangaBuddy", Classification: "confirmed-ad", SHA256: imageSHA256(contents),
+		ArchivePath: archiveRelative, ArchiveSize: archiveInfo.Size(), ArchiveModTimeNS: archiveInfo.ModTime().UnixNano(),
+		EntryIndex: 0, EntryName: archiveEntry.Name, EntryCRC32: archiveEntry.CRC32, EntrySize: int64(archiveEntry.UncompressedSize64),
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	plan := reviewedAdVariantsPlan{
+		Version: 1, ReviewedAt: "2026-12-24T15:00:00+08:00", SourceRoot: sourceRoot,
+		Review: reviewedAdVariantsReview{
+			MangaBuddy: reviewedAdFamilySummary{UniqueHashes: 1, Confirmed: 1},
+		},
+		Candidates: []reviewedAdVariantCandidate{candidate},
+	}
+	planPath := filepath.Join(root, "reviewed-plan.json")
+	planBytes, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(planPath, planBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	validated, err := seedReviewedVariants(context.Background(), databasePath, adsDir, sourceRoot, planPath, false)
+	if err != nil {
+		t.Fatalf("seedReviewedVariants() dry run error = %v", err)
+	}
+	if validated != 1 {
+		t.Fatalf("validated candidates = %d; want 1", validated)
+	}
+	if _, err := os.Stat(adsDir); !os.IsNotExist(err) {
+		t.Fatalf("dry run changed the ad catalog directory: %v", err)
+	}
+	seeded, err := seedReviewedVariants(context.Background(), databasePath, adsDir, sourceRoot, planPath, true)
+	if err != nil {
+		t.Fatalf("seedReviewedVariants() error = %v", err)
+	}
+	if seeded != 1 {
+		t.Fatalf("seeded candidates = %d; want 1", seeded)
+	}
+	store, err := model.Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ads, err := store.ListAdImageSignatures(context.Background(), "confirmed-ad")
+	if err != nil || len(ads) != 1 || ads[0].SHA256 != candidate.SHA256 {
+		_ = store.Close()
+		t.Fatalf("confirmed ad signatures = %+v, err=%v; want the verified archive image", ads, err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	copyBytes, err := os.ReadFile(filepath.Join(adsDir, ads[0].CopyPath))
+	if err != nil || !bytes.Equal(copyBytes, contents) {
+		t.Fatalf("preserved image copy matches archive entry = %t, err=%v", bytes.Equal(copyBytes, contents), err)
+	}
+}
+
+func TestSeedReviewedVariantsValidatesEveryCandidateBeforeCatalogWrites(t *testing.T) {
+	root := t.TempDir()
+	databasePath := filepath.Join(root, "library.sqlite")
+	adsDir := filepath.Join(root, "Manga", "_ads")
+	sourceRoot := filepath.Join(root, "Manga")
+	archiveRelative := "MangaBuddy/Title/Chapter 1.cbz"
+	archivePath := filepath.Join(sourceRoot, archiveRelative)
+	contents := seedFixturePNG(t, filepath.Join(root, "ad.png"))
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	archiveFile, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(archiveFile)
+	entryWriter, err := writer.Create("001.png")
+	if err != nil {
+		_ = archiveFile.Close()
+		t.Fatal(err)
+	}
+	if _, err := entryWriter.Write(contents); err != nil {
+		_ = archiveFile.Close()
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		_ = archiveFile.Close()
+		t.Fatal(err)
+	}
+	if err := archiveFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archiveInfo, err := os.Stat(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archiveEntry := archive.File[0]
+	candidate := reviewedAdVariantCandidate{
+		Family: "MangaBuddy", Classification: "confirmed-ad", SHA256: "0000000000000000000000000000000000000000000000000000000000000000",
+		ArchivePath: archiveRelative, ArchiveSize: archiveInfo.Size(), ArchiveModTimeNS: archiveInfo.ModTime().UnixNano(),
+		EntryIndex: 0, EntryName: archiveEntry.Name, EntryCRC32: archiveEntry.CRC32, EntrySize: int64(archiveEntry.UncompressedSize64),
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	plan := reviewedAdVariantsPlan{
+		Version: 1, ReviewedAt: "2026-12-24T15:00:00+08:00", SourceRoot: sourceRoot,
+		Review:     reviewedAdVariantsReview{MangaBuddy: reviewedAdFamilySummary{UniqueHashes: 1, Confirmed: 1}},
+		Candidates: []reviewedAdVariantCandidate{candidate},
+	}
+	planPath := filepath.Join(root, "reviewed-plan.json")
+	planBytes, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(planPath, planBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := seedReviewedVariants(context.Background(), databasePath, adsDir, sourceRoot, planPath, true); err == nil {
+		t.Fatal("seedReviewedVariants() accepted a candidate whose exact bytes do not match its reviewed hash")
+	}
+	if _, err := os.Stat(adsDir); !os.IsNotExist(err) {
+		t.Fatalf("ad catalog directory exists after failed prevalidation: %v", err)
 	}
 }
 
