@@ -13,6 +13,7 @@
   const libraryHref = bookmarkViewHref(window.localStorage, window.sessionStorage);
   let bookmark = null;
   let chapters = [];
+  let queueFailureChapters = [];
   let coverView = readCoverView(window.localStorage, 'chapters');
   let chapterCounts = { total: 0, downloaded: 0, available: 0, pages: 0, pagesReady: false };
   let sourceError = '';
@@ -110,6 +111,17 @@
       if (!response.ok) return;
       const result = await response.json();
       const states = result.items || {};
+      queueFailureChapters = Object.entries(states)
+        .filter(([, state]) => state?.state === 'error')
+        .map(([id, state]) => ({
+          id,
+          title: state.title || '',
+          language: state.language || '',
+          downloaded: false,
+          downloadable: true,
+          queueState: state.state,
+          queueError: state.error || '',
+        }));
       chapters = chapters.map((chapter) => ({
         ...chapter,
         queueState: states[chapter.id]?.state || '',
@@ -360,6 +372,10 @@
   }
 
   $: languages = [...new Set(chapters.map((chapter) => chapter.language).filter(Boolean))].sort();
+  $: failedChapters = sortChapters([
+    ...chapters.filter((chapter) => chapter.queueState === 'error'),
+    ...queueFailureChapters.filter((failed) => failed.title && !chapters.some((chapter) => chapter.id === failed.id)),
+  ], sortOrder);
   $: filteredChapters = chapters.filter((chapter) => chapterMatches(chapter, chapterSearch, regexSearch, languageFilter));
   $: displayChapters = sortChapters(filteredChapters, sortOrder);
   $: firstChapter = sortChapters(chapters, 'ascending')[0] || null;
@@ -413,6 +429,25 @@
   {#if readStateError}<div class="alert error" role="alert">Chapter read state could not be saved: {readStateError}</div>{/if}
   {#if sourceRefreshing}<p class="smallMuted" role="status">Refreshing the live chapter list; saved chapters are shown meanwhile.</p>{/if}
   {#if sourceError}<div class="alert info">Live chapter list unavailable: {sourceError}. {cacheUsed ? 'Showing the last chapter list saved in SQLite; downloads are disabled until the source responds.' : 'Showing downloaded chapters from SQLite.'}</div>{/if}
+
+  {#if failedChapters.length}
+    <section class="card failedChapterCard" aria-labelledby="failedChapterHeading">
+      <h2 id="failedChapterHeading">Failed chapters</h2>
+      <div class="tableWrap">
+        <table class="failedChapterTable">
+          <thead><tr><th scope="col">Chapter</th><th scope="col">Read</th></tr></thead>
+          <tbody>
+            {#each failedChapters as chapter (chapter.id || chapter.titleKey)}
+              <tr>
+                <td>{chapter.title}</td>
+                <td><a class="quietButton actionLink" href={chapterReaderURL(chapter)}>Read</a></td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {/if}
 
   <section class="card mangaChapterCard">
     {#if loading}

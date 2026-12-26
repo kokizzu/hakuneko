@@ -472,6 +472,7 @@ try {
         window.__legacyApiTest = new URL(location.href).searchParams.has('legacyApiTest');
         window.__catalogMultiTest = new URL(location.href).searchParams.has('catalogMultiTest');
         window.__chapterCacheFirstTest = new URL(location.href).searchParams.has('chapterCacheFirstTest');
+        window.__failedChapterTest = new URL(location.href).searchParams.has('failedChapterTest');
         if (new URL(location.href).searchParams.has('catalogLegacySelectionTest')) {
           localStorage.removeItem('hakuneko:catalog-sources:v2');
           localStorage.setItem('hakuneko:catalog-sources:v1', '["mangadex"]');
@@ -584,7 +585,8 @@ try {
             }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/manga/queue-status')) {
-            const items = Object.fromEntries(queueItems.map((item) => [item.chapterId, { state: item.state, error: item.error || '' }]));
+            const visibleQueueItems = queueItems.filter((item) => window.__failedChapterTest || item.state !== 'error');
+            const items = Object.fromEntries(visibleQueueItems.map((item) => [item.chapterId, { state: item.state, error: item.error || '', title: item.title, language: item.language }]));
             return new Response(JSON.stringify({ items }), { status: 200, headers: { 'Content-Type': 'application/json' } });
           }
           if (requestURL.includes('/api/manga/chapters')) {
@@ -1067,6 +1069,16 @@ try {
       assert.match(manga, /Filter chapters/, 'manga list can filter chapter titles');
        assert.match(manga, /Read first chapter · Chapter 1/, 'title page offers the first chapter');
        assert.match(manga, /Continue reading · Chapter 1/, 'continue falls back to the first chapter before reading progress exists');
+      await browserSession.command('Page.navigate', { url: `${url}/manga.html?connector=fixture&mangaId=alpha&failedChapterTest=1` });
+      await waitForBody(browserSession, (body) => body.includes('Failed chapters') && /Chapter 4[\s\S]*Read/.test(body), 'Failed chapter table');
+      const failedChapterRows = await browserSession.evaluate(`Array.from(document.querySelectorAll('.failedChapterTable tbody tr')).map((row) => ({
+        cells: Array.from(row.cells).map((cell) => cell.innerText.trim()),
+        href: row.querySelector('a')?.getAttribute('href') || '',
+        text: row.innerText,
+      }))`);
+      assert.deepEqual(failedChapterRows.map(({ cells }) => cells), [['Chapter 4', 'Read']], 'the separate failed table shows only the chapter name and read action');
+      assert.match(failedChapterRows[0].href, /reader\.html\?connector=fixture&mangaId=alpha&chapterId=chapter-4&page=1/, 'failed chapter Read links directly to its reader route');
+      assert.doesNotMatch(failedChapterRows[0].text, /404|error|retry|connector/i, 'the failed table does not add error or connector details');
       assert.equal(await browserSession.evaluate('document.querySelectorAll(".mangaChapterTable thead th").length'), 4, 'manga chapter table shows connector, chapter, language, and action columns');
       assert.match(await browserSession.evaluate('document.querySelector(".chapterTitleLink")?.getAttribute("href") || ""'), /reader\.html/, 'downloaded chapter title opens the reader');
       const chapterCoverActions = await browserSession.evaluate(`(() => Array.from(document.querySelectorAll('.mangaChapterTable tbody tr')).map((row) => {

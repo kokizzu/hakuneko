@@ -133,8 +133,10 @@ type ChapterQueueFailureGroup struct {
 }
 
 type ChapterQueueState struct {
-	State string `json:"state"`
-	Error string `json:"error,omitempty"`
+	State    string `json:"state"`
+	Error    string `json:"error,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Language string `json:"language,omitempty"`
 }
 
 type DownloadedChapterFile struct {
@@ -1423,18 +1425,18 @@ ORDER BY count(*) DESC,connector,error`)
 }
 
 func (s *Store) ListChapterQueueStates(ctx context.Context, connector, mangaID string) (map[string]ChapterQueueState, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT chapter_id,state,error FROM chapters WHERE connector=? AND manga_id=? AND state IN ('queued','downloading','error','skipped')`, connector, mangaID)
+	rows, err := s.db.QueryContext(ctx, `SELECT chapter_id,state,error,title,language FROM chapters WHERE connector=? AND manga_id=? AND state IN ('queued','downloading','error','skipped')`, connector, mangaID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	result := make(map[string]ChapterQueueState)
 	for rows.Next() {
-		var chapterID, state, failure string
-		if err := rows.Scan(&chapterID, &state, &failure); err != nil {
+		var chapterID, state, failure, title, language string
+		if err := rows.Scan(&chapterID, &state, &failure, &title, &language); err != nil {
 			return nil, err
 		}
-		result[chapterID] = ChapterQueueState{State: state, Error: failure}
+		result[chapterID] = ChapterQueueState{State: state, Error: failure, Title: title, Language: language}
 	}
 	return result, rows.Err()
 }

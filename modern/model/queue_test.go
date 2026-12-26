@@ -96,6 +96,28 @@ func TestPersistentChapterQueueRoundRobinSearchAndRecovery(t *testing.T) {
 	}
 }
 
+func TestListChapterQueueStatesIncludesChapterMetadata(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.AddBookmarks(ctx, []Bookmark{{Connector: "fixture", MangaID: "alpha", Title: "Manga Alpha"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveChapter(ctx, "fixture", "alpha", "chapter-4", "Chapter 4", "en", "error", "", "HTTP 404"); err != nil {
+		t.Fatal(err)
+	}
+	states, err := store.ListChapterQueueStates(ctx, "fixture", "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := states["chapter-4"]; got.State != "error" || got.Title != "Chapter 4" || got.Language != "en" || got.Error != "HTTP 404" {
+		t.Fatalf("failed chapter state = %+v; want title and language retained", got)
+	}
+}
+
 func TestClaimQueuedChapterRoundRobinSkipsActiveSources(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(filepath.Join(t.TempDir(), "library.sqlite"))
