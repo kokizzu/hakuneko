@@ -202,8 +202,13 @@ case "$mode" in
 	status)
 		systemctl --user --no-pager status "$unit"
 		;;
+	journal)
+		journal_since=${HAKUNEKO_JOURNAL_SINCE:-1 hour ago}
+		journal_lines=${HAKUNEKO_JOURNAL_LINES:-100}
+		journalctl --user --unit "$unit" --since "$journal_since" --no-pager --output short-iso-precise --lines "$journal_lines"
+		;;
 	*)
-		printf 'Usage: %s {check|plan|stage|activate|install|verify|status}\n' "$0" >&2
+		printf 'Usage: %s {check|plan|stage|activate|install|verify|status|journal}\n' "$0" >&2
 		exit 2
 		;;
 esac

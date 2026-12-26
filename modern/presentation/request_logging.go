@@ -86,6 +86,9 @@ func pollRequestSummaryMiddleware(output io.Writer) fiber.Handler {
 }
 
 func (s *pollRequestSummary) record(path string, status int, duration time.Duration, now time.Time) {
+	// Fiber may back c.Path() with its reusable request buffer. This map outlives
+	// the request, so keep an owned string as the map key.
+	path = strings.Clone(path)
 	s.mu.Lock()
 	var recap string
 	if now.Sub(s.startedAt) >= s.interval {

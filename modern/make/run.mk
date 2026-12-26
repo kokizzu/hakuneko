@@ -12,7 +12,7 @@ web-restart: build
 web-check: build
 	HAKUNEKO_AUTO_SCAN=false HAKUNEKO_ADDR=127.0.0.1:41877 sh ./scripts/run-web.sh
 
-.PHONY: user-service-plan user-service-check user-service-stage user-service-install user-service-install-backend user-service-verify user-service-status
+.PHONY: user-service-plan user-service-check user-service-stage user-service-install user-service-install-backend user-service-verify user-service-status user-service-journal
 TITLE_STORAGE_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
 TITLE_STORAGE_DOWNLOAD_ROOT ?=
 TITLE_STORAGE_MANIFEST ?= $(HOME)/.local/state/codex/hakuneko-title-storage/title-storage-migration.sqlite
@@ -41,6 +41,9 @@ user-service-verify:
 
 user-service-status:
 	sh ./scripts/user-service.sh status
+
+user-service-journal:
+	sh ./scripts/user-service.sh journal
 
 .PHONY: title-storage-plan title-storage-report title-storage-list title-storage-apply title-storage-verify title-storage-rollback title-storage-verify-rollback
 title-storage-plan:

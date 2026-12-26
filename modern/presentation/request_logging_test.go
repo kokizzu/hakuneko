@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+	"unsafe"
 
 	"github.com/gofiber/fiber/v2"
 )
@@ -37,6 +39,23 @@ func TestRequestLoggingMiddlewareUsesIndexerStyleFieldsWithoutQuery(t *testing.T
 	}
 	if strings.Count(line, " | ") < 5 {
 		t.Errorf("request log %q does not have the expected time/status/latency/IP/method/path fields", line)
+	}
+}
+
+func TestPollRequestSummaryClonesPathBeforeStoring(t *testing.T) {
+	var output bytes.Buffer
+	now := time.Date(2026, 12, 26, 16, 40, 0, 0, time.Local)
+	summary := newPollRequestSummary(&output, time.Second)
+	summary.startedAt = now
+
+	pathBytes := []byte("/api/status")
+	path := unsafe.String(&pathBytes[0], len(pathBytes))
+	summary.record(path, fiber.StatusOK, 10*time.Millisecond, now)
+	copy(pathBytes, "/api/nope12")
+
+	summary.record("/api/queue", fiber.StatusOK, 20*time.Millisecond, now.Add(time.Second))
+	if got := output.String(); !strings.Contains(got, "/api/status requests=1") {
+		t.Fatalf("summary after request path storage reuse = %q, want original stable path", got)
 	}
 }
 
