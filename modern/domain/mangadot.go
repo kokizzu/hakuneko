@@ -102,6 +102,7 @@ func mangaDotAPIChapters(ctx context.Context, client *http.Client, mangaURI *url
 		chapters = append(chapters, Chapter{
 			ID:       chapterURI.String(),
 			Title:    title,
+			Number:   mangaDotChapterNumberText(record.ChapterNumber),
 			Language: "en",
 		})
 	}

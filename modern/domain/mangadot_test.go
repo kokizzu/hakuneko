@@ -89,6 +89,7 @@ func TestMangaDotListsCompleteEnglishChapterAPI(t *testing.T) {
 				{"id":18,"chapter_number":18,"chapter_title":"Chapter 18","language":"en","page_count":22},
 				{"id":19,"chapter_number":19,"chapter_title":"Chapter 19","language":"en","page_count":16},
 				{"id":21,"chapter_number":18,"chapter_title":"Chapter 18","language":"en","page_count":22},
+				{"id":22,"chapter_number":4,"chapter_title":"7","language":"en","page_count":36},
 				{"id":20,"chapter_number":20,"chapter_title":"Chapter 20","language":"ja","page_count":18}
 			]`)
 		default:
@@ -104,8 +105,9 @@ func TestMangaDotListsCompleteEnglishChapterAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []Chapter{
-		{ID: server.URL + "/chapter/18?source=user", Title: "Chapter 18", Language: "en", MangaTitle: "Complete MangaDot Fixture", MangaTags: []string{"Action"}},
-		{ID: server.URL + "/chapter/19?source=user", Title: "Chapter 19", Language: "en", MangaTitle: "Complete MangaDot Fixture", MangaTags: []string{"Action"}},
+		{ID: server.URL + "/chapter/18?source=user", Title: "Chapter 18", Number: "18", Language: "en", MangaTitle: "Complete MangaDot Fixture", MangaTags: []string{"Action"}},
+		{ID: server.URL + "/chapter/19?source=user", Title: "Chapter 19", Number: "19", Language: "en", MangaTitle: "Complete MangaDot Fixture", MangaTags: []string{"Action"}},
+		{ID: server.URL + "/chapter/22?source=user", Title: "7", Number: "4", Language: "en", MangaTitle: "Complete MangaDot Fixture", MangaTags: []string{"Action"}},
 	}
 	if !reflect.DeepEqual(chapters, want) {
 		t.Fatalf("chapters = %+v, want complete English API list %+v", chapters, want)

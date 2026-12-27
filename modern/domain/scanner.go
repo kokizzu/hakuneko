@@ -379,7 +379,7 @@ func (s *Scanner) cacheChapterList(ctx context.Context, bookmark model.Bookmark,
 		if chapter.ID == "" || strings.TrimSpace(chapter.Title) == "" {
 			continue
 		}
-		entries = append(entries, model.CachedChapter{ID: chapter.ID, Title: chapter.Title, Language: scannerChapterLanguage(bookmark, chapter)})
+		entries = append(entries, model.CachedChapter{ID: chapter.ID, Title: chapter.Title, Number: chapter.Number, Language: scannerChapterLanguage(bookmark, chapter)})
 	}
 	if len(entries) == 0 {
 		return nil

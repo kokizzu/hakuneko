@@ -670,7 +670,7 @@ func dedupeMangaChapterResponses(chapters []mangaChapterResponse) []mangaChapter
 // "Episode N" labels across scans. Treat those labels as aliases only when
 // the exact source and language match. Keep the downloaded title key on the
 // response because reader routes resolve local archives by that key.
-func downloadedMangaChapterForTitle(connector, title, language string, localByKey map[string]model.DownloadedChapter) (model.DownloadedChapter, bool) {
+func downloadedMangaChapterForTitle(connector, title, chapterNumber, language string, localByKey map[string]model.DownloadedChapter) (model.DownloadedChapter, bool) {
 	key := domain.ChapterTitleKey(title, language)
 	if downloaded, found := localByKey[key]; found {
 		return downloaded, true
@@ -678,12 +678,28 @@ func downloadedMangaChapterForTitle(connector, title, language string, localByKe
 	if !strings.EqualFold(strings.TrimSpace(connector), "mangadot") {
 		return model.DownloadedChapter{}, false
 	}
+	if chapterNumber = strings.TrimSpace(chapterNumber); chapterNumber != "" {
+		for _, alias := range []string{"Chapter " + chapterNumber, "Episode " + chapterNumber} {
+			if downloaded, found := localByKey[domain.ChapterTitleKey(alias, language)]; found {
+				return downloaded, true
+			}
+		}
+	}
 	alias, ok := mangaDotChapterEpisodeAlias(title)
 	if !ok {
 		return model.DownloadedChapter{}, false
 	}
 	downloaded, found := localByKey[domain.ChapterTitleKey(alias, language)]
 	return downloaded, found
+}
+
+func mangaDotBareChapterTitle(title string) bool {
+	parts := strings.Fields(domain.NormalizeChapterTitle(title))
+	if len(parts) != 1 {
+		return false
+	}
+	_, err := strconv.ParseFloat(parts[0], 64)
+	return err == nil
 }
 
 func mangaDotChapterEpisodeAlias(title string) (string, bool) {
@@ -821,8 +837,11 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			if titleKey == "" {
 				continue
 			}
-			downloadedChapter, isDownloaded := downloadedMangaChapterForTitle(connector, title, chapter.Language, localByKey)
+			downloadedChapter, isDownloaded := downloadedMangaChapterForTitle(connector, title, chapter.Number, chapter.Language, localByKey)
 			if isDownloaded {
+				if strings.EqualFold(connector, "mangadot") && chapter.Number != "" && mangaDotBareChapterTitle(title) {
+					title = downloadedChapter.Title
+				}
 				titleKey = downloadedChapter.TitleKey
 				seen[titleKey] = true
 			}
@@ -846,8 +865,11 @@ func (s *Server) getMangaChapters(c *fiber.Ctx) error {
 			if titleKey == "" {
 				continue
 			}
-			downloadedChapter, isDownloaded := downloadedMangaChapterForTitle(connector, title, language, localByKey)
+			downloadedChapter, isDownloaded := downloadedMangaChapterForTitle(connector, title, chapter.Number, language, localByKey)
 			if isDownloaded {
+				if strings.EqualFold(connector, "mangadot") && chapter.Number != "" && mangaDotBareChapterTitle(title) {
+					title = downloadedChapter.Title
+				}
 				titleKey = downloadedChapter.TitleKey
 				seen[titleKey] = true
 			}

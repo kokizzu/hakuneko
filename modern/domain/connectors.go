@@ -24,6 +24,7 @@ import (
 type Chapter struct {
 	ID         string   `json:"-"`
 	Title      string   `json:"-"`
+	Number     string   `json:"-"`
 	Language   string   `json:"-"`
 	MangaTitle string   `json:"-"`
 	MangaTags  []string `json:"-"`

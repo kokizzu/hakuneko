@@ -505,6 +505,7 @@ CREATE TABLE IF NOT EXISTS chapter_cache (
   manga_id TEXT NOT NULL,
   chapter_id TEXT NOT NULL,
   title TEXT NOT NULL,
+  chapter_number TEXT NOT NULL DEFAULT '',
   language TEXT NOT NULL DEFAULT '',
   checked_at INTEGER NOT NULL,
   PRIMARY KEY (connector, manga_id, chapter_id, language),
@@ -561,6 +562,9 @@ END;`); err != nil {
 	}
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE bookmarks ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("add bookmark tags: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE chapter_cache ADD COLUMN chapter_number TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+		return fmt.Errorf("add cached chapter number: %w", err)
 	}
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE downloaded_chapters ADD COLUMN page_count INTEGER NOT NULL DEFAULT 0`); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 		return fmt.Errorf("add downloaded chapter page count: %w", err)
@@ -1671,6 +1675,7 @@ func (s *Store) UpdateDownloadedChapterArchiveStats(ctx context.Context, updates
 type CachedChapter struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
+	Number   string `json:"number,omitempty"`
 	Language string `json:"language"`
 }
 
@@ -1686,7 +1691,7 @@ func (s *Store) ReplaceChapterCache(ctx context.Context, connector, mangaID stri
 	if _, err := tx.ExecContext(ctx, `DELETE FROM chapter_cache WHERE connector=? AND manga_id=?`, connector, mangaID); err != nil {
 		return err
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO chapter_cache(connector,manga_id,chapter_id,title,language,checked_at) VALUES(?,?,?,?,?,?)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO chapter_cache(connector,manga_id,chapter_id,title,chapter_number,language,checked_at) VALUES(?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -1696,7 +1701,7 @@ func (s *Store) ReplaceChapterCache(ctx context.Context, connector, mangaID stri
 		if chapter.ID == "" || strings.TrimSpace(chapter.Title) == "" {
 			continue
 		}
-		if _, err := stmt.ExecContext(ctx, connector, mangaID, chapter.ID, chapter.Title, chapter.Language, checkedAt); err != nil {
+		if _, err := stmt.ExecContext(ctx, connector, mangaID, chapter.ID, chapter.Title, chapter.Number, chapter.Language, checkedAt); err != nil {
 			return err
 		}
 	}
@@ -1707,7 +1712,7 @@ func (s *Store) ReplaceChapterCache(ctx context.Context, connector, mangaID stri
 }
 
 func (s *Store) ListCachedChapters(ctx context.Context, connector, mangaID string) ([]CachedChapter, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT chapter_id,title,language FROM chapter_cache WHERE connector=? AND manga_id=? ORDER BY title COLLATE NOCASE,language,chapter_id`, connector, mangaID)
+	rows, err := s.db.QueryContext(ctx, `SELECT chapter_id,title,chapter_number,language FROM chapter_cache WHERE connector=? AND manga_id=? ORDER BY title COLLATE NOCASE,language,chapter_id`, connector, mangaID)
 	if err != nil {
 		return nil, err
 	}
@@ -1715,7 +1720,7 @@ func (s *Store) ListCachedChapters(ctx context.Context, connector, mangaID strin
 	chapters := make([]CachedChapter, 0)
 	for rows.Next() {
 		var chapter CachedChapter
-		if err := rows.Scan(&chapter.ID, &chapter.Title, &chapter.Language); err != nil {
+		if err := rows.Scan(&chapter.ID, &chapter.Title, &chapter.Number, &chapter.Language); err != nil {
 			return nil, err
 		}
 		chapters = append(chapters, chapter)
