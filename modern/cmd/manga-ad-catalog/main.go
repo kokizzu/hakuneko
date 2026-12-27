@@ -95,6 +95,11 @@ type reviewedAdVariantsRevalidationReport struct {
 	Results         []reviewedAdVariantRevalidationResult `json:"results"`
 }
 
+type verifiedReviewedAdVariant struct {
+	candidate reviewedAdVariantCandidate
+	contents  []byte
+}
+
 func main() {
 	database := flag.String("database", "", "HakuNeko SQLite database")
 	adsDir := flag.String("ads-dir", "", "directory for ad image copies and restore-manifest.json")
@@ -491,11 +496,7 @@ func seedReviewedVariants(ctx context.Context, databasePath, adsDir, sourceRoot,
 		return 0, errors.New("reviewed ad variants plan source root does not match the requested Manga root")
 	}
 
-	type verifiedCandidate struct {
-		candidate reviewedAdVariantCandidate
-		contents  []byte
-	}
-	verified := make([]verifiedCandidate, 0, len(plan.Candidates))
+	verified := make([]verifiedReviewedAdVariant, 0, len(plan.Candidates))
 	seenHashes := make(map[string]struct{}, len(plan.Candidates))
 	familyCounts := map[string]int{"MangaBuddy": 0, "KS Group": 0}
 	var preservedManifest restoreManifest
@@ -576,7 +577,7 @@ func seedReviewedVariants(ctx context.Context, databasePath, adsDir, sourceRoot,
 		if (candidate.Width > 0 && signature.Width != candidate.Width) || (candidate.Height > 0 && signature.Height != candidate.Height) || (candidate.Format != "" && signature.Format != candidate.Format) || (candidate.PerceptualHash != "" && signature.PerceptualHash != candidate.PerceptualHash) {
 			return 0, fmt.Errorf("candidate %d image signature changed since visual review", index+1)
 		}
-		verified = append(verified, verifiedCandidate{candidate: candidate, contents: contents})
+		verified = append(verified, verifiedReviewedAdVariant{candidate: candidate, contents: contents})
 		familyCounts[candidate.Family]++
 	}
 	if err := validateReviewedFamilySummary("MangaBuddy", plan.Review.MangaBuddy, familyCounts["MangaBuddy"]); err != nil {
@@ -588,28 +589,105 @@ func seedReviewedVariants(ctx context.Context, databasePath, adsDir, sourceRoot,
 	if !apply {
 		return len(verified), nil
 	}
-
-	planAbsolute, err := filepath.Abs(planPath)
-	if err != nil {
+	if err := seedVerifiedReviewedVariants(ctx, databasePath, adsDir, root, planPath, plan, verified, familyCounts); err != nil {
 		return 0, err
 	}
-	seeded := 0
+	return len(verified), nil
+}
+
+func seedVerifiedReviewedVariants(ctx context.Context, databasePath, adsDir, root, planPath string, plan reviewedAdVariantsPlan, verified []verifiedReviewedAdVariant, familyCounts map[string]int) error {
+	planAbsolute, err := filepath.Abs(planPath)
+	if err != nil {
+		return err
+	}
+	if err := ensureAdsDirectory(adsDir); err != nil {
+		return err
+	}
+	manifestPath := filepath.Join(adsDir, "restore-manifest.json")
+	manifest, err := readRestoreManifest(manifestPath)
+	if err != nil {
+		return fmt.Errorf("read ad restore manifest before reviewed seed: %w", err)
+	}
+	type preparedReviewedVariant struct {
+		signature model.AdImageSignature
+		known     knownAdImage
+	}
+	prepared := make([]preparedReviewedVariant, 0, len(verified))
+	now := time.Now().UTC()
 	for _, item := range verified {
+		signature, err := domain.ComputeImageSignature(item.contents)
+		if err != nil {
+			return fmt.Errorf("sign reviewed ad variant %s: %w", item.candidate.SHA256, err)
+		}
+		if signature.SHA256 != item.candidate.SHA256 {
+			return fmt.Errorf("reviewed ad variant %s changed before seeding", item.candidate.SHA256)
+		}
+		extension, err := imageFileExtension(signature.Format)
+		if err != nil {
+			return err
+		}
+		copyName := "sha256-" + signature.SHA256 + extension
+		if err := ensureImageCopy(filepath.Join(adsDir, copyName), item.contents, signature.SHA256); err != nil {
+			return fmt.Errorf("preserve reviewed ad variant %s: %w", signature.SHA256, err)
+		}
 		description := "MangaBuddy reader-site promotion banner, visually confirmed as advertisement."
 		if item.candidate.Family == "KS Group" {
 			description = "KS Group community and donation promotion page, visually confirmed as advertisement."
 		}
-		evidence := fmt.Sprintf("All %d unique %s near-signature images in the reviewed plan were inspected; %d were confirmed, with %d uncertain and %d false positives. Reviewed at %s.", familyCounts[item.candidate.Family], item.candidate.Family, familyCounts[item.candidate.Family], 0, 0, plan.ReviewedAt)
+		evidence := fmt.Sprintf("All %d unique %s near-signature images in the reviewed plan were inspected; %d were confirmed, with %d uncertain and %d false positives. Reviewed at %s. Plan: %s", familyCounts[item.candidate.Family], item.candidate.Family, familyCounts[item.candidate.Family], 0, 0, plan.ReviewedAt, planAbsolute)
 		source := filepath.ToSlash(filepath.Join(root, filepath.FromSlash(item.candidate.ArchivePath))) + "!" + item.candidate.EntryName
 		if item.candidate.PreservedCopyPath != "" {
 			source = filepath.ToSlash(filepath.Join(adsDir, item.candidate.PreservedCopyPath)) + " (preserved from removed reviewed variant)"
 		}
-		if _, err := seedImageContentsWithMetadata(ctx, databasePath, adsDir, item.contents, description, source, evidence+" Plan: "+planAbsolute); err != nil {
-			return seeded, fmt.Errorf("register reviewed ad variant %d/%d: %w", seeded+1, len(verified), err)
+		signature.Classification = "confirmed-ad"
+		signature.Description = description
+		signature.Source = source
+		signature.CopyPath = copyName
+		known := knownAdImage{
+			SHA256: signature.SHA256, ByteSize: signature.ByteSize,
+			PerceptualAlgo: signature.PerceptualAlgo, PerceptualHash: signature.PerceptualHash,
+			Width: signature.Width, Height: signature.Height, Format: signature.Format,
+			Classification: signature.Classification, Description: signature.Description,
+			Source: signature.Source, Evidence: evidence, CopyPath: copyName, RecordedAt: now,
 		}
-		seeded++
+		prepared = append(prepared, preparedReviewedVariant{signature: signature, known: known})
 	}
-	return seeded, nil
+
+	store, err := model.Open(databasePath)
+	if err != nil {
+		return fmt.Errorf("open ad signature database: %w", err)
+	}
+	for _, item := range prepared {
+		if err := store.SaveAdImageSignature(ctx, item.signature); err != nil {
+			_ = store.Close()
+			return fmt.Errorf("save reviewed ad signature %s: %w", item.signature.SHA256, err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		return fmt.Errorf("close ad signature database: %w", err)
+	}
+
+	knownIndexes := make(map[string][]int, len(manifest.KnownAds))
+	for index, known := range manifest.KnownAds {
+		knownIndexes[strings.ToLower(known.SHA256)] = append(knownIndexes[strings.ToLower(known.SHA256)], index)
+	}
+	for _, item := range prepared {
+		indexes := knownIndexes[item.known.SHA256]
+		if len(indexes) == 0 {
+			manifest.KnownAds = append(manifest.KnownAds, item.known)
+			knownIndexes[item.known.SHA256] = []int{len(manifest.KnownAds) - 1}
+			continue
+		}
+		for _, index := range indexes {
+			item.known.RecordedAt = manifest.KnownAds[index].RecordedAt
+			manifest.KnownAds[index] = item.known
+		}
+	}
+	manifest.UpdatedAt = now
+	if err := writeRestoreManifest(manifestPath, manifest); err != nil {
+		return fmt.Errorf("write reviewed ad restore manifest: %w", err)
+	}
+	return nil
 }
 
 func rebuildReviewedVariantsPlan(sourceRoot, adsDir, inputPath, outputPath, reportPath string, checkedAt time.Time) (reviewedAdVariantsRevalidationReport, error) {
