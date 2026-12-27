@@ -1,4 +1,4 @@
-.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types check-cbz-integrity repair-cbz-plan repair-cbz-apply seed-manga-ad-image review-manga-ad-variants seed-reviewed-manga-ad-variants manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-list-tracked legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-tracked-source-report legacy-archive-transfer-tracked-copy-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
+.PHONY: web web-restart web-check inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types check-cbz-integrity repair-cbz-plan repair-cbz-apply seed-manga-ad-image review-manga-ad-variants seed-reviewed-manga-ad-variants manga-ad-inventory-scan manga-ad-inventory-report legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-list-tracked legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-applied-copy-report legacy-archive-transfer-tracked-source-report legacy-archive-transfer-tracked-copy-apply normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback canonical-chapter-duplicate-audit canonical-chapter-duplicate-cleanup-plan canonical-chapter-duplicate-cleanup-apply canonical-chapter-duplicate-cleanup-verify
 
 HAKUNEKO_AUTO_SCAN ?= true
 HAKUNEKO_QUEUE_WORKER ?= true
@@ -135,6 +135,12 @@ legacy-archive-transfer-tracked-copy-report:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_REPORT)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --compare-tracked-copies --tracked-copy-report "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_REPORT)"
+
+LEGACY_ARCHIVE_TRANSFER_APPLIED_REPORT ?= $(HOME)/.local/state/codex/hakuneko-title-storage/legacy-archive-transfer-plan-20261222-v2.applied-transfers.json
+legacy-archive-transfer-applied-copy-report:
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
+	test -n "$(LEGACY_ARCHIVE_TRANSFER_APPLIED_REPORT)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --compare-applied-transfers --tracked-copy-report "$(LEGACY_ARCHIVE_TRANSFER_APPLIED_REPORT)"
 
 LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE ?=
 LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE_REPORT ?= $(HOME)/.local/state/codex/hakuneko-title-storage/legacy-archive-tracked-source-comparison-20261223.json

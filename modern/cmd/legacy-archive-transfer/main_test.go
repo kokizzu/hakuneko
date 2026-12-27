@@ -293,12 +293,65 @@ func TestApplyReviewedConflictKeepsSourceWhenDatabaseTargetChangesAfterReview(t 
 
 func TestCompareTrackedPageCopiesRequiresExactOrderedPageBytes(t *testing.T) {
 	fixture := newTrackedCopyFixture(t, true)
-	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, "")
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, "", trackedCopyScopeAlreadyTracked)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Compared != 1 || report.SamePageSequence != 0 || report.SafeDuplicateCopy != 0 || len(report.Items) != 1 || report.Items[0].SafeDuplicateCopy {
 		t.Fatalf("tracked-copy report = %+v; want one preserved source with different page bytes", report)
+	}
+}
+
+func TestCompareAppliedTransferCopiesSelectsOnlyCompletedCanonicalTransfers(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	planDB, err := sql.Open("sqlite", fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planDB.Exec(`UPDATE transfer_items SET apply_status='applied',apply_error='' WHERE source_path=?`, fixture.sourcePath); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	if _, err := planDB.Exec(`INSERT INTO transfer_items(source_path,target_path,connector,manga_id,chapter_id,title,title_key,chapter_title,language,status,reason,size_bytes,modified_ns,page_count,apply_status) VALUES(?, '', 'fixture', 'series-1', 'chapter-1-copy', 'Series', ?, 'Chapter 1 copy', 'en', 'already-tracked', 'chapter is already recorded as downloaded',0,0,0,'pending')`, fixture.sourcePath+".tracked", fixture.titleKey); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	if err := planDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, "", trackedCopyScopeAppliedTransfers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Scope != trackedCopyScopeAppliedTransfers || report.Compared != 1 || report.SamePageSequence != 1 || report.SafeDuplicateCopy != 1 || len(report.Items) != 1 || report.Items[0].SourcePath != fixture.sourcePath {
+		t.Fatalf("applied-transfer comparison = %+v; want only the completed canonical transfer with matching ordered pages", report)
+	}
+}
+
+func TestApplyReviewedTrackedDuplicatesRejectsAppliedTransferReport(t *testing.T) {
+	fixture := newBlockedConflictFixture(t)
+	planDB, err := sql.Open("sqlite", fixture.planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := planDB.Exec(`UPDATE transfer_items SET apply_status='applied',apply_error='' WHERE source_path=?`, fixture.sourcePath); err != nil {
+		_ = planDB.Close()
+		t.Fatal(err)
+	}
+	if err := planDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, "", trackedCopyScopeAppliedTransfers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reportPath := writeTrackedCopyReport(t, fixture.base, report)
+	if _, err := applyReviewedTrackedDuplicates(context.Background(), fixture.planPath, reportPath); err == nil {
+		t.Fatal("applied-transfer comparison was accepted by the tracked-copy deletion path")
+	}
+	if _, err := os.Stat(fixture.sourcePath); err != nil {
+		t.Fatalf("applied-transfer source was changed by rejected cleanup: %v", err)
 	}
 }
 
@@ -341,7 +394,7 @@ func TestListTrackedCopyCandidatesAndCompareOneExactSource(t *testing.T) {
 		t.Fatalf("negative tracked-copy offset error = %v; want a clear validation error", err)
 	}
 
-	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, fixture.sourcePath)
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, fixture.sourcePath, trackedCopyScopeAlreadyTracked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +402,7 @@ func TestListTrackedCopyCandidatesAndCompareOneExactSource(t *testing.T) {
 		t.Fatalf("source-scoped tracked-copy comparison = %+v; want only the exact requested source and matching ordered pages", report)
 	}
 	missingSource := filepath.Join(fixture.base, "legacy", "Missing", "chapter.cbz")
-	if _, err := compareTrackedPageCopies(context.Background(), fixture.planPath, missingSource); err == nil || !strings.Contains(err.Error(), "no pending tracked archive matches") {
+	if _, err := compareTrackedPageCopies(context.Background(), fixture.planPath, missingSource, trackedCopyScopeAlreadyTracked); err == nil || !strings.Contains(err.Error(), "no pending tracked archive matches") {
 		t.Fatalf("missing exact-source comparison error = %v; want missing pending-source error", err)
 	}
 }
@@ -398,7 +451,7 @@ func TestCompareDuplicateTargetGroupsUsesOrderedImagePageBytes(t *testing.T) {
 
 func TestApplyReviewedTrackedDuplicateRemovesExactCopyAndPreservesReadingProgress(t *testing.T) {
 	fixture := newTrackedCopyFixture(t, false)
-	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, "")
+	report, err := compareTrackedPageCopies(context.Background(), fixture.planPath, "", trackedCopyScopeAlreadyTracked)
 	if err != nil {
 		t.Fatal(err)
 	}

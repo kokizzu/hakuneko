@@ -86,6 +86,7 @@ func main() {
 	conflictReport := flag.String("conflict-report", "", "saved exact conflict comparison report for reviewed duplicate cleanup")
 	duplicateTargetReport := flag.String("duplicate-target-report", "", "new report path for exact duplicate-target page comparisons")
 	compareTracked := flag.Bool("compare-tracked-copies", false, "read-only compare legacy archives already tracked by the library")
+	compareAppliedTransfers := flag.Bool("compare-applied-transfers", false, "read-only compare completed canonical transfers to their retained legacy archives")
 	trackedSourcePath := flag.String("tracked-source-path", "", "compare only this exact pending tracked legacy archive path")
 	applyTracked := flag.Bool("apply-reviewed-tracked-duplicates", false, "remove exact duplicate copies from a reviewed tracked-copy report")
 	trackedCopyReport := flag.String("tracked-copy-report", "", "saved tracked-copy comparison report")
@@ -187,8 +188,16 @@ func main() {
 		}
 		return
 	}
-	if *compareTracked {
-		result, err := compareTrackedPageCopies(context.Background(), *plan, *trackedSourcePath)
+	if *compareTracked || *compareAppliedTransfers {
+		if *compareTracked && *compareAppliedTransfers {
+			fmt.Fprintln(os.Stderr, "tracked-copy comparison scopes are mutually exclusive")
+			os.Exit(2)
+		}
+		scope := trackedCopyScopeAlreadyTracked
+		if *compareAppliedTransfers {
+			scope = trackedCopyScopeAppliedTransfers
+		}
+		result, err := compareTrackedPageCopies(context.Background(), *plan, *trackedSourcePath, scope)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -657,6 +666,7 @@ type duplicateTargetPagePair struct {
 type trackedCopyReport struct {
 	Plan              string            `json:"plan"`
 	Database          string            `json:"database"`
+	Scope             trackedCopyScope  `json:"scope"`
 	Compared          int               `json:"compared"`
 	SamePageSequence  int               `json:"samePageSequence"`
 	SafeDuplicateCopy int               `json:"safeDuplicateCopy"`
@@ -684,6 +694,13 @@ type trackedCopyItem struct {
 	SafeDuplicateCopy        bool   `json:"safeDuplicateCopy"`
 	Reason                   string `json:"reason"`
 }
+
+type trackedCopyScope string
+
+const (
+	trackedCopyScopeAlreadyTracked   trackedCopyScope = "already-tracked"
+	trackedCopyScopeAppliedTransfers trackedCopyScope = "applied-transfers"
+)
 
 type trackedCopyApplyOutcome struct {
 	SourcePath string `json:"sourcePath"`
@@ -1254,9 +1271,12 @@ func writeDuplicateTargetComparisonReport(path string, report duplicateTargetCom
 	return nil
 }
 
-func compareTrackedPageCopies(ctx context.Context, planPath, exactSourcePath string) (trackedCopyReport, error) {
+func compareTrackedPageCopies(ctx context.Context, planPath, exactSourcePath string, scope trackedCopyScope) (trackedCopyReport, error) {
 	if strings.TrimSpace(planPath) == "" {
 		return trackedCopyReport{}, errors.New("transfer plan path is required")
+	}
+	if scope != trackedCopyScopeAlreadyTracked && scope != trackedCopyScopeAppliedTransfers {
+		return trackedCopyReport{}, fmt.Errorf("unsupported tracked-copy comparison scope %q", scope)
 	}
 	planPath, err := filepath.Abs(planPath)
 	if err != nil {
@@ -1280,7 +1300,7 @@ func compareTrackedPageCopies(ctx context.Context, planPath, exactSourcePath str
 	if version != 5 {
 		return trackedCopyReport{}, fmt.Errorf("transfer plan schema version is %d; tracked-copy comparison requires version 5", version)
 	}
-	report := trackedCopyReport{Plan: planPath}
+	report := trackedCopyReport{Plan: planPath, Scope: scope}
 	var sourceRoot, targetRoot string
 	if err := planDB.QueryRowContext(ctx, `SELECT database_path,source_root,target_root FROM plan_meta WHERE id=1`).Scan(&report.Database, &sourceRoot, &targetRoot); err != nil {
 		return trackedCopyReport{}, fmt.Errorf("read transfer plan roots: %w", err)
@@ -1297,6 +1317,9 @@ func compareTrackedPageCopies(ctx context.Context, planPath, exactSourcePath str
 	}
 	defer library.Close()
 	query := `SELECT source_path,connector,manga_id,chapter_id,title,title_key FROM transfer_items WHERE status='already-tracked' AND apply_status='pending'`
+	if scope == trackedCopyScopeAppliedTransfers {
+		query = `SELECT source_path,connector,manga_id,chapter_id,title,title_key FROM transfer_items WHERE status='ready' AND apply_status='applied'`
+	}
 	args := make([]any, 0, 1)
 	if exactSourcePath != "" {
 		query += ` AND source_path=?`
@@ -1305,13 +1328,13 @@ func compareTrackedPageCopies(ctx context.Context, planPath, exactSourcePath str
 	query += ` ORDER BY source_path`
 	rows, err := planDB.QueryContext(ctx, query, args...)
 	if err != nil {
-		return report, fmt.Errorf("read already-tracked legacy archives: %w", err)
+		return report, fmt.Errorf("read selected legacy archives: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var item trackedCopyItem
 		if err := rows.Scan(&item.SourcePath, &item.Connector, &item.MangaID, &item.ChapterID, &item.Title, &item.TitleKey); err != nil {
-			return report, fmt.Errorf("scan already-tracked legacy archive: %w", err)
+			return report, fmt.Errorf("scan selected legacy archive: %w", err)
 		}
 		report.Compared++
 		if !pathWithinRoot(item.SourcePath, sourceRoot) {
@@ -1370,9 +1393,12 @@ func compareTrackedPageCopies(ctx context.Context, planPath, exactSourcePath str
 		report.Items = append(report.Items, item)
 	}
 	if err := rows.Err(); err != nil {
-		return report, fmt.Errorf("read already-tracked legacy archives: %w", err)
+		return report, fmt.Errorf("read selected legacy archives: %w", err)
 	}
 	if exactSourcePath != "" && report.Compared == 0 {
+		if scope == trackedCopyScopeAppliedTransfers {
+			return trackedCopyReport{}, errors.New("no applied transfer matches the exact source path")
+		}
 		return trackedCopyReport{}, errors.New("no pending tracked archive matches the exact source path")
 	}
 	return report, nil
@@ -1450,7 +1476,7 @@ func applyReviewedTrackedDuplicates(ctx context.Context, planPath, reportPath st
 	if err := json.Unmarshal(data, &reviewed); err != nil {
 		return trackedCopyApplySummary{}, fmt.Errorf("decode tracked-copy report: %w", err)
 	}
-	if filepath.Clean(reviewed.Plan) != planPath || reviewed.Compared != len(reviewed.Items) {
+	if filepath.Clean(reviewed.Plan) != planPath || (reviewed.Scope != "" && reviewed.Scope != trackedCopyScopeAlreadyTracked) || reviewed.Compared != len(reviewed.Items) {
 		return trackedCopyApplySummary{}, errors.New("tracked-copy report does not match this complete transfer plan")
 	}
 	var sameCount, safeCount int
