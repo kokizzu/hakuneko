@@ -27,10 +27,11 @@ type restoreManifest = model.AdImageRestoreManifest
 type knownAdImage = model.AdImageRestoreKnown
 
 type reviewedAdFamilySummary struct {
-	UniqueHashes   int `json:"uniqueHashes"`
-	Confirmed      int `json:"confirmed"`
-	Uncertain      int `json:"uncertain"`
-	FalsePositives int `json:"falsePositives"`
+	UniqueHashes   int    `json:"uniqueHashes"`
+	Confirmed      int    `json:"confirmed"`
+	Uncertain      int    `json:"uncertain"`
+	FalsePositives int    `json:"falsePositives"`
+	Method         string `json:"method,omitempty"`
 }
 
 type reviewedAdVariantsReview struct {
@@ -39,28 +40,59 @@ type reviewedAdVariantsReview struct {
 }
 
 type reviewedAdVariantCandidate struct {
-	Family           string `json:"family"`
-	Classification   string `json:"classification"`
-	SHA256           string `json:"sha256"`
-	ArchivePath      string `json:"archivePath"`
-	ArchiveSize      int64  `json:"archiveSize"`
-	ArchiveModTimeNS int64  `json:"archiveModTimeNs"`
-	EntryIndex       int    `json:"entryIndex"`
-	EntryName        string `json:"entryName"`
-	EntryCRC32       uint32 `json:"entryCrc32"`
-	EntrySize        int64  `json:"entrySize"`
-	Width            int    `json:"width"`
-	Height           int    `json:"height"`
-	Format           string `json:"format"`
-	PerceptualHash   string `json:"perceptualHash"`
+	Family            string `json:"family"`
+	Classification    string `json:"classification"`
+	SHA256            string `json:"sha256"`
+	ArchivePath       string `json:"archivePath"`
+	ArchiveSize       int64  `json:"archiveSize"`
+	ArchiveModTimeNS  int64  `json:"archiveModTimeNs"`
+	EntryIndex        int    `json:"entryIndex"`
+	EntryName         string `json:"entryName"`
+	EntryCRC32        uint32 `json:"entryCrc32"`
+	EntrySize         int64  `json:"entrySize"`
+	Width             int    `json:"width"`
+	Height            int    `json:"height"`
+	Format            string `json:"format"`
+	PerceptualHash    string `json:"perceptualHash"`
+	PreservedCopyPath string `json:"preservedCopyPath,omitempty"`
 }
 
 type reviewedAdVariantsPlan struct {
-	Version    int                          `json:"version"`
-	ReviewedAt string                       `json:"reviewedAt"`
-	SourceRoot string                       `json:"sourceRoot"`
-	Review     reviewedAdVariantsReview     `json:"review"`
-	Candidates []reviewedAdVariantCandidate `json:"candidates"`
+	Version               int                          `json:"version"`
+	ReviewedAt            string                       `json:"reviewedAt"`
+	SourceRoot            string                       `json:"sourceRoot"`
+	Review                reviewedAdVariantsReview     `json:"review"`
+	Candidates            []reviewedAdVariantCandidate `json:"candidates"`
+	RevalidatedAt         string                       `json:"revalidatedAt,omitempty"`
+	RevalidatedFromSHA256 string                       `json:"revalidatedFromSha256,omitempty"`
+}
+
+type reviewedAdVariantRevalidationResult struct {
+	Family              string `json:"family"`
+	SHA256              string `json:"sha256"`
+	PreviousArchive     string `json:"previousArchive"`
+	Status              string `json:"status"`
+	CurrentArchive      string `json:"currentArchive,omitempty"`
+	EntryIndex          int    `json:"entryIndex,omitempty"`
+	EntryName           string `json:"entryName,omitempty"`
+	PreservedCopyPath   string `json:"preservedCopyPath,omitempty"`
+	PreservedReferences int    `json:"preservedReferences,omitempty"`
+	Detail              string `json:"detail,omitempty"`
+}
+
+type reviewedAdVariantsRevalidationReport struct {
+	Version         int                                   `json:"version"`
+	CheckedAt       string                                `json:"checkedAt"`
+	SourceRoot      string                                `json:"sourceRoot"`
+	InputPlan       string                                `json:"inputPlan"`
+	InputPlanSHA256 string                                `json:"inputPlanSha256"`
+	OutputPlan      string                                `json:"outputPlan"`
+	InputCandidates int                                   `json:"inputCandidates"`
+	Revalidated     int                                   `json:"revalidated"`
+	Preserved       int                                   `json:"preserved"`
+	Missing         int                                   `json:"missing"`
+	Blocked         int                                   `json:"blocked"`
+	Results         []reviewedAdVariantRevalidationResult `json:"results"`
 }
 
 func main() {
@@ -70,12 +102,24 @@ func main() {
 	reviewedPlan := flag.String("reviewed-variants-plan", "", "hash-bound, visually reviewed ad variant plan to seed")
 	reviewOnly := flag.Bool("review-only", false, "validate a reviewed ad variant plan without changing the catalog")
 	sourceRoot := flag.String("source-root", "", "Manga root containing archive entries referenced by the reviewed plan")
+	rebuildReviewedPlan := flag.String("rebuild-reviewed-variants-plan", "", "previous reviewed variants plan to revalidate against current archives")
+	rebuiltPlanOutput := flag.String("rebuilt-variants-plan-output", "", "new review-only plan output path")
+	revalidationReport := flag.String("revalidation-report", "", "candidate-level revalidation evidence report output path")
 	syncFrom := flag.String("sync-from", "", "copy the hash-verified confirmed-ad catalog from another _ads directory")
 	verifyCopies := flag.Bool("verify-copies", false, "read-only verify every image copy referenced by this _ads manifest")
 	description := flag.String("description", defaultAdDescription, "why the image is classified as an advertisement")
 	source := flag.String("source", "", "where the sample image was found (defaults to the sample filename)")
 	evidence := flag.String("evidence", defaultAdEvidence, "review evidence supporting the classification")
 	flag.Parse()
+	if strings.TrimSpace(*rebuildReviewedPlan) != "" {
+		report, err := rebuildReviewedVariantsPlan(*sourceRoot, *adsDir, *rebuildReviewedPlan, *rebuiltPlanOutput, *revalidationReport, time.Now())
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("Revalidated %d/%d reviewed ad variants (%d from preserved copies); %d missing and %d blocked. New review-only plan: %s; evidence: %s\n", report.Revalidated, report.InputCandidates, report.Preserved, report.Missing, report.Blocked, report.OutputPlan, *revalidationReport)
+		return
+	}
 	if strings.TrimSpace(*reviewedPlan) != "" {
 		count, err := seedReviewedVariants(context.Background(), *database, *adsDir, *sourceRoot, *reviewedPlan, !*reviewOnly)
 		if err != nil {
@@ -454,6 +498,8 @@ func seedReviewedVariants(ctx context.Context, databasePath, adsDir, sourceRoot,
 	verified := make([]verifiedCandidate, 0, len(plan.Candidates))
 	seenHashes := make(map[string]struct{}, len(plan.Candidates))
 	familyCounts := map[string]int{"MangaBuddy": 0, "KS Group": 0}
+	var preservedManifest restoreManifest
+	preservedManifestLoaded := false
 	for index, candidate := range plan.Candidates {
 		if candidate.Classification != "confirmed-ad" {
 			return 0, fmt.Errorf("candidate %d is not classified as a confirmed ad", index+1)
@@ -473,37 +519,52 @@ func seedReviewedVariants(ctx context.Context, databasePath, adsDir, sourceRoot,
 		}
 		seenHashes[candidate.SHA256] = struct{}{}
 
-		archivePath, err := resolveReviewedArchivePath(root, candidate.ArchivePath)
-		if err != nil {
-			return 0, fmt.Errorf("candidate %d archive path: %w", index+1, err)
-		}
-		info, err := os.Stat(archivePath)
-		if err != nil {
-			return 0, fmt.Errorf("inspect candidate %d archive: %w", index+1, err)
-		}
-		if !info.Mode().IsRegular() || info.Size() != candidate.ArchiveSize || info.ModTime().UnixNano() != candidate.ArchiveModTimeNS {
-			return 0, fmt.Errorf("candidate %d archive changed since visual review: %s", index+1, archivePath)
-		}
-		archive, err := zip.OpenReader(archivePath)
-		if err != nil {
-			return 0, fmt.Errorf("open candidate %d archive: %w", index+1, err)
-		}
-		if candidate.EntryIndex < 0 || candidate.EntryIndex >= len(archive.File) {
-			_ = archive.Close()
-			return 0, fmt.Errorf("candidate %d entry index is outside the archive", index+1)
-		}
-		entry := archive.File[candidate.EntryIndex]
-		if entry.Name != candidate.EntryName || entry.CRC32 != candidate.EntryCRC32 || entry.UncompressedSize64 != uint64(candidate.EntrySize) {
-			_ = archive.Close()
-			return 0, fmt.Errorf("candidate %d entry metadata changed since visual review", index+1)
-		}
-		contents, err := readReviewedArchiveEntry(entry)
-		closeErr := archive.Close()
-		if err != nil {
-			return 0, fmt.Errorf("read candidate %d entry: %w", index+1, err)
-		}
-		if closeErr != nil {
-			return 0, fmt.Errorf("close candidate %d archive: %w", index+1, closeErr)
+		var contents []byte
+		if candidate.PreservedCopyPath != "" {
+			if !preservedManifestLoaded {
+				preservedManifest, err = readRestoreManifest(filepath.Join(adsDir, "restore-manifest.json"))
+				if err != nil {
+					return 0, fmt.Errorf("read preserved reviewed-ad manifest: %w", err)
+				}
+				preservedManifestLoaded = true
+			}
+			contents, err = readReviewedPreservedAdCopy(adsDir, candidate, preservedManifest)
+			if err != nil {
+				return 0, fmt.Errorf("validate candidate %d preserved copy: %w", index+1, err)
+			}
+		} else {
+			archivePath, err := resolveReviewedArchivePath(root, candidate.ArchivePath)
+			if err != nil {
+				return 0, fmt.Errorf("candidate %d archive path: %w", index+1, err)
+			}
+			info, err := os.Stat(archivePath)
+			if err != nil {
+				return 0, fmt.Errorf("inspect candidate %d archive: %w", index+1, err)
+			}
+			if !info.Mode().IsRegular() || info.Size() != candidate.ArchiveSize || info.ModTime().UnixNano() != candidate.ArchiveModTimeNS {
+				return 0, fmt.Errorf("candidate %d archive changed since visual review: %s", index+1, archivePath)
+			}
+			archive, err := zip.OpenReader(archivePath)
+			if err != nil {
+				return 0, fmt.Errorf("open candidate %d archive: %w", index+1, err)
+			}
+			if candidate.EntryIndex < 0 || candidate.EntryIndex >= len(archive.File) {
+				_ = archive.Close()
+				return 0, fmt.Errorf("candidate %d entry index is outside the archive", index+1)
+			}
+			entry := archive.File[candidate.EntryIndex]
+			if entry.Name != candidate.EntryName || entry.CRC32 != candidate.EntryCRC32 || entry.UncompressedSize64 != uint64(candidate.EntrySize) {
+				_ = archive.Close()
+				return 0, fmt.Errorf("candidate %d entry metadata changed since visual review", index+1)
+			}
+			contents, err = readReviewedArchiveEntry(entry)
+			closeErr := archive.Close()
+			if err != nil {
+				return 0, fmt.Errorf("read candidate %d entry: %w", index+1, err)
+			}
+			if closeErr != nil {
+				return 0, fmt.Errorf("close candidate %d archive: %w", index+1, closeErr)
+			}
 		}
 		if imageSHA256(contents) != candidate.SHA256 {
 			return 0, fmt.Errorf("candidate %d entry bytes do not match the visually reviewed image hash", index+1)
@@ -540,12 +601,373 @@ func seedReviewedVariants(ctx context.Context, databasePath, adsDir, sourceRoot,
 		}
 		evidence := fmt.Sprintf("All %d unique %s near-signature images in the reviewed plan were inspected; %d were confirmed, with %d uncertain and %d false positives. Reviewed at %s.", familyCounts[item.candidate.Family], item.candidate.Family, familyCounts[item.candidate.Family], 0, 0, plan.ReviewedAt)
 		source := filepath.ToSlash(filepath.Join(root, filepath.FromSlash(item.candidate.ArchivePath))) + "!" + item.candidate.EntryName
+		if item.candidate.PreservedCopyPath != "" {
+			source = filepath.ToSlash(filepath.Join(adsDir, item.candidate.PreservedCopyPath)) + " (preserved from removed reviewed variant)"
+		}
 		if _, err := seedImageContentsWithMetadata(ctx, databasePath, adsDir, item.contents, description, source, evidence+" Plan: "+planAbsolute); err != nil {
 			return seeded, fmt.Errorf("register reviewed ad variant %d/%d: %w", seeded+1, len(verified), err)
 		}
 		seeded++
 	}
 	return seeded, nil
+}
+
+func rebuildReviewedVariantsPlan(sourceRoot, adsDir, inputPath, outputPath, reportPath string, checkedAt time.Time) (reviewedAdVariantsRevalidationReport, error) {
+	var report reviewedAdVariantsRevalidationReport
+	if strings.TrimSpace(sourceRoot) == "" || strings.TrimSpace(adsDir) == "" || strings.TrimSpace(inputPath) == "" || strings.TrimSpace(outputPath) == "" || strings.TrimSpace(reportPath) == "" {
+		return report, errors.New("source root, ad directory, previous reviewed plan, rebuilt plan output, and revalidation report are required")
+	}
+	root, err := canonicalSourceRoot(sourceRoot)
+	if err != nil {
+		return report, fmt.Errorf("resolve current Manga root: %w", err)
+	}
+	inputAbsolute, err := filepath.Abs(inputPath)
+	if err != nil {
+		return report, fmt.Errorf("resolve previous reviewed plan: %w", err)
+	}
+	outputAbsolute, err := filepath.Abs(outputPath)
+	if err != nil {
+		return report, fmt.Errorf("resolve rebuilt plan output: %w", err)
+	}
+	reportAbsolute, err := filepath.Abs(reportPath)
+	if err != nil {
+		return report, fmt.Errorf("resolve revalidation report output: %w", err)
+	}
+	if outputAbsolute == inputAbsolute || reportAbsolute == inputAbsolute || outputAbsolute == reportAbsolute {
+		return report, errors.New("input plan, rebuilt plan, and revalidation report must use different paths")
+	}
+	planBytes, err := os.ReadFile(inputAbsolute)
+	if err != nil {
+		return report, fmt.Errorf("read previous reviewed plan: %w", err)
+	}
+	var previous reviewedAdVariantsPlan
+	if err := json.Unmarshal(planBytes, &previous); err != nil {
+		return report, fmt.Errorf("decode previous reviewed plan: %w", err)
+	}
+	if previous.Version != 1 || strings.TrimSpace(previous.ReviewedAt) == "" || len(previous.Candidates) == 0 {
+		return report, errors.New("previous reviewed plan has an unsupported version or is incomplete")
+	}
+	plannedRoot, err := canonicalSourceRoot(previous.SourceRoot)
+	if err != nil || plannedRoot != root {
+		return report, errors.New("previous reviewed plan source root does not match the current Manga root")
+	}
+	inputFamilies := map[string]int{"MangaBuddy": 0, "KS Group": 0}
+	seenHashes := make(map[string]struct{}, len(previous.Candidates))
+	for index, candidate := range previous.Candidates {
+		if candidate.Classification != "confirmed-ad" {
+			return report, fmt.Errorf("candidate %d is not classified as a confirmed ad", index+1)
+		}
+		if _, ok := inputFamilies[candidate.Family]; !ok {
+			return report, fmt.Errorf("candidate %d has unsupported ad family %q", index+1, candidate.Family)
+		}
+		if len(candidate.SHA256) != sha256.Size*2 {
+			return report, fmt.Errorf("candidate %d has an invalid image SHA-256", index+1)
+		}
+		if _, err := hex.DecodeString(candidate.SHA256); err != nil {
+			return report, fmt.Errorf("candidate %d has an invalid image SHA-256", index+1)
+		}
+		candidate.SHA256 = strings.ToLower(candidate.SHA256)
+		if _, duplicate := seenHashes[candidate.SHA256]; duplicate {
+			return report, fmt.Errorf("previous reviewed plan repeats image hash %s", candidate.SHA256)
+		}
+		seenHashes[candidate.SHA256] = struct{}{}
+		inputFamilies[candidate.Family]++
+	}
+	if err := validateReviewedFamilySummary("MangaBuddy", previous.Review.MangaBuddy, inputFamilies["MangaBuddy"]); err != nil {
+		return report, err
+	}
+	if err := validateReviewedFamilySummary("KS Group", previous.Review.KSGroup, inputFamilies["KS Group"]); err != nil {
+		return report, err
+	}
+
+	checkedAt = checkedAt.UTC()
+	planSHA := imageSHA256(planBytes)
+	rebuilt := previous
+	rebuilt.SourceRoot = root
+	rebuilt.Candidates = make([]reviewedAdVariantCandidate, 0, len(previous.Candidates))
+	rebuilt.RevalidatedAt = checkedAt.Format(time.RFC3339Nano)
+	rebuilt.RevalidatedFromSHA256 = planSHA
+	revalidatedFamilies := map[string]int{"MangaBuddy": 0, "KS Group": 0}
+	report = reviewedAdVariantsRevalidationReport{
+		Version: 1, CheckedAt: checkedAt.Format(time.RFC3339Nano), SourceRoot: root,
+		InputPlan: inputAbsolute, InputPlanSHA256: planSHA, OutputPlan: outputAbsolute,
+		InputCandidates: len(previous.Candidates), Results: make([]reviewedAdVariantRevalidationResult, 0, len(previous.Candidates)),
+	}
+	preservedCopies, preservedCopyErrors := indexPreservedReviewedAdCopies(adsDir, seenHashes)
+	for _, original := range previous.Candidates {
+		candidate := original
+		candidate.SHA256 = strings.ToLower(candidate.SHA256)
+		refreshed, status, detail := revalidateReviewedAdCandidate(root, candidate)
+		if status == "image-missing" || status == "archive-missing" {
+			if preserved, ok := preservedCopies[candidate.SHA256]; ok {
+				refreshed.PreservedCopyPath = preserved.CopyPath
+				status = "preserved-copy"
+				detail = fmt.Sprintf("current archive no longer contains the image; exact bytes were verified at %d preserved removal reference(s)", preserved.References)
+			} else if err := preservedCopyErrors[candidate.SHA256]; err != "" {
+				status = "blocked"
+				detail = "current archive image is absent and preserved-copy verification failed: " + err
+			}
+		}
+		result := reviewedAdVariantRevalidationResult{
+			Family: candidate.Family, SHA256: candidate.SHA256,
+			PreviousArchive: candidate.ArchivePath, Status: status, Detail: detail,
+		}
+		if status == "present" || status == "preserved-copy" {
+			rebuilt.Candidates = append(rebuilt.Candidates, refreshed)
+			revalidatedFamilies[candidate.Family]++
+			if status == "present" {
+				result.CurrentArchive = refreshed.ArchivePath
+				result.EntryIndex = refreshed.EntryIndex
+				result.EntryName = refreshed.EntryName
+			} else {
+				result.PreservedCopyPath = refreshed.PreservedCopyPath
+				result.PreservedReferences = preservedCopies[candidate.SHA256].References
+				report.Preserved++
+			}
+			report.Revalidated++
+		} else if status == "image-missing" || status == "archive-missing" {
+			report.Missing++
+		} else {
+			report.Blocked++
+		}
+		report.Results = append(report.Results, result)
+	}
+	rebuilt.Review.MangaBuddy.UniqueHashes = revalidatedFamilies["MangaBuddy"]
+	rebuilt.Review.MangaBuddy.Confirmed = revalidatedFamilies["MangaBuddy"]
+	rebuilt.Review.MangaBuddy.Uncertain = 0
+	rebuilt.Review.MangaBuddy.FalsePositives = 0
+	rebuilt.Review.KSGroup.UniqueHashes = revalidatedFamilies["KS Group"]
+	rebuilt.Review.KSGroup.Confirmed = revalidatedFamilies["KS Group"]
+	rebuilt.Review.KSGroup.Uncertain = 0
+	rebuilt.Review.KSGroup.FalsePositives = 0
+
+	if err := writeJSONExclusive(outputAbsolute, rebuilt); err != nil {
+		return report, fmt.Errorf("write rebuilt review-only plan: %w", err)
+	}
+	if err := writeJSONExclusive(reportAbsolute, report); err != nil {
+		_ = os.Remove(outputAbsolute)
+		return report, fmt.Errorf("write revalidation evidence report: %w", err)
+	}
+	return report, nil
+}
+
+type preservedReviewedAdCopy struct {
+	CopyPath   string
+	References int
+}
+
+func indexPreservedReviewedAdCopies(adsDir string, candidateHashes map[string]struct{}) (map[string]preservedReviewedAdCopy, map[string]string) {
+	verified := make(map[string]preservedReviewedAdCopy)
+	copyErrors := make(map[string]string)
+	manifest, err := readRestoreManifest(filepath.Join(adsDir, "restore-manifest.json"))
+	if err != nil {
+		for hash := range candidateHashes {
+			copyErrors[hash] = fmt.Sprintf("read restore manifest: %v", err)
+		}
+		return verified, copyErrors
+	}
+	references := make(map[string]map[string]int)
+	addReference := func(hash, copyPath string) {
+		hash = strings.ToLower(hash)
+		if _, wanted := candidateHashes[hash]; !wanted {
+			return
+		}
+		if _, err := preservedAdCopyName(copyPath); err != nil {
+			if copyErrors[hash] == "" {
+				copyErrors[hash] = err.Error()
+			}
+			return
+		}
+		if references[hash] == nil {
+			references[hash] = make(map[string]int)
+		}
+		references[hash][copyPath]++
+	}
+	for _, known := range manifest.KnownAds {
+		if known.Classification == "confirmed-ad" {
+			addReference(known.SHA256, known.CopyPath)
+		}
+	}
+	for _, removed := range manifest.RemovedPages {
+		addReference(removed.ImageSHA256, removed.CopyPath)
+	}
+	for hash, paths := range references {
+		for copyPath, count := range paths {
+			candidate := reviewedAdVariantCandidate{SHA256: hash, PreservedCopyPath: copyPath}
+			if _, err := readReviewedPreservedAdCopy(adsDir, candidate, manifest); err != nil {
+				if copyErrors[hash] == "" {
+					copyErrors[hash] = fmt.Sprintf("verify %s: %v", copyPath, err)
+				}
+				continue
+			}
+			previous, exists := verified[hash]
+			if !exists || copyPath < previous.CopyPath {
+				verified[hash] = preservedReviewedAdCopy{CopyPath: copyPath, References: count}
+			}
+		}
+	}
+	return verified, copyErrors
+}
+
+func readReviewedPreservedAdCopy(adsDir string, candidate reviewedAdVariantCandidate, manifest restoreManifest) ([]byte, error) {
+	copyName, err := preservedAdCopyName(candidate.PreservedCopyPath)
+	if err != nil {
+		return nil, err
+	}
+	listed := false
+	for _, known := range manifest.KnownAds {
+		if known.Classification == "confirmed-ad" && strings.EqualFold(known.SHA256, candidate.SHA256) && known.CopyPath == copyName {
+			if err := validateKnownAdCopy(adsDir, known); err != nil {
+				return nil, fmt.Errorf("validate known-ad copy: %w", err)
+			}
+			listed = true
+			break
+		}
+	}
+	if !listed {
+		for _, removed := range manifest.RemovedPages {
+			if strings.EqualFold(removed.ImageSHA256, candidate.SHA256) && removed.CopyPath == copyName {
+				if err := validateRemovedAdCopy(adsDir, removed); err != nil {
+					return nil, fmt.Errorf("validate removed-page copy: %w", err)
+				}
+				listed = true
+				break
+			}
+		}
+	}
+	if !listed {
+		return nil, errors.New("preserved copy is not referenced by the restore manifest for this image hash")
+	}
+	contents, err := os.ReadFile(filepath.Join(adsDir, copyName))
+	if err != nil {
+		return nil, fmt.Errorf("read preserved image copy: %w", err)
+	}
+	if imageSHA256(contents) != strings.ToLower(candidate.SHA256) {
+		return nil, errors.New("preserved image bytes do not match the reviewed image hash")
+	}
+	if _, err := domain.ComputeImageSignature(contents); err != nil {
+		return nil, fmt.Errorf("decode preserved reviewed image: %w", err)
+	}
+	return contents, nil
+}
+
+func revalidateReviewedAdCandidate(root string, candidate reviewedAdVariantCandidate) (reviewedAdVariantCandidate, string, string) {
+	archivePath, err := resolveReviewedArchivePath(root, candidate.ArchivePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return candidate, "archive-missing", err.Error()
+		}
+		return candidate, "blocked", fmt.Sprintf("resolve reviewed archive path: %v", err)
+	}
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return candidate, "archive-missing", err.Error()
+		}
+		return candidate, "blocked", fmt.Sprintf("stat current archive: %v", err)
+	}
+	if !info.Mode().IsRegular() {
+		return candidate, "blocked", "current archive is not a regular file"
+	}
+	archive, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return candidate, "blocked", fmt.Sprintf("open current archive: %v", err)
+	}
+	defer archive.Close()
+	var unreadableEntry string
+	matchCount := 0
+	for index, entry := range archive.File {
+		if entry.FileInfo().IsDir() || entry.UncompressedSize64 == 0 || entry.UncompressedSize64 > 80<<20 {
+			continue
+		}
+		contents, err := readReviewedArchiveEntry(entry)
+		if err != nil {
+			if unreadableEntry == "" {
+				unreadableEntry = fmt.Sprintf("entry %d %q: %v", index, entry.Name, err)
+			}
+			continue
+		}
+		if imageSHA256(contents) != candidate.SHA256 {
+			continue
+		}
+		matchCount++
+		if matchCount > 1 {
+			continue
+		}
+		signature, err := domain.ComputeImageSignature(contents)
+		if err != nil {
+			return candidate, "blocked", fmt.Sprintf("current image signature failed: %v", err)
+		}
+		if (candidate.Width > 0 && signature.Width != candidate.Width) || (candidate.Height > 0 && signature.Height != candidate.Height) || (candidate.Format != "" && signature.Format != candidate.Format) || (candidate.PerceptualHash != "" && signature.PerceptualHash != candidate.PerceptualHash) {
+			return candidate, "blocked", "the exact reviewed image hash has inconsistent stored signature metadata"
+		}
+		candidate.ArchiveSize = info.Size()
+		candidate.ArchiveModTimeNS = info.ModTime().UnixNano()
+		candidate.EntryIndex = index
+		candidate.EntryName = entry.Name
+		candidate.EntryCRC32 = entry.CRC32
+		candidate.EntrySize = int64(entry.UncompressedSize64)
+		candidate.Width = signature.Width
+		candidate.Height = signature.Height
+		candidate.Format = signature.Format
+		candidate.PerceptualHash = signature.PerceptualHash
+	}
+	if matchCount > 0 {
+		return candidate, "present", fmt.Sprintf("exact reviewed image hash found %d time(s) in the current archive", matchCount)
+	}
+	if unreadableEntry != "" {
+		return candidate, "blocked", "could not prove the image absent because an archive entry could not be read: " + unreadableEntry
+	}
+	return candidate, "image-missing", "exact reviewed image hash is not present in the current archive"
+}
+
+func writeJSONExclusive(path string, value any) error {
+	parent := filepath.Dir(path)
+	info, err := os.Stat(parent)
+	if err != nil {
+		return fmt.Errorf("inspect output directory: %w", err)
+	}
+	if !info.IsDir() {
+		return errors.New("output parent is not a directory")
+	}
+	contents, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode JSON output: %w", err)
+	}
+	contents = append(contents, '\n')
+	temporary, err := os.CreateTemp(parent, ".manga-ad-revalidation-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temporary JSON output: %w", err)
+	}
+	temporaryPath := temporary.Name()
+	defer func() {
+		_ = temporary.Close()
+		_ = os.Remove(temporaryPath)
+	}()
+	if err := temporary.Chmod(0o600); err != nil {
+		return fmt.Errorf("set JSON output permissions: %w", err)
+	}
+	if _, err := temporary.Write(contents); err != nil {
+		return fmt.Errorf("write JSON output: %w", err)
+	}
+	if err := temporary.Sync(); err != nil {
+		return fmt.Errorf("sync JSON output: %w", err)
+	}
+	if err := temporary.Close(); err != nil {
+		return fmt.Errorf("close JSON output: %w", err)
+	}
+	if err := os.Link(temporaryPath, path); err != nil {
+		return fmt.Errorf("publish JSON output without overwriting: %w", err)
+	}
+	if err := os.Remove(temporaryPath); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("remove temporary JSON output: %w", err)
+	}
+	if err := syncDirectory(parent); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("sync JSON output directory: %w", err)
+	}
+	return nil
 }
 
 func validateReviewedFamilySummary(family string, summary reviewedAdFamilySummary, candidates int) error {

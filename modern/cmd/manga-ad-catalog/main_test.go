@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/kokizzu/hakuneko-modern/model"
 )
@@ -306,6 +307,157 @@ func TestSeedReviewedVariantsValidatesEveryCandidateBeforeCatalogWrites(t *testi
 	}
 	if _, err := os.Stat(adsDir); !os.IsNotExist(err) {
 		t.Fatalf("ad catalog directory exists after failed prevalidation: %v", err)
+	}
+}
+
+func TestRebuildReviewedVariantsPlanRefreshesPresentEntriesAndReportsMissing(t *testing.T) {
+	root := t.TempDir()
+	sourceRoot := filepath.Join(root, "Manga")
+	adsDir := filepath.Join(sourceRoot, "_ads")
+	archiveRelative := "MangaBuddy/Title/Chapter 1.cbz"
+	archivePath := filepath.Join(sourceRoot, archiveRelative)
+	if err := os.MkdirAll(filepath.Dir(archivePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	present := seedFixturePNG(t, filepath.Join(root, "present.png"))
+	preserved := seedFixturePNGVariant(t, filepath.Join(root, "preserved.png"), 2)
+	absent := []byte("previously reviewed page removed from the current archive")
+	archiveFile, err := os.Create(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(archiveFile)
+	for _, item := range []struct {
+		name     string
+		contents []byte
+	}{
+		{name: "000-cover.png", contents: []byte("not a candidate")},
+		{name: "001-ad.png", contents: present},
+	} {
+		entryWriter, err := writer.Create(item.name)
+		if err != nil {
+			_ = archiveFile.Close()
+			t.Fatal(err)
+		}
+		if _, err := entryWriter.Write(item.contents); err != nil {
+			_ = archiveFile.Close()
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		_ = archiveFile.Close()
+		t.Fatal(err)
+	}
+	if err := archiveFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	inputPlan := reviewedAdVariantsPlan{
+		Version: 1, ReviewedAt: "2026-12-24T15:00:00+08:00", SourceRoot: sourceRoot,
+		Review: reviewedAdVariantsReview{
+			MangaBuddy: reviewedAdFamilySummary{UniqueHashes: 2, Confirmed: 2, Method: "visual review fixture"},
+			KSGroup:    reviewedAdFamilySummary{UniqueHashes: 1, Confirmed: 1, Method: "visual review fixture"},
+		},
+		Candidates: []reviewedAdVariantCandidate{
+			{Family: "MangaBuddy", Classification: "confirmed-ad", SHA256: imageSHA256(present), ArchivePath: archiveRelative, ArchiveSize: 1, ArchiveModTimeNS: 1},
+			{Family: "MangaBuddy", Classification: "confirmed-ad", SHA256: imageSHA256(preserved), ArchivePath: archiveRelative, ArchiveSize: 1, ArchiveModTimeNS: 1},
+			{Family: "KS Group", Classification: "confirmed-ad", SHA256: imageSHA256(absent), ArchivePath: archiveRelative, ArchiveSize: 1, ArchiveModTimeNS: 1},
+		},
+	}
+	if err := os.MkdirAll(adsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	copyPath := "sha256-" + imageSHA256(preserved) + ".png"
+	if err := os.WriteFile(filepath.Join(adsDir, copyPath), preserved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureManifest(t, adsDir, restoreManifest{
+		FormatVersion: restoreManifestVersion,
+		RemovedPages: []model.AdImageRemovedPage{{
+			ArchivePath: archiveRelative, ImageSHA256: imageSHA256(preserved), CopyPath: copyPath,
+		}},
+	})
+	inputPath := filepath.Join(root, "reviewed-plan.json")
+	inputBytes, err := json.Marshal(inputPlan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputPath, inputBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outputPath := filepath.Join(root, "refreshed-plan.json")
+	reportPath := filepath.Join(root, "revalidation-report.json")
+	checkedAt := time.Date(2026, 12, 28, 5, 30, 0, 0, time.FixedZone("SGT", 8*60*60))
+
+	report, err := rebuildReviewedVariantsPlan(sourceRoot, adsDir, inputPath, outputPath, reportPath, checkedAt)
+	if err != nil {
+		t.Fatalf("rebuildReviewedVariantsPlan() error = %v", err)
+	}
+	if report.InputCandidates != 3 || report.Revalidated != 2 || report.Preserved != 1 || report.Missing != 1 || len(report.Results) != 3 {
+		t.Fatalf("revalidation report = %+v; want three checked, one current, one preserved, and one missing", report)
+	}
+	if report.Results[0].Status != "present" || report.Results[1].Status != "preserved-copy" || report.Results[2].Status != "image-missing" {
+		t.Fatalf("candidate results = %+v; want present, preserved-copy, then image-missing", report.Results)
+	}
+	var refreshed reviewedAdVariantsPlan
+	refreshedBytes, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(refreshedBytes, &refreshed); err != nil {
+		t.Fatal(err)
+	}
+	if len(refreshed.Candidates) != 2 || refreshed.Candidates[0].EntryIndex != 1 || refreshed.Candidates[0].EntryName != "001-ad.png" || refreshed.Candidates[1].PreservedCopyPath != copyPath {
+		t.Fatalf("refreshed candidates = %+v; want current archive and verified preserved-copy candidates", refreshed.Candidates)
+	}
+	if refreshed.Candidates[0].ArchiveSize <= 1 || refreshed.Candidates[0].ArchiveModTimeNS == 1 {
+		t.Fatalf("refreshed archive metadata was not updated: %+v", refreshed.Candidates[0])
+	}
+	if refreshed.Review.MangaBuddy.Method != "visual review fixture" || refreshed.Review.MangaBuddy.UniqueHashes != 2 || refreshed.Review.KSGroup.UniqueHashes != 0 || refreshed.Review.KSGroup.Confirmed != 0 {
+		t.Fatalf("refreshed review summary = %+v; want method preserved and only current/preserved variants retained", refreshed.Review)
+	}
+	validated, err := seedReviewedVariants(context.Background(), filepath.Join(root, "library.sqlite"), adsDir, sourceRoot, outputPath, false)
+	if err != nil || validated != 2 {
+		t.Fatalf("review-only validation of rebuilt plan = %d, err=%v; want both current and preserved candidates", validated, err)
+	}
+	seeded, err := seedReviewedVariants(context.Background(), filepath.Join(root, "library.sqlite"), adsDir, sourceRoot, outputPath, true)
+	if err != nil || seeded != 2 {
+		t.Fatalf("seed rebuilt plan = %d, err=%v; want current and preserved candidates", seeded, err)
+	}
+	store, err := model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ads, err := store.ListAdImageSignatures(context.Background(), "confirmed-ad")
+	if err != nil || len(ads) != 2 {
+		_ = store.Close()
+		t.Fatalf("seeded catalog signatures = %d, err=%v; want 2 exact variants", len(ads), err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := readRestoreManifest(filepath.Join(adsDir, "restore-manifest.json"))
+	if err != nil || len(manifest.KnownAds) != 2 || len(manifest.RemovedPages) != 1 {
+		t.Fatalf("manifest after seeding = known:%d removed:%d err:%v; want known ads appended without losing the removed-page record", len(manifest.KnownAds), len(manifest.RemovedPages), err)
+	}
+	seeded, err = seedReviewedVariants(context.Background(), filepath.Join(root, "library.sqlite"), adsDir, sourceRoot, outputPath, true)
+	if err != nil || seeded != 2 {
+		t.Fatalf("repeat seed rebuilt plan = %d, err=%v; want idempotent upsert", seeded, err)
+	}
+	store, err = model.Open(filepath.Join(root, "library.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ads, err = store.ListAdImageSignatures(context.Background(), "confirmed-ad")
+	if err != nil || len(ads) != 2 {
+		_ = store.Close()
+		t.Fatalf("repeat seed created duplicate catalog rows: count=%d err=%v", len(ads), err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(reportPath); err != nil {
+		t.Fatalf("revalidation report was not written: %v", err)
 	}
 }
 
