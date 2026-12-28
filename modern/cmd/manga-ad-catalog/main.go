@@ -105,6 +105,8 @@ func main() {
 	adsDir := flag.String("ads-dir", "", "directory for ad image copies and restore-manifest.json")
 	sample := flag.String("sample", "", "user-provided ad image to register as confirmed")
 	reviewedPlan := flag.String("reviewed-variants-plan", "", "hash-bound, visually reviewed ad variant plan to seed")
+	reviewedCleanupPlan := flag.String("reviewed-cleanup-plan", "", "hash-bound 252-confirmed/3-ambiguous visual-review cleanup plan to seed")
+	seedReviewedCleanup := flag.Bool("seed-reviewed-cleanup-plan", false, "preserve and register confirmed hashes from --reviewed-cleanup-plan")
 	reviewOnly := flag.Bool("review-only", false, "validate a reviewed ad variant plan without changing the catalog")
 	sourceRoot := flag.String("source-root", "", "Manga root containing archive entries referenced by the reviewed plan")
 	rebuildReviewedPlan := flag.String("rebuild-reviewed-variants-plan", "", "previous reviewed variants plan to revalidate against current archives")
@@ -116,6 +118,27 @@ func main() {
 	source := flag.String("source", "", "where the sample image was found (defaults to the sample filename)")
 	evidence := flag.String("evidence", defaultAdEvidence, "review evidence supporting the classification")
 	flag.Parse()
+	if strings.TrimSpace(*reviewedCleanupPlan) != "" {
+		if strings.TrimSpace(*reviewedPlan) != "" || *reviewOnly == *seedReviewedCleanup {
+			fmt.Fprintln(os.Stderr, "--reviewed-cleanup-plan requires exactly one of --review-only or --seed-reviewed-cleanup-plan and cannot be combined with --reviewed-variants-plan")
+			os.Exit(2)
+		}
+		result, err := seedReviewedCleanupPlan(context.Background(), *database, *adsDir, *sourceRoot, *reviewedCleanupPlan, *seedReviewedCleanup, 252, 3)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if *seedReviewedCleanup {
+			fmt.Printf("Seeded %d visually confirmed ad hashes, excluded %d ambiguous hashes, verified %d occurrences, created %d preserved copies in %s; existing restore history was retained\n", result.ConfirmedHashes, result.AmbiguousExcluded, result.Occurrences, result.CopiesCreated, *adsDir)
+		} else {
+			fmt.Printf("Validated %d visually confirmed ad hashes, excluded %d ambiguous hashes, verified %d occurrences; no catalog or copies changed\n", result.ConfirmedHashes, result.AmbiguousExcluded, result.Occurrences)
+		}
+		return
+	}
+	if *seedReviewedCleanup {
+		fmt.Fprintln(os.Stderr, "--seed-reviewed-cleanup-plan requires --reviewed-cleanup-plan")
+		os.Exit(2)
+	}
 	if strings.TrimSpace(*rebuildReviewedPlan) != "" {
 		report, err := rebuildReviewedVariantsPlan(*sourceRoot, *adsDir, *rebuildReviewedPlan, *rebuiltPlanOutput, *revalidationReport, time.Now())
 		if err != nil {
