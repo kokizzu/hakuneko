@@ -1,4 +1,4 @@
-.PHONY: normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types check-cbz-integrity repair-cbz-plan repair-cbz-apply refresh-nhentai-metadata refresh-nhentai-metadata-apply backfill-page-counts backfill-page-counts-apply open-local-firefox
+.PHONY: normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types check-cbz-integrity test-check-cbz-integrity repair-cbz-plan repair-cbz-apply refresh-nhentai-metadata refresh-nhentai-metadata-apply backfill-page-counts backfill-page-counts-apply open-local-firefox
 
 ARCHIVE_EXTENSION_ROOT ?= /media/kyz/sshflashtor/Manga
 ARCHIVE_EXTENSION_PLAN ?= $(HOME)/.local/state/codex/hakuneko-title-storage/archive-extension-normalization-20261222.json
@@ -37,6 +37,9 @@ check-cbz-integrity:
 	test -n "$(CBZ_INTEGRITY_INPUT)"
 	test -n "$(CBZ_INTEGRITY_REPORT)"
 	node ./scripts/check-cbz-integrity.mjs "$(CBZ_INTEGRITY_INPUT)" "$(CBZ_INTEGRITY_REPORT)"
+
+test-check-cbz-integrity:
+	node --test ./scripts/check-cbz-integrity.test.mjs
 
 REPAIR_PLAN ?=
 DOWNLOAD_ROOT ?=
