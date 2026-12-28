@@ -41,6 +41,7 @@ type inventoryMatchDoc struct {
 	EntryCRC32         uint32 `json:"entryCrc32"`
 	EntrySize          int64  `json:"entrySize"`
 	SHA256             string `json:"sha256"`
+	Format             string `json:"format,omitempty"`
 	ConfirmedAdSHA256  string `json:"confirmedAdSha256"`
 	ConfirmedAdCopy    string `json:"confirmedAdCopy"`
 	ConfirmedAdSummary string `json:"confirmedAdSummary"`
@@ -61,13 +62,14 @@ type cleanupPlan struct {
 }
 
 type blockedArchiveItem struct {
-	ArchivePath      string         `json:"archivePath"`
-	ArchiveSHA256    string         `json:"archiveSha256"`
-	ArchiveBytes     int64          `json:"archiveBytes"`
-	ArchiveModTimeNS int64          `json:"archiveModTimeNs"`
-	BeforePageCount  int            `json:"beforePageCount"`
-	Reason           string         `json:"reason"`
-	Matches          []removalEntry `json:"matches"`
+	ArchivePath      string             `json:"archivePath"`
+	ArchiveSHA256    string             `json:"archiveSha256"`
+	ArchiveBytes     int64              `json:"archiveBytes"`
+	ArchiveModTimeNS int64              `json:"archiveModTimeNs"`
+	BeforePageCount  int                `json:"beforePageCount"`
+	Reason           string             `json:"reason"`
+	DatabaseRefs     []chapterReference `json:"databaseRefs,omitempty"`
+	Matches          []removalEntry     `json:"matches"`
 }
 
 type restoreManifestDocument struct {
@@ -92,13 +94,19 @@ func main() {
 	planPath := flag.String("plan", "", "durable ad-removal plan JSON")
 	archive := flag.String("archive", "", "archive path to restore from the ad restore manifest")
 	restoreAll := flag.Bool("all", false, "restore every currently unrestored archive in the manifest")
+	reviewEvidenceDir := flag.String("review-evidence-dir", "", "directory containing dated visual-review-batch-*-YYYYMMDD.md files")
+	expectedConfirmed := flag.Int("expected-confirmed", 252, "required number of confirmed candidate hashes for reviewed-variant planning")
+	expectedAmbiguous := flag.Int("expected-ambiguous", 3, "required number of ambiguous candidate hashes for reviewed-variant planning")
 	flag.Parse()
 
 	if strings.TrimSpace(*mode) == "" || strings.TrimSpace(*databasePath) == "" || strings.TrimSpace(*root) == "" {
 		fatal("--mode, --database, and --root are required")
 	}
-	if (*mode == "plan" || *mode == "review" || *mode == "apply") && (strings.TrimSpace(*inventoryPath) == "" || strings.TrimSpace(*planPath) == "") {
-		fatal("--inventory and --plan are required for plan, review, and apply")
+	if (*mode == "plan" || *mode == "review" || *mode == "apply" || *mode == "reviewed-variants-plan") && (strings.TrimSpace(*inventoryPath) == "" || strings.TrimSpace(*planPath) == "") {
+		fatal("--inventory and --plan are required for plan, review, apply, and reviewed-variants-plan")
+	}
+	if *mode == "reviewed-variants-plan" && (strings.TrimSpace(*reviewEvidenceDir) == "" || *expectedConfirmed < 1 || *expectedAmbiguous < 0) {
+		fatal("--review-evidence-dir and valid expected candidate counts are required for reviewed-variants-plan")
 	}
 	if *mode == "verify" && strings.TrimSpace(*planPath) == "" {
 		fatal("--plan is required for verify")
@@ -120,6 +128,15 @@ func main() {
 			fatal("write ad-removal plan: %v", err)
 		}
 		fmt.Printf("planned %d exact confirmed ad entries in %d archives; preserved %d ad-only archives (%d ad pages); %d linked chapter rows; no archive changed\n", countPlanEntries(plan), len(plan.Items), len(plan.BlockedItems), countBlockedEntries(plan), countChapterRefs(plan))
+	case "reviewed-variants-plan":
+		plan, err := createReviewedVariantsRemovalPlan(ctx, store, *root, *inventoryPath, *reviewEvidenceDir, *expectedConfirmed, *expectedAmbiguous)
+		if err != nil {
+			fatal("create reviewed-variant removal plan: %v", err)
+		}
+		if err := writeReviewedVariantsRemovalPlan(*planPath, plan); err != nil {
+			fatal("write reviewed-variant removal plan: %v", err)
+		}
+		fmt.Printf("planned %d visually confirmed variant entries in %d archives; excluded %d ambiguous hashes; preserved %d ad-only archives (%d ad pages); %d linked chapter rows; no archive changed; catalog and _ads copies unchanged\n", plan.Summary.SelectedOccurrences, len(plan.Items), plan.Summary.AmbiguousExcluded, len(plan.BlockedItems), countBlockedReviewedVariantEntries(plan), countReviewedVariantChapterRefs(plan))
 	case "review":
 		plan, err := readCleanupPlan(*planPath)
 		if err != nil {

@@ -283,6 +283,16 @@ MANGA_AD_CLEANUP_PLAN ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/removal-
 manga-ad-cleanup-plan:
 	go run ./cmd/manga-ad-cleanup --mode plan --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --inventory "$(MANGA_AD_INVENTORY_PLAN)" --plan "$(MANGA_AD_CLEANUP_PLAN)"
 
+MANGA_AD_REVIEW_EVIDENCE_DIR ?=
+MANGA_AD_REVIEWED_VARIANT_PLAN ?=
+MANGA_AD_REVIEWED_EXPECTED_CONFIRMED ?=252
+MANGA_AD_REVIEWED_EXPECTED_AMBIGUOUS ?=3
+.PHONY: manga-ad-cleanup-reviewed-variants-plan
+manga-ad-cleanup-reviewed-variants-plan:
+	test -n "$(MANGA_AD_REVIEW_EVIDENCE_DIR)"
+	test -n "$(MANGA_AD_REVIEWED_VARIANT_PLAN)"
+	go run ./cmd/manga-ad-cleanup --mode reviewed-variants-plan --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --inventory "$(MANGA_AD_INVENTORY_PLAN)" --plan "$(MANGA_AD_REVIEWED_VARIANT_PLAN)" --review-evidence-dir "$(MANGA_AD_REVIEW_EVIDENCE_DIR)" --expected-confirmed "$(MANGA_AD_REVIEWED_EXPECTED_CONFIRMED)" --expected-ambiguous "$(MANGA_AD_REVIEWED_EXPECTED_AMBIGUOUS)"
+
 manga-ad-cleanup-review:
 	go run ./cmd/manga-ad-cleanup --mode review --database "$(MANGA_AD_DATABASE)" --root "$(MANGA_AD_ROOT)" --inventory "$(MANGA_AD_INVENTORY_PLAN)" --plan "$(MANGA_AD_CLEANUP_PLAN)"
 
