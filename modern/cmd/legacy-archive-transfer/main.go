@@ -90,12 +90,34 @@ func main() {
 	trackedSourcePath := flag.String("tracked-source-path", "", "compare only this exact pending tracked legacy archive path")
 	applyTracked := flag.Bool("apply-reviewed-tracked-duplicates", false, "remove exact duplicate copies from a reviewed tracked-copy report")
 	trackedCopyReport := flag.String("tracked-copy-report", "", "saved tracked-copy comparison report")
+	compareExactArchivePair := flag.Bool("compare-exact-archive-pair", false, "read-only compare the ordered image pages of two exact archive paths")
+	sourceArchivePath := flag.String("source-archive", "", "exact first archive path for a read-only page-sequence comparison")
+	targetArchivePath := flag.String("target-archive", "", "exact second archive path for a read-only page-sequence comparison")
+	archivePairReport := flag.String("archive-pair-report", "", "new report path for a read-only exact archive-pair comparison")
 	excludeSourcePath := flag.String("exclude-source-path", "", "exact source archive to preserve for separate review while building a transfer plan")
 	canonicalTitleID := flag.String("canonical-title-id", "", "include only archive rows assigned to this exact canonical title ID")
 	limit := flag.Int("limit", 0, "maximum ready plan items to apply in this run; zero applies all resumable items")
 	flag.Parse()
 
 	started := time.Now()
+	if *compareExactArchivePair {
+		result, err := compareExactArchivePairPaths(*sourceArchivePath, *targetArchivePath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		if strings.TrimSpace(*archivePairReport) != "" {
+			if err := writeExactArchivePairReport(*archivePairReport, result); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if *applyPlan {
 		result, err := applyTransferPlan(context.Background(), *database, *plan, *targetRoot, *limit)
 		if err != nil {
@@ -692,6 +714,20 @@ type trackedCopyItem struct {
 	TargetRecordedPageCount  int    `json:"targetRecordedPageCount"`
 	SamePageSequence         bool   `json:"samePageSequence"`
 	SafeDuplicateCopy        bool   `json:"safeDuplicateCopy"`
+	Reason                   string `json:"reason"`
+}
+
+type exactArchivePairReport struct {
+	SourcePath               string `json:"sourcePath"`
+	TargetPath               string `json:"targetPath"`
+	SourceArchiveSHA256      string `json:"sourceArchiveSha256"`
+	TargetArchiveSHA256      string `json:"targetArchiveSha256"`
+	SourcePageCount          int    `json:"sourcePageCount"`
+	TargetPageCount          int    `json:"targetPageCount"`
+	SourcePageSequenceSHA256 string `json:"sourcePageSequenceSha256"`
+	TargetPageSequenceSHA256 string `json:"targetPageSequenceSha256"`
+	SameArchiveBytes         bool   `json:"sameArchiveBytes"`
+	SamePageSequence         bool   `json:"samePageSequence"`
 	Reason                   string `json:"reason"`
 }
 
@@ -1447,6 +1483,49 @@ func writeTrackedCopyReportFile(path string, report trackedCopyReport) error {
 	return nil
 }
 
+func writeExactArchivePairReport(path string, report exactArchivePairReport) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.New("archive-pair report path is required")
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve archive-pair report path: %w", err)
+	}
+	dir := filepath.Dir(path)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect archive-pair report directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("archive-pair report directory is not a regular directory")
+	}
+	temp, err := os.CreateTemp(dir, ".archive-pair-report-*")
+	if err != nil {
+		return fmt.Errorf("create archive-pair report staging file: %w", err)
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("set archive-pair report permissions: %w", err)
+	}
+	if err := json.NewEncoder(temp).Encode(report); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write archive-pair report: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("sync archive-pair report: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close archive-pair report: %w", err)
+	}
+	if err := os.Link(tempPath, path); err != nil {
+		return fmt.Errorf("publish archive-pair report without overwriting an existing report: %w", err)
+	}
+	return nil
+}
+
 func applyReviewedTrackedDuplicates(ctx context.Context, planPath, reportPath string) (trackedCopyApplySummary, error) {
 	if strings.TrimSpace(planPath) == "" || strings.TrimSpace(reportPath) == "" {
 		return trackedCopyApplySummary{}, errors.New("transfer plan and tracked-copy report are required")
@@ -1680,6 +1759,61 @@ func validateTrackedDuplicateSource(sourceRoot string, item trackedCopyItem) (bo
 
 func archivePageSequenceDigest(path string) (string, int, error) {
 	return domain.ArchivePageSequenceDigest(path)
+}
+
+func compareExactArchivePairPaths(sourcePath, targetPath string) (exactArchivePairReport, error) {
+	if strings.TrimSpace(sourcePath) == "" || strings.TrimSpace(targetPath) == "" {
+		return exactArchivePairReport{}, errors.New("two exact archive paths are required")
+	}
+	var report exactArchivePairReport
+	for label, path := range map[string]*string{"source archive": &sourcePath, "target archive": &targetPath} {
+		absolutePath, err := filepath.Abs(strings.TrimSpace(*path))
+		if err != nil {
+			return exactArchivePairReport{}, fmt.Errorf("resolve %s path: %w", label, err)
+		}
+		info, err := os.Lstat(absolutePath)
+		if err != nil {
+			return exactArchivePairReport{}, fmt.Errorf("inspect %s: %w", label, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			return exactArchivePairReport{}, fmt.Errorf("%s is not a regular non-symlink file", label)
+		}
+		*path = absolutePath
+	}
+	report.SourcePath = sourcePath
+	report.TargetPath = targetPath
+	var err error
+	report.SourceArchiveSHA256, err = hashArchive(sourcePath)
+	if err != nil {
+		return exactArchivePairReport{}, fmt.Errorf("hash source archive: %w", err)
+	}
+	report.TargetArchiveSHA256, err = hashArchive(targetPath)
+	if err != nil {
+		return exactArchivePairReport{}, fmt.Errorf("hash target archive: %w", err)
+	}
+	report.SourcePageSequenceSHA256, report.SourcePageCount, err = archivePageSequenceDigest(sourcePath)
+	if err != nil {
+		return exactArchivePairReport{}, fmt.Errorf("read source archive page sequence: %w", err)
+	}
+	report.TargetPageSequenceSHA256, report.TargetPageCount, err = archivePageSequenceDigest(targetPath)
+	if err != nil {
+		return exactArchivePairReport{}, fmt.Errorf("read target archive page sequence: %w", err)
+	}
+	report.SameArchiveBytes = report.SourceArchiveSHA256 == report.TargetArchiveSHA256
+	report.SamePageSequence = report.SourcePageCount > 0 && report.SourcePageCount == report.TargetPageCount && report.SourcePageSequenceSHA256 == report.TargetPageSequenceSHA256
+	switch {
+	case report.SourcePageCount == 0 || report.TargetPageCount == 0:
+		report.Reason = "one or both archives contain no recognized reader pages; preserve both"
+	case report.SourcePageCount != report.TargetPageCount:
+		report.Reason = "reader page counts differ; preserve both"
+	case !report.SamePageSequence:
+		report.Reason = "ordered reader page bytes differ; preserve both"
+	case report.SameArchiveBytes:
+		report.Reason = "archive bytes and ordered reader pages match"
+	default:
+		report.Reason = "ordered reader page count and bytes match; archive packaging differs"
+	}
+	return report, nil
 }
 
 func applyReviewedConflictDuplicates(ctx context.Context, planPath, reportPath string) (transferConflictApplySummary, error) {

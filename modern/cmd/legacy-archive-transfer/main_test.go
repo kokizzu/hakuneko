@@ -57,6 +57,53 @@ func TestArchivePageSequenceDigestUsesReaderOrderAndBytes(t *testing.T) {
 	}
 }
 
+func TestCompareExactArchivePairUsesOrderedPageDigestAndDoesNotOverwriteReport(t *testing.T) {
+	base := t.TempDir()
+	pageA := []byte("same image bytes A")
+	pageB := []byte("same image bytes B")
+	source := filepath.Join(base, "source.cbz")
+	samePages := filepath.Join(base, "same-pages-different-container.cbz")
+	differentPages := filepath.Join(base, "different-pages.cbz")
+	writeTestPageArchive(t, source, []testArchivePage{{name: "001.jpg", data: pageA}, {name: "002.jpg", data: pageB}})
+	writeTestPageArchive(t, samePages, []testArchivePage{{name: "cover.webp", data: pageA}, {name: "page.png", data: pageB}})
+	writeTestPageArchive(t, differentPages, []testArchivePage{{name: "page1.jpg", data: pageB}, {name: "page2.jpg", data: pageA}})
+
+	matched, err := compareExactArchivePairPaths(source, samePages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !matched.SamePageSequence || matched.SameArchiveBytes || matched.SourcePageCount != 2 || matched.TargetPageCount != 2 || matched.SourcePageSequenceSHA256 != matched.TargetPageSequenceSHA256 {
+		t.Fatalf("same ordered page report = %+v; want matching pages in different archive containers", matched)
+	}
+
+	different, err := compareExactArchivePairPaths(source, differentPages)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if different.SamePageSequence || different.SourcePageSequenceSHA256 == different.TargetPageSequenceSHA256 {
+		t.Fatalf("different ordered page report = %+v; want a nonmatching sequence", different)
+	}
+
+	reportPath := filepath.Join(base, "comparison.json")
+	if err := writeExactArchivePairReport(reportPath, matched); err != nil {
+		t.Fatal(err)
+	}
+	firstContents, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeExactArchivePairReport(reportPath, different); err == nil {
+		t.Fatal("report writer overwrote an existing comparison")
+	}
+	secondContents, err := os.ReadFile(reportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(firstContents) != string(secondContents) {
+		t.Fatal("failed report overwrite changed the saved comparison")
+	}
+}
+
 func TestCompareBlockedPageConflictsRequiresExactDatabaseTarget(t *testing.T) {
 	fixture := newBlockedConflictFixture(t)
 	report, err := compareBlockedPageConflicts(context.Background(), fixture.planPath)

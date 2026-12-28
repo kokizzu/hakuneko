@@ -1,4 +1,4 @@
-.PHONY: legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-list-tracked legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-applied-copy-report legacy-archive-transfer-tracked-source-report legacy-archive-transfer-tracked-copy-apply
+.PHONY: legacy-archive-audit legacy-archive-audit-report legacy-archive-chapter-report legacy-archive-transfer-plan legacy-archive-transfer-report legacy-archive-transfer-list-ready legacy-archive-transfer-list-tracked legacy-archive-transfer-conflict-report legacy-archive-transfer-conflict-apply legacy-archive-transfer-apply legacy-archive-transfer-duplicate-target-report legacy-archive-transfer-tracked-copy-report legacy-archive-transfer-applied-copy-report legacy-archive-transfer-tracked-source-report legacy-archive-transfer-tracked-copy-apply legacy-archive-compare-pair
 
 LEGACY_ARCHIVE_DATABASE ?= $(HOME)/.local/share/hakuneko-go/library.sqlite
 LEGACY_ARCHIVE_ROOT ?=
@@ -73,6 +73,15 @@ legacy-archive-transfer-tracked-source-report:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE)"
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE_REPORT)"
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --plan "$(LEGACY_ARCHIVE_TRANSFER_PLAN)" --compare-tracked-copies --tracked-source-path "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE)" --tracked-copy-report "$(LEGACY_ARCHIVE_TRANSFER_TRACKED_SOURCE_REPORT)"
+
+LEGACY_ARCHIVE_PAIR_SOURCE ?=
+LEGACY_ARCHIVE_PAIR_TARGET ?=
+LEGACY_ARCHIVE_PAIR_REPORT ?=
+legacy-archive-compare-pair:
+	test -n "$(LEGACY_ARCHIVE_PAIR_SOURCE)"
+	test -n "$(LEGACY_ARCHIVE_PAIR_TARGET)"
+	test -n "$(LEGACY_ARCHIVE_PAIR_REPORT)"
+	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go run ./cmd/legacy-archive-transfer --compare-exact-archive-pair --source-archive "$(LEGACY_ARCHIVE_PAIR_SOURCE)" --target-archive "$(LEGACY_ARCHIVE_PAIR_TARGET)" --archive-pair-report "$(LEGACY_ARCHIVE_PAIR_REPORT)"
 
 legacy-archive-transfer-tracked-copy-apply:
 	test -n "$(LEGACY_ARCHIVE_TRANSFER_PLAN)"
