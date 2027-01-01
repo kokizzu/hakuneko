@@ -8,6 +8,11 @@ const baseURL = process.env.HAKUNEKO_URL || 'http://127.0.0.1:4077';
 const readerURL = process.env.HAKUNEKO_READER_URL || '';
 const requestedMangaURL = process.env.HAKUNEKO_MANGA_URL?.trim() || '';
 const requestedMangaView = process.env.HAKUNEKO_MANGA_VIEW?.trim() || 'table';
+const expectedFailedChapterCountText = process.env.HAKUNEKO_EXPECT_FAILED_CHAPTERS?.trim() || '';
+const expectedFailedChapterCount = expectedFailedChapterCountText ? Number(expectedFailedChapterCountText) : null;
+if (expectedFailedChapterCount !== null && (!Number.isInteger(expectedFailedChapterCount) || expectedFailedChapterCount < 0)) {
+  throw new Error('HAKUNEKO_EXPECT_FAILED_CHAPTERS must be a non-negative integer');
+}
 const requestedBookmarkQuery = process.env.HAKUNEKO_BOOKMARK_QUERY?.trim() || '';
 const verifyChapterCoverImages = process.env.HAKUNEKO_VERIFY_CHAPTER_COVER_IMAGES === '1';
 const requestedBookmarkTitle = process.env.HAKUNEKO_BOOKMARK_EXPECT_TITLE?.trim() || requestedBookmarkQuery;
@@ -357,6 +362,39 @@ try {
       if (requestedMangaView === 'table') {
         assert.equal(chapterView.chapterHeaders[0], 'Connector', `chapter table starts with the connector column: ${JSON.stringify(chapterView.chapterHeaders)}`);
         assert.equal(chapterView.chapterConnectors.length, chapterView.tableRows, `each chapter row displays its source connector: ${JSON.stringify(chapterView.chapterConnectors)}`);
+      }
+      if (expectedFailedChapterCount !== null) {
+        const failedChapterView = await waitUntil(
+          () => evaluate(`(() => {
+            const section = document.querySelector('.failedChapterCard');
+            return {
+              heading: section?.querySelector('h2')?.textContent.trim() || '',
+              headers: [...(section?.querySelectorAll('thead th') || [])].map((header) => header.textContent.trim()),
+              rows: [...(section?.querySelectorAll('tbody tr') || [])].map((row) => {
+                const cells = [...row.querySelectorAll('td')];
+                const link = cells[1]?.querySelector('a');
+                return { cellCount: cells.length, title: cells[0]?.textContent.trim() || '', action: link?.textContent.trim() || '', href: link?.href || '' };
+              }),
+            };
+          })()`),
+          (result) => result.rows.length === expectedFailedChapterCount,
+          `failed-chapter table with ${expectedFailedChapterCount} rows`,
+          15000,
+        );
+        assert.equal(failedChapterView.heading, 'Failed chapters', 'failed chapters have a separate section');
+        assert.deepEqual(failedChapterView.headers, ['Chapter', 'Read'], 'failed table shows only chapter name and read action');
+        const mangaQuery = new URL(mangaRoute).searchParams;
+        for (const row of failedChapterView.rows) {
+          assert.equal(row.cellCount, 2, `failed row has only chapter and read cells: ${JSON.stringify(row)}`);
+          assert.ok(row.title, `failed row has a chapter title: ${JSON.stringify(row)}`);
+          assert.equal(row.action, 'Read', `failed row exposes a direct Read link: ${JSON.stringify(row)}`);
+          const readURL = new URL(row.href, baseURL);
+          assert.equal(readURL.pathname, '/reader.html', `failed row opens the reader: ${JSON.stringify(row)}`);
+          assert.equal(readURL.searchParams.get('connector'), mangaQuery.get('connector'), `failed reader link keeps its connector: ${JSON.stringify(row)}`);
+          assert.equal(readURL.searchParams.get('mangaId'), mangaQuery.get('mangaId'), `failed reader link keeps its manga identity: ${JSON.stringify(row)}`);
+          assert.ok(readURL.searchParams.get('chapterId') || readURL.searchParams.get('titleKey'), `failed reader link carries chapter identity: ${JSON.stringify(row)}`);
+        }
+        process.stdout.write(`failed chapter table: ${failedChapterView.rows.length} rows; Chapter and Read columns; all links open the matching reader chapter\n`);
       }
       process.stdout.write(`manga first chapter view: ${chapterViewReadyAt - navigationStartedAt}ms; title=${JSON.stringify(chapterView.title)}; ${chapterView.result}; view=${chapterView.view}; rows=${chapterView.tableRows}; connectors=${chapterView.chapterConnectors.join(',') || 'n/a'}; cards=${chapterView.coverCards}; thumbnails=${chapterView.thumbnails}; images=${chapterView.loadedVisibleCoverImages}/${chapterView.visibleCoverImages} visible (${chapterView.coverImages} total); chapter API ms=${chapterView.chapterRequestMs.join(',') || 'pending'}; manga API=${chapterView.apiRequests.map((request) => `${request.path}:${request.ms}ms`).join(',') || 'none'}; DOMContentLoaded=${chapterView.domContentLoadedMs}ms; load=${chapterView.loadEventMs}ms; refreshing=${chapterView.refreshing}\n`);
     }
