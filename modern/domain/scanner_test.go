@@ -28,13 +28,14 @@ type fixtureConnector struct {
 }
 
 type adFixtureConnector struct {
-	pages []Page
+	chapters []Chapter
+	pages    []Page
 }
 
 func (adFixtureConnector) ID() string { return "fixture" }
 
-func (adFixtureConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
-	return nil, nil
+func (c adFixtureConnector) ListChapters(context.Context, *http.Client, model.Bookmark) ([]Chapter, error) {
+	return append([]Chapter(nil), c.chapters...), nil
 }
 
 func (c adFixtureConnector) ListPages(context.Context, *http.Client, Chapter) ([]Page, error) {
@@ -434,6 +435,94 @@ func TestScannerSkipsConfirmedAdPageUpdatesCountsCoverAndRestoreManifest(t *test
 	}
 	if record.ArchivePath == "" || record.ArchiveAfterSHA256 != archiveHash || record.EntryIndex != 0 || record.ImageSHA256 != confirmedAd.SHA256 || record.CopyPath != confirmedAd.CopyPath {
 		t.Fatalf("removed-page restore record = %+v; want the archive hash and exact original ad entry", record)
+	}
+}
+
+func TestAllConfirmedAdPagesAreSkippedWithoutQueueFailure(t *testing.T) {
+	for _, mode := range []string{"queue", "manual"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			root := t.TempDir()
+			store, err := model.Open(filepath.Join(root, "library.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = store.Close() })
+			bookmark := model.Bookmark{Connector: "fixture", MangaID: "ad-only", Title: "Ad Only"}
+			if _, err := store.AddBookmarks(ctx, []model.Bookmark{bookmark}); err != nil {
+				t.Fatal(err)
+			}
+
+			adImage := encodePNG(t, advertisementFixture(1000, 563))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "image/png")
+				_, _ = w.Write(adImage)
+			}))
+			defer server.Close()
+			signature, err := ComputeImageSignature(adImage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			signature.Classification = "confirmed-ad"
+			signature.CopyPath = "sha256-" + signature.SHA256 + ".png"
+			if err := store.SaveAdImageSignature(ctx, signature); err != nil {
+				t.Fatal(err)
+			}
+
+			chapter := Chapter{ID: "chapter-1", Title: "Chapter 1", Language: "en"}
+			connector := adFixtureConnector{chapters: []Chapter{chapter}, pages: []Page{{URL: server.URL + "/ad.png"}}}
+			scanner := NewScanner(store, filepath.Join(root, "Manga"), false, ".cbz")
+			scanner.connectors["fixture"] = connector
+			status := model.ScanStatus{}
+			if mode == "queue" {
+				if err := store.SaveChapter(ctx, bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "queued", "", ""); err != nil {
+					t.Fatal(err)
+				}
+				item, found, err := scanner.claimQueuedChapter(ctx)
+				if err != nil || !found {
+					t.Fatalf("claimQueuedChapter() = found %v, error %v; want one claimed item", found, err)
+				}
+				if err := scanner.processClaimedQueueChapter(ctx, item, &status); err != nil {
+					t.Fatalf("processClaimedQueueChapter() error = %v; want intentional skip", err)
+				}
+				if status.Errors != 0 {
+					t.Fatalf("scan error count = %d; want no connector error for confirmed ads", status.Errors)
+				}
+			} else {
+				if _, err := scanner.DownloadMangaChapter(ctx, bookmark, chapter.ID); err == nil || !strings.Contains(err.Error(), "all 1 chapter pages matched confirmed advertisement images") {
+					t.Fatalf("DownloadMangaChapter() error = %v; want the confirmed-ad-only explanation", err)
+				}
+			}
+
+			states, err := store.ListChapterQueueStates(ctx, bookmark.Connector, bookmark.MangaID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			state, found := states[chapter.ID]
+			if !found || state.State != "skipped" || !strings.Contains(state.Error, "all 1 chapter pages matched confirmed advertisement images") {
+				t.Fatalf("chapter state = %+v, found=%v; want persisted ad-only skip", state, found)
+			}
+			if err := scanner.queueChapter(ctx, bookmark, chapter, &status); err != nil || status.Queued != 0 {
+				t.Fatalf("queueChapter() status queued %d, error %v; want no retry", status.Queued, err)
+			}
+			downloaded, err := store.ListDownloadedChapters(ctx, bookmark.Connector, bookmark.MangaID)
+			if err != nil || len(downloaded) != 0 {
+				t.Fatalf("downloaded chapters = %d, error %v; want no empty archive", len(downloaded), err)
+			}
+			outcomes, err := store.ConnectorOutcomes(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, outcome := range outcomes {
+				if outcome.Connector == bookmark.Connector && outcome.Outcome == "error" {
+					t.Fatalf("connector outcome = %+v; confirmed ads must not mark the connector failed", outcome)
+				}
+			}
+			counts, err := store.QueueCounts(ctx)
+			if err != nil || counts != (model.ChapterQueueCounts{}) {
+				t.Fatalf("queue counts = %+v, error %v; want no pending, downloading, or failed entry", counts, err)
+			}
+		})
 	}
 }
 

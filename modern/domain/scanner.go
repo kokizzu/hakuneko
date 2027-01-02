@@ -897,6 +897,12 @@ func (s *Scanner) DownloadMangaChapter(ctx context.Context, bookmark model.Bookm
 			return model.DownloadedChapter{}, errors.New("chapter title cannot be normalized")
 		}
 		if err := s.downloadChapter(ctx, s.connectors[bookmark.Connector], bookmark, chapter, titleKey); err != nil {
+			if isAllConfirmedAdPagesError(err) {
+				if saveErr := s.store.SaveChapter(context.Background(), bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "skipped", "", shortError(err)); saveErr != nil {
+					return model.DownloadedChapter{}, fmt.Errorf("mark ad-only chapter skipped: %w", saveErr)
+				}
+				return model.DownloadedChapter{}, err
+			}
 			_ = s.store.SaveChapter(context.Background(), bookmark.Connector, bookmark.MangaID, chapter.ID, chapter.Title, chapter.Language, "error", "", shortError(err))
 			_ = s.store.RecordConnectorOutcome(context.Background(), bookmark.Connector, "error", connectorErrorCategory(err))
 			return model.DownloadedChapter{}, err
@@ -1217,6 +1223,12 @@ func (s *Scanner) processClaimedQueueChapter(ctx context.Context, item model.Cha
 		return s.recordClaimedQueueFailure(ctx, item, status, errors.New("queued chapter title cannot be normalized"))
 	}
 	if err := s.downloadChapter(ctx, connector, bookmark, chapter, titleKey); err != nil {
+		if isAllConfirmedAdPagesError(err) {
+			if saveErr := s.store.SaveChapter(ctx, item.Connector, item.MangaID, item.ChapterID, item.Title, item.Language, "skipped", "", shortError(err)); saveErr != nil {
+				return fmt.Errorf("mark ad-only queued chapter skipped: %w", saveErr)
+			}
+			return nil
+		}
 		return s.recordClaimedQueueFailure(ctx, item, status, err)
 	}
 	downloaded, err := s.store.GetDownloadedChapter(ctx, item.Connector, item.MangaID, titleKey)
@@ -1560,6 +1572,19 @@ type cbzWriteResult struct {
 	RemovedAds []model.AdImageRemovedPage
 }
 
+type allConfirmedAdPagesError struct {
+	pageCount int
+}
+
+func (e *allConfirmedAdPagesError) Error() string {
+	return fmt.Sprintf("all %d chapter pages matched confirmed advertisement images", e.pageCount)
+}
+
+func isAllConfirmedAdPagesError(err error) bool {
+	var allAdsErr *allConfirmedAdPagesError
+	return errors.As(err, &allAdsErr)
+}
+
 func writeCBZ(ctx context.Context, client *http.Client, destination string, pages []Page, onPage ...func(done, total int)) error {
 	_, err := writeCBZWithAdFilter(ctx, client, destination, pages, nil, onPage...)
 	return err
@@ -1667,7 +1692,7 @@ func writeCBZWithAdFilterBeforeInstall(ctx context.Context, client *http.Client,
 		}
 	}
 	if len(pages) > 0 && result.PageCount == 0 {
-		return result, fmt.Errorf("all %d chapter pages matched confirmed advertisement images", len(pages))
+		return result, &allConfirmedAdPagesError{pageCount: len(pages)}
 	}
 	if err = archive.Close(); err != nil {
 		return result, fmt.Errorf("finish chapter archive: %w", err)
