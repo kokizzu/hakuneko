@@ -1,4 +1,10 @@
-.PHONY: test-legacy-archive-audit test-legacy-archive-chapter-report test-legacy-archive-transfer test-canonical-chapter-archive-digest test-canonical-chapter-duplicate-audit test-normalize-archive-extensions
+.PHONY: test-legacy-archive-audit test-legacy-archive-chapter-report test-legacy-archive-transfer test-canonical-chapter-archive-digest test-canonical-chapter-duplicate-audit test-normalize-archive-extensions test-audit-cbz-image-types test-record-archive-triage-batch
+
+test-audit-cbz-image-types:
+	node --test ./scripts/audit-cbz-image-types.test.mjs
+
+test-record-archive-triage-batch:
+	node --test ./scripts/record-archive-triage-batch.test.mjs
 
 test-legacy-archive-audit:
 	GOCACHE="$${GOCACHE:-/tmp/hakuneko-modern-go-cache}" go test -count=1 ./cmd/audit-legacy-archive-root

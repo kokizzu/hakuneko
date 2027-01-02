@@ -1,5 +1,5 @@
-#!/usr/bin/env sh
-set -eu
+#!/usr/bin/env bash
+set -euo pipefail
 cd "$(dirname "$0")/.."
 
 report=${1:-}
@@ -25,7 +25,9 @@ while IFS="$(printf '\t')" read -r connector title archive; do
 		[ -n "$entry" ] || continue
 		case "$entry" in */) continue ;; esac
 		[ "$entry" = 'ComicInfo.xml' ] && continue
-		mime=$(unzip -p "$archive" "$entry" | file -b --mime-type -)
+		# 7z's -spd switch disables wildcard matching. ZIP member names can
+		# contain '[' and ']', and unzip otherwise treats them as patterns.
+		mime=$(7z x -so -spd "$archive" "$entry" | file -b --mime-type -)
 		printf '%s\t%s\n' "$mime" "$entry"
 	done |
 	awk -F '\t' '

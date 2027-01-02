@@ -1,4 +1,4 @@
-.PHONY: normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types check-cbz-integrity test-check-cbz-integrity audit-archive-error-register test-archive-error-register repair-cbz-plan repair-cbz-apply refresh-nhentai-metadata refresh-nhentai-metadata-apply backfill-page-counts backfill-page-counts-apply open-local-firefox
+.PHONY: normalize-archive-extensions-plan normalize-archive-extensions-verify normalize-archive-extensions-report normalize-archive-extensions-apply normalize-archive-extensions-rollback inspect-library inspect-cbz extract-cbz-entry audit-cbz-image-types test-audit-cbz-image-types preview-archive-triage-batch record-archive-triage-batch test-record-archive-triage-batch check-cbz-integrity test-check-cbz-integrity audit-archive-error-register test-archive-error-register repair-cbz-plan repair-cbz-apply refresh-nhentai-metadata refresh-nhentai-metadata-apply backfill-page-counts backfill-page-counts-apply open-local-firefox
 
 ARCHIVE_EXTENSION_ROOT ?= /media/kyz/sshflashtor/Manga
 ARCHIVE_EXTENSION_PLAN ?= $(HOME)/.local/state/codex/hakuneko-title-storage/archive-extension-normalization-20261222.json
@@ -29,7 +29,24 @@ extract-cbz-entry:
 
 CBZ_AUDIT_REPORT ?=
 audit-cbz-image-types:
-	sh ./scripts/audit-cbz-image-types.sh "$(CBZ_AUDIT_REPORT)"
+	bash ./scripts/audit-cbz-image-types.sh "$(CBZ_AUDIT_REPORT)"
+
+ARCHIVE_TRIAGE_PLAN ?=
+ARCHIVE_TRIAGE_REGISTER ?= $(HOME)/.local/state/codex/hakuneko-ad-cleanup/archive-error-evidence-reconciliation-20261230.json
+ARCHIVE_TRIAGE_DELTA ?=
+ARCHIVE_TRIAGE_SAVED_PLAN ?=
+ARCHIVE_TRIAGE_PAGE_REPORT_SOURCE ?=
+ARCHIVE_TRIAGE_SAVED_PAGE_REPORT ?=
+preview-archive-triage-batch:
+	test -n "$(ARCHIVE_TRIAGE_PLAN)"
+	node ./scripts/record-archive-triage-batch.mjs --mode preview --plan "$(ARCHIVE_TRIAGE_PLAN)" --register "$(ARCHIVE_TRIAGE_REGISTER)" --delta "$(ARCHIVE_TRIAGE_DELTA)" $(if $(ARCHIVE_TRIAGE_SAVED_PLAN),--saved-plan "$(ARCHIVE_TRIAGE_SAVED_PLAN)") $(if $(ARCHIVE_TRIAGE_SAVED_PAGE_REPORT),--saved-page-report "$(ARCHIVE_TRIAGE_SAVED_PAGE_REPORT)")
+
+record-archive-triage-batch:
+	test -n "$(ARCHIVE_TRIAGE_PLAN)"
+	test -n "$(ARCHIVE_TRIAGE_SAVED_PLAN)"
+	test -n "$(ARCHIVE_TRIAGE_PAGE_REPORT_SOURCE)"
+	test -n "$(ARCHIVE_TRIAGE_SAVED_PAGE_REPORT)"
+	node ./scripts/record-archive-triage-batch.mjs --mode apply --plan "$(ARCHIVE_TRIAGE_PLAN)" --register "$(ARCHIVE_TRIAGE_REGISTER)" --delta "$(ARCHIVE_TRIAGE_DELTA)" --saved-plan "$(ARCHIVE_TRIAGE_SAVED_PLAN)" --page-report-source "$(ARCHIVE_TRIAGE_PAGE_REPORT_SOURCE)" --saved-page-report "$(ARCHIVE_TRIAGE_SAVED_PAGE_REPORT)"
 
 CBZ_INTEGRITY_INPUT ?=
 CBZ_INTEGRITY_REPORT ?=
