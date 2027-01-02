@@ -1200,7 +1200,7 @@ try {
        assert.match(savedLibraryProgress, /Finished[\s\S]*Chapter 2 live preview/);
        assert.match(await browserSession.evaluate('document.querySelector(".lastReadCell .readingProgressLink")?.getAttribute("href") || ""'), /page=1/, 'finished label links to the saved last page');
        assert.equal(await browserSession.evaluate('document.querySelector(".lastReadCell .readingStatusBadge")?.classList.contains("finished")'), true, 'finished reading progress has a distinct status style');
-       assert.match(await browserSession.evaluate('document.querySelector(".lastReadCell")?.innerText || ""'), /Finished[\s\S]*Chapter 2 live preview[\s\S]*2026-/, 'last-read column shows status, chapter title, and timestamp');
+       assert.match(await browserSession.evaluate('document.querySelector(".lastReadCell")?.innerText || ""'), /Finished[\s\S]*Chapter 2 live preview[\s\S]*20\d{2}-\d{2}-\d{2} \d{2}:\d{2}/, 'last-read column shows status, chapter title, and timestamp');
         await browserSession.evaluate(`(() => {
           const filter = document.querySelector('[aria-label="Filter by reading status"]');
           filter.value = 'finished';

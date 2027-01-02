@@ -14,6 +14,11 @@ if (expectedFailedChapterCount !== null && (!Number.isInteger(expectedFailedChap
   throw new Error('HAKUNEKO_EXPECT_FAILED_CHAPTERS must be a non-negative integer');
 }
 const requestedBookmarkQuery = process.env.HAKUNEKO_BOOKMARK_QUERY?.trim() || '';
+const requestedCatalogQuery = process.env.HAKUNEKO_CATALOG_QUERY?.trim() || '';
+const expectedCatalogSources = (process.env.HAKUNEKO_CATALOG_EXPECT_SOURCES || '')
+  .split(',')
+  .map((source) => source.trim())
+  .filter(Boolean);
 const verifyChapterCoverImages = process.env.HAKUNEKO_VERIFY_CHAPTER_COVER_IMAGES === '1';
 const requestedBookmarkTitle = process.env.HAKUNEKO_BOOKMARK_EXPECT_TITLE?.trim() || requestedBookmarkQuery;
 const expectedBookmarkConnectors = (process.env.HAKUNEKO_BOOKMARK_EXPECT_CONNECTORS || '')
@@ -203,7 +208,7 @@ try {
       api: ['/api/manga/chapters'],
       ready: (body) => /Showing\s+[\d,]+\s+of\s+[\d,]+\s+chapters\./.test(body),
     },
-  ] : requestedBookmarkQuery ? [
+  ] : requestedBookmarkQuery || requestedCatalogQuery ? [
     { route: '/bookmarks.html', label: 'bookmarks', api: ['/api/status', '/api/sources', '/api/bookmarks'], ready: (body) => body.includes('Showing') && !body.includes('Loading bookmarks…') },
   ] : [
     { route: '/', label: 'overview', api: ['/api/status', '/api/queue'], ready: (body) => body.includes('Overview') },
@@ -288,6 +293,48 @@ try {
         );
       }
       process.stdout.write(`bookmarks filtered row: title=${JSON.stringify(bookmark.title)}; connectors=${bookmark.connectors.join(', ') || 'none'}; expected=${expectedBookmarkConnectors.join(', ') || 'not supplied'}\n`);
+      if (!requestedCatalogQuery) continue;
+    }
+    if (page.label === 'bookmarks' && requestedCatalogQuery) {
+      assert.ok(expectedCatalogSources.length, 'HAKUNEKO_CATALOG_EXPECT_SOURCES must name the cached source(s)');
+      await evaluate("document.querySelector('.mangaCatalog').open = true");
+      await waitUntil(() => evaluate('document.body?.innerText || ""'), (body) => body.includes('Search and sync multiple manga site catalogs'), 'catalog search section');
+      const selectedSources = await evaluate(`(() => {
+        const wanted = new Set(${JSON.stringify(expectedCatalogSources.map((source) => source.toLocaleLowerCase()))});
+        const labels = [...document.querySelectorAll('.catalogSourceChoices label')];
+        for (const label of labels) {
+          const name = label.querySelector('span')?.textContent.trim() || '';
+          const input = label.querySelector('input[type="checkbox"]');
+          if (!input) continue;
+          const shouldSelect = wanted.has(name.toLocaleLowerCase());
+          if (shouldSelect && input.disabled) throw new Error('Catalog source ' + name + ' is disabled');
+          if (input.checked !== shouldSelect) input.click();
+        }
+        return labels
+          .filter((label) => label.querySelector('input[type="checkbox"]')?.checked)
+          .map((label) => label.querySelector('span')?.textContent.trim() || '');
+      })()`);
+      assert.deepEqual(
+        [...selectedSources].sort((left, right) => left.localeCompare(right)),
+        [...expectedCatalogSources].sort((left, right) => left.localeCompare(right)),
+        'only the requested searchable catalog sources are selected',
+      );
+      await evaluate(`(() => {
+        const input = document.querySelector('.catalogSearchForm input');
+        if (!input) throw new Error('Catalog search input is missing');
+        input.value = ${JSON.stringify(requestedCatalogQuery)};
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await evaluate('new Promise((resolve) => setTimeout(resolve, 50))');
+      await evaluate('document.querySelector(".catalogSearchForm .quietButton")?.click()');
+      const cachedCatalog = await waitUntil(
+        () => evaluate('document.body?.innerText || ""'),
+        (body) => body.includes(`Loaded cached results from ${expectedCatalogSources.length} sources.`)
+          && expectedCatalogSources.every((source) => body.includes(`Open ${source}`)),
+        `cached catalog results for ${requestedCatalogQuery}`,
+      );
+      assert.match(cachedCatalog, /Search and sync multiple manga site catalogs/);
+      process.stdout.write(`cached catalog search: query=${JSON.stringify(requestedCatalogQuery)}; sources=${expectedCatalogSources.join(', ')}; result links rendered\n`);
       continue;
     }
     if (page.label === 'manga' && mangaRoute) {
